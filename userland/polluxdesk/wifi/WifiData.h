@@ -84,6 +84,15 @@ public:
     /** Current connection, and the saved networks the scan turned up. */
     void ReadStatus(Status& out);
 
+    /** True when the wireless link is associated *and* has an address.
+     *
+     *  One `ifconfig` call: no wpa_cli round trip and no control socket, so
+     *  the shell's menu-bar glyph can poll it.  That is the question the glyph
+     *  has to answer -- whether this machine is on a network -- and it is not
+     *  the same as "there is a wlan device", which is all a static icon can
+     *  say. */
+    bool LinkUp();
+
     /** Join a network, creating or updating its entry.
      *
      *  An empty @p psk means "use the key already stored", which is what makes
@@ -125,6 +134,13 @@ private:
 
 /** The SSID and key of a saved network, quoted the way wpa_cli expects. */
 std::string QuoteWpaValue(const std::string& value);
+
+/** Whether an `ifconfig <iface>` listing shows a link that is carrying the
+ *  network: associated with an access point and holding an address.
+ *
+ *  The reading is a free function of the listing so it can be exercised
+ *  without a radio; Wifi::LinkUp() feeds it the real output. */
+bool LinkUpFromIfconfig(const std::string& ifconfigListing);
 
 }  // namespace wifi
 

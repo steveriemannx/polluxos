@@ -86,6 +86,16 @@ private:
     void StartClock();
     void UpdateClock();
 
+    /** Read the battery level and write it beside the battery glyph. Taken
+     *  once while the menu bar is built and refreshed by the clock timer: the
+     *  reading shells out to sysctl, so it must not run on every clock tick. */
+    void UpdateBatteryLabel();
+
+    /** Re-read the Wi-Fi link and, when it disagrees with the glyph already
+     *  drawn, swap in the slashed or the ordinary one. The menu bar is the
+     *  only window with that glyph; elsewhere this is a no-op. */
+    void UpdateWifiGlyph();
+
     /** One window as reported by the compositor's state file. */
     struct WindowInfo
     {
@@ -326,6 +336,17 @@ private:
     ui::Button* m_pWifiButton = nullptr;
     ui::Button* m_pInputButton = nullptr;
     ui::Button* m_pBatteryButton = nullptr;
+    // The Wi-Fi glyph follows the link, not the device, and the reading costs
+    // a process spawn -- so it is sampled on the clock tick instead of per
+    // repaint. `m_wifiUp` is the last reading, kept so a rebuild (appearance,
+    // dock position, ...) can draw the right glyph immediately.
+    int  m_wifiTicks = 0;       // clock ticks since the last sample
+    bool m_wifiKnown = false;   // a sample has been taken at least once
+    bool m_wifiUp = false;      // the last sample found the link up
+    // Ticks left of "watch closely": after a join is requested from the
+    // panel, sample every tick for a few seconds so the bar catches the
+    // association instead of waiting out a whole sample interval.
+    int  m_wifiWatch = 0;
     ui::Label* m_pDesktopClockLabel = nullptr;
     ui::Label* m_pDesktopDateLabel = nullptr;
     size_t     m_clockTimerId = 0;

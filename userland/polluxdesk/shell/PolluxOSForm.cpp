@@ -49,6 +49,7 @@ struct Palette
     U8String textHint;
     U8String accent;
     U8String danger;
+    U8String sliderTrack;    // the volume slider's unfilled capsule
     U8String transparent;
     // Which status-glyph set to load. dui cannot tint an SVG, so each glyph
     // ships in a dark and a light version and the shell picks one.
@@ -100,6 +101,7 @@ void BuildPalette(const pollux::Settings& settings)
         g_pal.textDark     = "#FFF5F5F7";
         g_pal.textBody     = "#FFD8D8DC";
         g_pal.textHint     = "#FF98989D";
+        g_pal.sliderTrack  = "#FF3A3A3D";
     } else {
         g_pal.barBg        = "#F2FFFFFF";
         g_pal.barBorder    = "#33000000";
@@ -113,6 +115,7 @@ void BuildPalette(const pollux::Settings& settings)
         g_pal.textDark     = "#FF1D1D1F";
         g_pal.textBody     = "#FF3A3A3C";
         g_pal.textHint     = "#FF8E8E93";
+        g_pal.sliderTrack  = "#FFDDE5EC";
     }
 }
 
@@ -131,6 +134,12 @@ static U8String Num(int value)
 const int kPopoverWidth = 300;
 const int kPopoverPad   = 10;
 const int kPopoverRowH  = 26;
+
+// Width of a menu-bar dropdown. The panel and the status popovers share the
+// same floating control, so this has to be set explicitly every time a menu
+// opens -- otherwise the menu inherits the width the last popover left behind.
+const int kMenuPanelWidth = 230;
+const int kMenuPanelPadding = 6;
 
 // "left,top,right,bottom" with equal horizontal margins.
 static U8String MarginH(int px)
@@ -198,8 +207,12 @@ const PolluxOSForm::MenuItem PolluxOSForm::kWindowMenu[] = {
 };
 
 const PolluxOSForm::MenuItem PolluxOSForm::kHelpMenu[] = {
-    { "PolluxOS 说明",  "wayst -e sh -c 'cat \"$HOME/projects-main/dui/README.md\"; echo; echo \"按回车关闭\"; read _'", false, true },
-    { "dui 文档",       "wayst -e sh -c 'cat \"$HOME/projects-main/dui/docs/Summary.md\"; echo; echo \"按回车关闭\"; read _'", false, true },
+    // The documentation opens in its own window (polluxdesk_docs), not by
+    // running `cat` in a terminal: a README is a formatted document, and the
+    // window renders it as one.  The wayst fallback only runs on an install
+    // that predates the browser and has no binary to start.
+    { "PolluxOS 说明",  "\"" POLLUX_BIN "/polluxdesk_docs\" \"$HOME/projects-main/polluxos/README.md\" 2>/dev/null || wayst -e sh -c 'cat \"$HOME/projects-main/polluxos/README.md\"; echo; echo \"按回车关闭\"; read _'", false, true },
+    { "dui 文档",       "\"" POLLUX_BIN "/polluxdesk_docs\" \"$HOME/projects-main/polluxos/userland/dui/docs/Summary.md\" 2>/dev/null || wayst -e sh -c 'cat \"$HOME/projects-main/polluxos/userland/dui/docs/Summary.md\"; echo; echo \"按回车关闭\"; read _'", false, true },
 };
 
 const PolluxOSForm::MenuItem* PolluxOSForm::kMenuBarMenus[] = {
@@ -692,7 +705,7 @@ void PolluxOSForm::ShowMenuPanel(const MenuItem* items, int count, int x, int y)
     m_pMenuPanel->RemoveAllItems();
 
     const int kItemHeight = 30;
-    const int kPanelPadding = 6;
+    const int kPanelPadding = kMenuPanelPadding;
     int panelHeight = kPanelPadding * 2;
 
     for (int i = 0; i < count; ++i) {
@@ -716,7 +729,10 @@ void PolluxOSForm::ShowMenuPanel(const MenuItem* items, int count, int x, int y)
         pItem->SetAttribute("text_align", "left,vcenter");
         pItem->SetAttribute("text_padding", "10,0,10,0");
         pItem->SetAttribute("height", "30");
-        pItem->SetAttribute("width", "218");
+        // Stretch, not a fixed 218: the panel's 1px border and 6px padding
+        // leave 216px for the rows, and a fixed width overflowed that by two
+        // pixels, so the hover highlight ran under the panel border.
+        pItem->SetAttribute("width", "stretch");
         pItem->SetAttribute("margin", "0,0,0,0");
         pItem->SetStateColor(ui::kControlStateNormal, g_pal.transparent);
         pItem->SetStateColor(ui::kControlStateHot,
@@ -747,12 +763,17 @@ void PolluxOSForm::ShowMenuPanel(const MenuItem* items, int count, int x, int y)
         m_pMenuPanel->AddItem(pItem);
     }
 
+    // Same floating control as the status popovers, so restore the menu's own
+    // width here: a popover opened earlier left its 300/340px width behind and
+    // the next dropdown was drawn that wide, with the 216px rows stranded on
+    // the left. Height is set below for the same reason.
+    m_pMenuPanel->SetAttribute("width", Num(kMenuPanelWidth));
     m_pMenuPanel->SetAttribute("height",
                                ui::StringUtil::Printf("%d", panelHeight));
 
     ui::UiRect client;
     GetClientRect(client);
-    const int kPanelWidth = 230;
+    const int kPanelWidth = kMenuPanelWidth;
     int px = x;
     int py = y;
     if (px + kPanelWidth > client.right) {
@@ -938,8 +959,11 @@ void PolluxOSForm::BuildUi()
     m_pMenuPanel->SetBkColor(g_pal.menuPanelBg);
     m_pMenuPanel->SetBorderColor(g_pal.menuPanelLine);
     m_pMenuPanel->SetAttribute("border_size", "1");
-    m_pMenuPanel->SetAttribute("width", "230");
-    m_pMenuPanel->SetAttribute("padding", "6,6,6,6");
+    m_pMenuPanel->SetAttribute("width", Num(kMenuPanelWidth));
+    m_pMenuPanel->SetAttribute("padding",
+                               ui::StringUtil::Printf("%d,%d,%d,%d",
+                                   kMenuPanelPadding, kMenuPanelPadding,
+                                   kMenuPanelPadding, kMenuPanelPadding));
     m_pMenuPanel->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(10, 10), false);
     m_pMenuPanel->SetAttribute("border_round", "10,10");
     m_pMenuPanel->SetVisible(false);
@@ -1025,6 +1049,10 @@ void PolluxOSForm::RebuildUi()
     }
     m_pClockButton = nullptr;
     m_pInputButton = nullptr;
+    m_pWifiButton = nullptr;
+    m_pVolumeButton = nullptr;
+    m_pBatteryButton = nullptr;
+    m_pBatteryLabel = nullptr;
     m_pDesktopClockLabel = nullptr;
     m_pDesktopDateLabel = nullptr;
     m_pCalendarHeading = nullptr;
@@ -1157,7 +1185,14 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
 
     // The status items are buttons, not decoration: each one opens a panel of
     // real controls, as on macOS.
-    ui::Button* pWifi = AddStatusGlyph("wifi", 30, 22);
+    //
+    // The Wi-Fi glyph is the one that is not a constant: the arcs are the
+    // radio, and a machine whose interface never joined an access point used
+    // to draw them exactly like a working connection. UpdateWifiGlyph() keeps
+    // the slashed variant for that case; starting from the last reading means
+    // a rebuild does not flash the wrong one.
+    ui::Button* pWifi = AddStatusGlyph(m_wifiUp ? "wifi" : "wifi_off", 30, 22);
+    m_pWifiButton = pWifi;
     ui::Button* pVolume = AddStatusGlyph("volume", 38, 30);
     ui::Button* pBattery = AddStatusGlyph("battery", 38, 30);
     // Each handler opens its panel directly rather than through a shared
@@ -1194,6 +1229,10 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
     m_pBatteryLabel->SetText("--%");
     m_pBatteryLabel->SetMouseEnabled(false);
     pTopBar->AddItem(m_pBatteryLabel);
+    // Take the first reading here rather than on the clock timer's first
+    // refresh: otherwise the bar sits at "--%" for the first few seconds after
+    // login and the percentage pops in on its own, detached from the glyph.
+    UpdateBatteryLabel();
 
     // The magnifier is Spotlight, not the Launchpad: macOS keeps the two
     // separate, and the app grid already has its own Dock tile. Spotlight is
@@ -1733,6 +1772,30 @@ static ui::Button* MakeSwatch(ui::Window* pWindow, const U8String& colour,
     return pSwatch;
 }
 
+// The sound slider is a capsule. The theme's track is a 3px image, which
+// cannot be rounded, so the track and the filled part are drawn as rounded
+// rectangles instead: the bar's left and right ends are round (Progress
+// honours border_round for the fill). Both sound panels share this so the
+// volume popover and Control Centre never disagree about how the bar looks.
+static ui::Slider* MakeVolumeSlider(ui::Window* pWindow, int percent)
+{
+    ui::Slider* pSlider = new ui::Slider(pWindow);
+    pSlider->SetClass("slider_horizontal_green");
+    pSlider->SetBkImage(U8String());   // drop the theme's 3px track image
+    pSlider->SetAttribute("width", "stretch");
+    pSlider->SetAttribute("height", "26");
+    pSlider->SetAttribute("progress_bar_padding", "0,11,0,11");
+    pSlider->SetAttribute("border_round", "2,2");
+    pSlider->SetAttribute("bkcolor", g_pal.sliderTrack);
+    pSlider->SetAttribute("thumb_size", "16,16");
+    pSlider->SetAttribute("progress_color", g_pal.accent);
+    pSlider->SetAttribute("cursor_type", "hand");
+    pSlider->SetMinValue(0);
+    pSlider->SetMaxValue(100);
+    pSlider->SetValue(percent);
+    return pSlider;
+}
+
 // mixer reports vol.volume as "vol.volume=1.00:1.00"; the first number is the
 // level. Returns 0-100, or -1 when the machine has no mixer at all.
 static int ReadVolumePercent()
@@ -1845,16 +1908,7 @@ void PolluxOSForm::ShowVolumePanel(int x, int y)
         pRow->SetAttribute("width", "stretch");
         pRow->SetAttribute("height", "26");
 
-        ui::Slider* pSlider = new ui::Slider(this);
-        pSlider->SetClass("slider_horizontal_green");
-        pSlider->SetAttribute("width", "stretch");
-        pSlider->SetAttribute("height", "26");
-        pSlider->SetAttribute("thumb_size", "16,16");
-        pSlider->SetAttribute("progress_color", g_pal.accent);
-        pSlider->SetMinValue(0);
-        pSlider->SetMaxValue(100);
-        pSlider->SetValue(percent);
-        pSlider->SetAttribute("cursor_type", "hand");
+        ui::Slider* pSlider = MakeVolumeSlider(this, percent);
         ui::Label* pValue = new ui::Label(this);
         pValue->SetAttribute("font", "system_12");
         pValue->SetStateTextColor(ui::kControlStateNormal, g_pal.textBody);
@@ -2055,11 +2109,16 @@ void PolluxOSForm::ShowWifiPanel(int x, int y)
                 if (saved || !secured) {
                     // No keyboard needed: the stored key (or none at all)
                     // joins the network, and the menu bar shows the new one
-                    // on its next status tick.
+                    // on its next status tick.  The association lands a
+                    // second or two after select_network, so ask for a
+                    // close watch: the glyph then follows the link as it
+                    // comes up instead of a whole sample interval later.
                     HideMenuPanel();
                     wifi::Wifi wifi;
                     std::string error;
-                    wifi.Connect(ssid, std::string(), secured, error);
+                    if (wifi.Connect(ssid, std::string(), secured, error)) {
+                        m_wifiWatch = 24;   // 6 s at the 250 ms clock tick
+                    }
                     return true;
                 }
                 // The password has to be typed where the keyboard goes, and
@@ -2876,16 +2935,7 @@ void PolluxOSForm::ShowControlCentre(int x, int y)
                 AddPopoverText(this, pPanel, "没有可用的混音器", g_pal.textHint,
                                "system_13");
             } else {
-                ui::Slider* pSlider = new ui::Slider(this);
-                pSlider->SetClass("slider_horizontal_green");
-                pSlider->SetAttribute("width", "stretch");
-                pSlider->SetAttribute("height", "26");
-                pSlider->SetAttribute("thumb_size", "16,16");
-                pSlider->SetAttribute("progress_color", g_pal.accent);
-                pSlider->SetMinValue(0);
-                pSlider->SetMaxValue(100);
-                pSlider->SetValue(percent);
-                pSlider->SetAttribute("cursor_type", "hand");
+                ui::Slider* pSlider = MakeVolumeSlider(this, percent);
                 pSlider->AttachValueChanged([](const ui::EventArgs& args) {
                     int value = static_cast<int>(args.wParam);
                     if (value < 0) value = 0;
@@ -3386,6 +3436,23 @@ void PolluxOSForm::UpdateClock()
         RebuildUi();
     }
 
+    // The Wi-Fi glyph has to follow the link, not the radio. Sampling costs a
+    // process spawn, so it rides the clock tick every few seconds rather than
+    // every repaint; after a join requested from the panel it is watched tick
+    // by tick for a few seconds, so the association is caught as it lands.
+    if (m_pWifiButton != nullptr) {
+        constexpr int kSampleTicks = 16;   // 4 s at the 250 ms tick
+        const bool due = !m_wifiKnown || m_wifiWatch > 0 ||
+                         ++m_wifiTicks >= kSampleTicks;
+        if (due) {
+            m_wifiTicks = 0;
+            if (m_wifiWatch > 0) {
+                --m_wifiWatch;
+            }
+            UpdateWifiGlyph();
+        }
+    }
+
     // A menu command that opens a panel cannot do it where the click landed:
     // ShowPopover() removes the item whose callback is still executing. Do it
     // here instead, before the panel is used by anything else.
@@ -3436,15 +3503,7 @@ void PolluxOSForm::UpdateClock()
     static int batteryTick = 0;
     if (m_pBatteryLabel != nullptr && ++batteryTick >= 20) {
         batteryTick = 0;
-        std::string life = pollux::Run("sysctl -n hw.acpi.battery.life 2>/dev/null");
-        while (!life.empty() && (life.back() == '\n' || life.back() == ' ')) {
-            life.pop_back();
-        }
-        const U8String text = life.empty() ? U8String("--%")
-                                          : U8String(life.c_str()) + "%";
-        if (m_pBatteryLabel->GetText() != text) {
-            m_pBatteryLabel->SetText(text);
-        }
+        UpdateBatteryLabel();
     }
 
     // The menu-bar clock shows minutes: skip SetText when the string did not
@@ -3463,4 +3522,51 @@ void PolluxOSForm::UpdateClock()
         m_pDesktopDateLabel->SetText(
             U8String(pollux::FormatDateLine(tm_now)));
     }
+}
+
+void PolluxOSForm::UpdateBatteryLabel()
+{
+    if (m_pBatteryLabel == nullptr) {
+        return;
+    }
+    std::string life = pollux::Run("sysctl -n hw.acpi.battery.life 2>/dev/null");
+    while (!life.empty() && (life.back() == '\n' || life.back() == ' ')) {
+        life.pop_back();
+    }
+    const U8String text = life.empty() ? U8String("--%")
+                                      : U8String(life.c_str()) + "%";
+    if (m_pBatteryLabel->GetText() != text) {
+        m_pBatteryLabel->SetText(text);
+    }
+}
+
+void PolluxOSForm::UpdateWifiGlyph()
+{
+    if (m_pWifiButton == nullptr) {
+        return;
+    }
+
+    // The reading comes from the same data layer the Wi-Fi window uses, but
+    // takes the cheap route: one `ifconfig`, no wpa_cli and no control
+    // socket, so it works on a machine where wpa_supplicant was never given
+    // one -- which is also the machine most likely to sit there disconnected
+    // while the menu bar claims otherwise.
+    wifi::Wifi wifi;
+    const bool haveRadio = !wifi.Interface().empty();
+    const bool up = wifi.LinkUp();
+
+    const bool changed = !m_wifiKnown || up != m_wifiUp;
+    m_wifiKnown = true;
+    m_wifiUp = up;
+    if (!changed) {
+        return;   // the glyph already says this; do not repaint the bar
+    }
+
+    m_pWifiButton->SetBkImage(
+        U8String("file='polluxdesk/icons/status_") +
+        (up ? "wifi_" : "wifi_off_") + g_pal.glyphVariant +
+        ".svg' width='22' height='19' halign='center' valign='center'");
+    m_pWifiButton->SetToolTipText(
+        !haveRadio ? "没有无线网卡"
+                   : (up ? "Wi-Fi 已连接" : "Wi-Fi 未连接"));
 }

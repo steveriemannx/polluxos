@@ -180,6 +180,63 @@ std::string QuoteWpaValue(const std::string& value)
     return quoted;
 }
 
+namespace {
+
+// True when some line of the listing starts with @p prefix once its leading
+// whitespace is skipped.  `ifconfig` prints one field per line, and an SSID
+// may contain spaces, so the fields have to be matched line by line: a
+// network called "inet 10.0.0.1" would otherwise read as an address.
+bool HasFieldLine(const std::string& listing, const char* prefix)
+{
+    const size_t length = std::strlen(prefix);
+    size_t start = 0;
+    while (start < listing.size()) {
+        size_t end = listing.find('\n', start);
+        if (end == std::string::npos) {
+            end = listing.size();
+        }
+        size_t at = start;
+        while (at < end && (listing[at] == '\t' || listing[at] == ' ')) {
+            ++at;
+        }
+        if (end - at >= length && listing.compare(at, length, prefix) == 0) {
+            return true;
+        }
+        start = end + 1;
+    }
+    return false;
+}
+
+}  // namespace
+
+bool LinkUpFromIfconfig(const std::string& ifconfigListing)
+{
+    // FreeBSD's net80211 prints "status: associated" while the station is on
+    // an access point, and every IPv4 address as "inet <address> ...".  Both
+    // have to be there:
+    //
+    //   - associated without an address is the gap between the handshake and
+    //     DHCP, which is exactly the state a boot that never finished joining
+    //     sits in;
+    //   - an address with no association is stale, which happens after the
+    //     access point goes away -- the interface keeps its old inet line
+    //     until dhclient gives it up.
+    //
+    // "inet " does not match "inet6 ", so a link-local IPv6 address alone
+    // does not count as reachable.
+    return HasFieldLine(ifconfigListing, "status: associated") &&
+           HasFieldLine(ifconfigListing, "inet ");
+}
+
+bool Wifi::LinkUp()
+{
+    if (m_interface.empty()) {
+        return false;
+    }
+    return LinkUpFromIfconfig(
+        pollux::Run(("ifconfig " + m_interface + " 2>/dev/null").c_str()));
+}
+
 Wifi::Wifi()
 {
     // The first wireless interface.  A machine can have more than one; the

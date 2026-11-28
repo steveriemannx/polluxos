@@ -83,3 +83,19 @@ Full sessions:
 MIT. Dependency stack: wlroots (MIT), wayland (MIT), pixman (MIT),
 xkbcommon (MIT), dui (MIT), Skia (BSD). No GPL or LGPL components are used
 by this compositor.
+
+## Input method
+
+The compositor is the desktop's system-wide 拼音 input method. It publishes
+`zwp_text_input_v3`, takes the keys while a client text field holds focus, draws
+the candidate strip under the caret, and commits the chosen word back. This is
+what makes typing work in Chromium/Electron, GTK, Qt and Firefox windows; dui's
+own text fields compose inside the app instead (`common/PolluxIme.h`), because
+dui's Wayland backend does not implement text-input.
+
+- dictionary: `pinyin_table.h`, generated from
+  `../common/PolluxPinyinData.h` by `scripts/gen-pinyin-table.py`
+- input source: `input_source` in `~/.config/polluxdesk/settings.conf`
+  (Ctrl+Space while a text field has focus toggles it and rewrites the file)
+- Chromium/Electron apps must be launched with `--enable-wayland-ime`, else they
+  never send `enable` and the compositor leaves their keys alone.

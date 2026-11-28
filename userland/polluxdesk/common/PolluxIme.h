@@ -160,7 +160,10 @@ private:
                 if (!Knows(piece)) {
                     continue;
                 }
-                if (best[i] + 1 < best[i + len]) {
+                // Ties go to the longer first word: "nihaoma" is 你好+吗,
+                // not 你+号码, which is how a reader splits it.  The
+                // compositor's C copy of this loop does the same.
+                if (best[i] + 1 <= best[i + len]) {
                     best[i + len] = best[i] + 1;
                     from[i + len] = len;
                 }
@@ -329,7 +332,13 @@ private:
 
     void CommitSelected() {
         if (m_candidates.empty()) {
-            Cancel();
+            // Nothing matched: commit the letters instead of swallowing them,
+            // so a typo costs an edit rather than a silent loss.
+            if (!m_buffer.empty()) {
+                Commit(m_buffer);
+            } else {
+                Cancel();
+            }
             return;
         }
         Commit(m_candidates[m_selected]);

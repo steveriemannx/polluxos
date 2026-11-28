@@ -344,18 +344,24 @@ void SpotlightForm::BuildUi()
     pRoot->SetAttribute("border_round", "16,16");
 
     // --- search field ------------------------------------------------------
+    // HLayout centres a child by its own valign, not by the row's child_align
+    // (that one only steers the horizontal axis), so every child of this row
+    // has to ask for vertical centring itself.
     ui::HBox* pSearchRow = new ui::HBox(this);
     pSearchRow->SetAttribute("width", "stretch");
     pSearchRow->SetAttribute("height", "52");
-    pSearchRow->SetAttribute("child_align", "vcenter");
 
     ui::Button* pIcon = new ui::Button(this);
     pIcon->SetAttribute("width", "30");
     pIcon->SetAttribute("height", "30");
     pIcon->SetAttribute("margin", "0,0,10,0");
+    pIcon->SetAttribute("valign", "center");
+    // 30x19 is the size the menu bar decodes this glyph at. The SVG canvas is
+    // 44x28 with the magnifier in the middle, so decoding it into a square box
+    // letterboxes it and the magnifier came out smaller than anywhere else.
     pIcon->SetBkImage(U8String("file='polluxdesk/icons/status_search_") +
                       (m_dark ? "white" : "black") +
-                      ".svg' width='24' height='24' halign='center' valign='center'");
+                      ".svg' width='30' height='19' halign='center' valign='center'");
     pIcon->SetStateColor(ui::kControlStateNormal, "#00000000");
     pIcon->SetStateColor(ui::kControlStateHot, "#00000000");
     pIcon->SetMouseEnabled(false);
@@ -366,13 +372,13 @@ void SpotlightForm::BuildUi()
     m_pSearch = pEdit;
     pEdit->SetAttribute("width", "stretch");
     pEdit->SetAttribute("height", "44");
+    pEdit->SetAttribute("valign", "center");
     pEdit->SetFontId("system_20");
     pEdit->SetTextColor(m_textDark);
     pEdit->SetBkColor("#00000000");
     pEdit->SetBorderColor("#00000000");
     pEdit->SetAttribute("border_size", "0");
     pEdit->SetLimitText(80);
-    pEdit->SetTextPadding(ui::UiPadding(0, 9, 0, 0), false);
     pEdit->onNavigate = [this](int delta) {
         if (m_results.empty()) {
             return;
@@ -410,6 +416,7 @@ void SpotlightForm::BuildUi()
     pEsc->SetAttribute("width", "40");
     pEsc->SetAttribute("height", "22");
     pEsc->SetAttribute("margin", "10,0,0,0");
+    pEsc->SetAttribute("valign", "center");
     pEsc->SetMouseEnabled(false);
     pSearchRow->AddItem(pEsc);
 
@@ -458,6 +465,9 @@ void SpotlightForm::BuildUi()
         pTitle->SetStateTextColor(ui::kControlStateHot, m_textDark);
         pTitle->SetAttribute("text_align", "left,vcenter");
         pTitle->SetAttribute("width", "stretch");
+        // HLayout only honours a child's own valign; the row's child_align
+        // leaves the title and the kind hugging the top of the 34px row.
+        pTitle->SetAttribute("valign", "center");
         pTitle->SetMouseEnabled(false);
         pRow->AddItem(pTitle);
 
@@ -467,6 +477,7 @@ void SpotlightForm::BuildUi()
         pKind->SetStateTextColor(ui::kControlStateHot, m_textHint);
         pKind->SetAttribute("text_align", "right,vcenter");
         pKind->SetAttribute("width", "88");
+        pKind->SetAttribute("valign", "center");
         pKind->SetMouseEnabled(false);
         pRow->AddItem(pKind);
 

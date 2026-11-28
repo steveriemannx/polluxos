@@ -14,10 +14,14 @@
  *  the parts that make a file list into a file browser.
  *
  *  Interactions:
- *    - single click selects a row, double click opens it
+ *    - single click selects a row, double click opens it; clicking the empty
+ *      part of the list clears the selection
  *    - clicking a column heading sorts by it, and again reverses it
- *    - right click opens a menu for that row (open / terminal here / move to
- *      the trash)
+ *    - right click opens a menu for that row (open / cut / copy / paste into
+ *      it / terminal here / move to the trash)
+ *    - right click on the empty part of the list pastes, makes a folder or
+ *      refreshes, the way the same click does in Explorer and Files
+ *    - a finished paste selects the items it created
  *    - the toolbar walks the history, goes up, makes a folder and switches
  *      between the list and the icon grid
  */
@@ -91,6 +95,51 @@ private:
     void NewFolder();
     void SetIconView(bool icons);
 
+    // ---- clipboard -------------------------------------------------------
+    /** Put the selected entries on the clipboard as copies and say so in the
+     *  status bar.  The list is shared with other browser windows through a
+     *  small file, so copying in one window and pasting in another works. */
+    void CopySelection();
+    /** The same, but as a cut: the paste moves the sources instead of
+     *  copying them, and consumes the clipboard when it finishes. */
+    void CutSelection();
+    /** Shared body of the two above; cut selects the paste verb. */
+    void StoreSelection(bool cut);
+    /** Copy or move everything on the clipboard into dir.  The operation runs
+     *  in a shell child; a marker file tells PollPaste when it has finished. */
+    void PasteInto(const U8String& dir);
+    /** Right-click menu for the empty part of the list: paste / new folder /
+     *  refresh. */
+    void ShowBackgroundMenu(const ui::UiPoint& pt);
+    /** Size and place the floating context menu at a click, kept inside the
+     *  window. */
+    void PlaceMenuAt(int width, int height, const ui::UiPoint& pt);
+    /** Replace the status bar's path with a short-lived message.  UpdateStatus
+     *  keeps showing it until it expires, so a listing does not wipe it. */
+    void ShowStatusNote(const U8String& note);
+    void LoadClipboard();
+    void SaveClipboard();
+    /** Empty the clipboard, in memory and for the other windows. */
+    void ClearClipboard();
+    /** Wait for the paste child to leave its marker, then refresh. */
+    void BeginPasteWait(const std::vector<U8String>& targets);
+    void PollPaste();
+
+    /** "dir/name" with exactly one slash between the parts. */
+    static U8String JoinPath(const U8String& dir, const U8String& name);
+    /** Last path component of an absolute path (no trailing slash). */
+    static U8String BaseName(const U8String& path);
+    /** True when path is ancestor itself or lies beneath it.  Both are
+     *  resolved first, so ".." and symlinked directories cannot hide the
+     *  fact that a folder is about to be copied into its own tree. */
+    static bool IsPathAtOrUnder(const U8String& ancestor, const U8String& path);
+    /** Where to put a pasted item without overwriting an existing one.
+     *  Clashes become "<stem> - 副本<ext>", then " - 副本 (2)", ...  reserved
+     *  holds the targets planned earlier in the same paste, which do not
+     *  exist on disk yet. */
+    static U8String UniqueTargetPath(const U8String& dir, const U8String& name,
+                                     const std::vector<U8String>& reserved);
+
     void ShowProperties(size_t index);
     bool IsSelected(size_t index) const;
 
@@ -116,6 +165,28 @@ private:
     // only the name stays with the file the click landed on.
     std::vector<U8String> m_selected;
     U8String m_anchor;                 // last clicked, for shift-click ranges
+
+    // Absolute paths of the copied items.  They are also written to
+    // ~/.cache/polluxdesk/files-clipboard (a mode word, then NUL-terminated
+    // paths), so a second browser window -- a separate process -- can paste
+    // what this one copied.  Empty means nothing has been copied.
+    std::vector<U8String> m_clipboard;
+    // A cut is pasted by moving, and is used up by that paste; a copy stays.
+    bool m_clipboardCut = false;
+    // What the running paste child is expected to create, the marker whose
+    // arrival means it has finished, and the poll that is watching for it.
+    // Only meaningful while m_pasteTimerId is non-zero.
+    std::vector<U8String> m_pasteTargets;
+    U8String m_pasteMarker;
+    U8String m_pasteDir;        // directory the paste is writing into
+    size_t   m_pasteTimerId = 0;
+    int      m_pasteTriesLeft = 0;
+    bool     m_pasteCut = false;   // this paste is a move
+    // A message that temporarily replaces the path in the status bar.  The
+    // sequence number keeps an older message's expiry from clearing a newer
+    // one that was shown before it fired.
+    U8String     m_statusNote;
+    unsigned int m_statusNoteSeq = 0;
 
     ui::VScrollBox* m_pFileList = nullptr;
     ui::HBox*       m_pHeaderRow = nullptr;

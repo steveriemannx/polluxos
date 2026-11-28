@@ -7,6 +7,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <csignal>
+#include <limits.h>
 #include <unistd.h>
 #include <dirent.h>
 #include <sys/stat.h>
@@ -121,6 +122,23 @@ void SetRadius(ui::Control* pControl, int radius, bool interactive)
 U8String Num(int value)
 {
     return ui::StringUtil::Printf("%d", value);
+}
+
+// Where the clipboard is kept between windows (and between runs).
+//
+// A file rather than a Wayland selection: dui's Wayland Clipboard is a stub
+// that returns false without talking to the compositor, and a file-list
+// "copy" has to carry paths anyway, not text to paste into an editor.  The
+// file starts with a mode word ("copy" or "cut"); every record is
+// NUL-terminated, so a file name containing a newline cannot be mistaken for
+// two entries.
+U8String ClipboardFile()
+{
+    const char* home = std::getenv("HOME");
+    if (home == nullptr || home[0] == '\0') {
+        return U8String();
+    }
+    return U8String(home) + "/.cache/polluxdesk/files-clipboard";
 }
 
 // Make a scroll pane re-measure itself after its contents have changed.
@@ -328,6 +346,29 @@ ui::Button* MakeToolButton(ui::Window* pWindow, const U8String& glyph,
     SetRadius(pButton, 6, true);
     pButton->SetToolTipText(tip);
     return pButton;
+}
+
+// One line of the floating context menu.
+//
+// Every state is transparent for the same reason the rest of the window has
+// no hover colour (see the note at the top of this file): a state that is set
+// and never cleared would paint whatever the pointer crossed last.  The
+// pressed flash is the only feedback a menu row needs.
+ui::Button* MakeMenuRow(ui::Window* pWindow, const U8String& label, bool danger)
+{
+    ui::Button* pItem = new ui::Button(pWindow);
+    pItem->SetText(label);
+    pItem->SetAttribute("font", "system_14");
+    pItem->SetStateTextColor(ui::kControlStateNormal,
+                             danger ? "#FFFF453A" : kTextBody);
+    pItem->SetAttribute("text_align", "left,vcenter");
+    pItem->SetAttribute("text_padding", "10,0,10,0");
+    pItem->SetAttribute("width", "stretch");
+    pItem->SetAttribute("height", "30");
+    pItem->SetAttribute("cursor_type", "hand");
+    SetAllStateColors(pItem, kTransparent);
+    SetRadius(pItem, 6, true);
+    return pItem;
 }
 
 // One line of text in the status bar.
@@ -718,6 +759,31 @@ void FilesForm::BuildContent(ui::HBox* pParent)
     m_pFileList->EnableScrollBar(true, false);
     m_pFileList->SetVerScrollUnitPixels(48, true);
 
+    // Right-clicking the empty part of the pane opens the paste menu.  The
+    // rows are children of this box and are the target of a right click on
+    // one of them, so this only fires where there is no row.
+    m_pFileList->AttachRClick([this](const ui::EventArgs& args) {
+        ShowBackgroundMenu(args.ptMouse);
+        return true;
+    });
+    // A plain left click on that same emptiness dismisses an open menu and
+    // clears the selection, the way clicking the white space of Explorer's
+    // list does.  Rows are the target of their own clicks, so this never
+    // swallows one.
+    m_pFileList->AttachButtonDown([this](const ui::EventArgs&) {
+        HideContextMenu();
+        if (!m_selected.empty()) {
+            m_selected.clear();
+            m_anchor.clear();
+            // This runs inside the pane's own event; rebuilding the rows now
+            // would delete controls while the dispatch is still under way.
+            ui::GlobalManager::Instance().Timer().AddTimer(GetWeakFlag(), [this]() {
+                ReloadList();
+            }, 1, 1);
+        }
+        return true;
+    });
+
     pContent->AddItem(m_pFileList);
 
     pParent->AddItem(pContent);
@@ -1047,6 +1113,12 @@ void FilesForm::ReloadList()
                 OpenRow(i);
                 return true;
             });
+            // The tiles get the same menu as the report rows: copy/paste must
+            // not depend on which view the window happens to be in.
+            pTile->AttachRClick([this, i](const ui::EventArgs& args) {
+                ShowEntryMenu(i, args.ptMouse);
+                return true;
+            });
             pRow->AddItem(pTile);
         }
         SyncScrollRange(m_pFileList);
@@ -1179,70 +1251,167 @@ void FilesForm::ShowEntryMenu(size_t index, const ui::UiPoint& pt)
     if (m_pContextMenu == nullptr || index >= m_entries.size()) {
         return;
     }
+
+    // Right-clicking a row outside the selection selects just that row, the
+    // way Explorer does; right-clicking one that is already selected keeps
+    // the selection, so copy/cut takes the whole set.  Rows are painted from
+    // m_selected when they are built and this runs inside a row's own event,
+    // so the list cannot be rebuilt here -- the sender would be destroyed
+    // mid-dispatch.  One timer turn later is soon enough.
+    if (!IsSelected(index)) {
+        m_selected.assign(1, m_entries[index].name);
+        m_anchor = m_entries[index].name;
+        ui::GlobalManager::Instance().Timer().AddTimer(GetWeakFlag(), [this]() {
+            ReloadList();
+        }, 1, 1);
+    }
     m_contextIndex = index;
-    m_selected.assign(1, m_entries[index].name);
-    m_anchor = m_entries[index].name;
+
+    // Pick up a copy or cut made in another browser window.  That is a
+    // separate process, so the clipboard file is the only way it can reach
+    // us.
+    LoadClipboard();
 
     m_pContextMenu->RemoveAllItems();
     const Entry& entry = m_entries[index];
 
-    struct Action { const char* label; int id; };
-    const Action actions[] = {
-        { "打开", 0 },
-        { "在终端中打开", 1 },
-        { "新建文件夹", 2 },
-        { "属性", 3 },
-        { "移到废纸篓", 4 },
-    };
+    enum ActionId { kOpen = 0, kCut, kCopy, kPasteInto, kTerminal, kNewFolder,
+                    kProperties, kTrash };
+    struct Action { const char* label; int id; bool danger; };
+    std::vector<Action> actions;
+    actions.push_back({ "打开", kOpen, false });
+    actions.push_back({ "剪切", kCut, false });
+    actions.push_back({ "复制", kCopy, false });
+    // Only a folder can take a paste, and only when there is something to
+    // paste: an entry that could never do anything is not shown at all.
+    if (entry.isDir && !m_clipboard.empty()) {
+        actions.push_back({ "粘贴到此处", kPasteInto, false });
+    }
+    actions.push_back({ "在终端中打开", kTerminal, false });
+    actions.push_back({ "新建文件夹", kNewFolder, false });
+    actions.push_back({ "属性", kProperties, false });
+    actions.push_back({ "移到废纸篓", kTrash, true });
+
+    const size_t row = index;
     for (const Action& action : actions) {
-        ui::Button* pItem = new ui::Button(this);
-        pItem->SetText(U8String(action.label));
-        pItem->SetAttribute("font", "system_14");
-        pItem->SetStateTextColor(ui::kControlStateNormal,
-                                 action.id == 4 ? "#FFFF453A" : kTextBody);
-        pItem->SetAttribute("text_align", "left,vcenter");
-        pItem->SetAttribute("text_padding", "10,0,10,0");
-        pItem->SetAttribute("width", "stretch");
-        pItem->SetAttribute("height", "30");
-        pItem->SetAttribute("cursor_type", "hand");
-        SetAllStateColors(pItem, kTransparent);
-        SetRadius(pItem, 6, true);
-        const size_t row = index;
+        ui::Button* pItem = MakeMenuRow(this, U8String(action.label),
+                                        action.danger);
         const int id = action.id;
         pItem->AttachClick([this, row, id](const ui::EventArgs&) {
             HideContextMenu();
             if (row >= m_entries.size()) {
                 return true;
             }
-            if (id == 0) {
+            switch (id) {
+            case kOpen:
                 OpenEntry(m_entries[row]);
-            } else if (id == 1) {
+                break;
+            case kCut:
+                CutSelection();
+                break;
+            case kCopy:
+                CopySelection();
+                break;
+            case kPasteInto:
+                PasteInto(JoinPath(m_curDir, m_entries[row].name));
+                break;
+            case kTerminal: {
                 U8String cmd = m_curDir;
                 ShellQuote(cmd);
                 LaunchCommand(U8String("wayst -e sh -c 'cd ") + cmd +
                               " && exec bash'");
-            } else if (id == 2) {
+                break;
+            }
+            case kNewFolder:
                 NewFolder();
-            } else if (id == 3) {
+                break;
+            case kProperties:
                 ShowProperties(row);
-            } else {
+                break;
+            case kTrash:
                 TrashEntry(row);
+                break;
             }
             return true;
         });
         m_pContextMenu->AddItem(pItem);
     }
 
+    const int width = 180;
+    const int height = 6 * 2 + 30 * static_cast<int>(actions.size());
+    PlaceMenuAt(width, height, pt);
+}
+
+void FilesForm::ShowBackgroundMenu(const ui::UiPoint& pt)
+{
+    if (m_pContextMenu == nullptr) {
+        return;
+    }
+    LoadClipboard();
+    m_pContextMenu->RemoveAllItems();
+
+    // "粘贴" keeps its place when the clipboard is empty -- greyed out, as in
+    // Explorer -- rather than disappearing, so the menu does not change shape
+    // under the pointer as copies come and go.
+    ui::Button* pPaste = MakeMenuRow(this, "粘贴", false);
+    if (m_clipboard.empty()) {
+        pPaste->SetEnabled(false);
+        pPaste->SetStateTextColor(ui::kControlStateNormal, kTextHint);
+        pPaste->SetStateTextColor(ui::kControlStateDisabled, kTextHint);
+        pPaste->SetAttribute("cursor_type", "arrow");
+    } else {
+        pPaste->AttachClick([this](const ui::EventArgs&) {
+            HideContextMenu();
+            PasteInto(m_curDir);
+            return true;
+        });
+    }
+    m_pContextMenu->AddItem(pPaste);
+
+    ui::Button* pNewFolder = MakeMenuRow(this, "新建文件夹", false);
+    pNewFolder->AttachClick([this](const ui::EventArgs&) {
+        HideContextMenu();
+        NewFolder();
+        return true;
+    });
+    m_pContextMenu->AddItem(pNewFolder);
+
+    ui::Button* pRefresh = MakeMenuRow(this, "刷新", false);
+    pRefresh->AttachClick([this](const ui::EventArgs&) {
+        HideContextMenu();
+        Refresh();
+        return true;
+    });
+    m_pContextMenu->AddItem(pRefresh);
+
+    PlaceMenuAt(180, 6 * 2 + 30 * 3, pt);
+}
+
+void FilesForm::PlaceMenuAt(int width, int height, const ui::UiPoint& pt)
+{
+    if (m_pContextMenu == nullptr) {
+        return;
+    }
+    // The width has to be set here as well as the height: ShowProperties
+    // widens this same floating menu, and a width left behind by it made the
+    // next entry menu 300px wide with its 180px rows stranded on the left.
     ui::UiRect client;
     GetClientRect(client);
-    const int width = 180;
-    const int height = 6 * 2 + 30 * 5;
     int px = pt.x;
     int py = pt.y;
-    if (px + width > client.right) px = client.right - width - 4;
-    if (py + height > client.bottom) py = client.bottom - height - 4;
-    if (px < 4) px = 4;
-    if (py < 4) py = 4;
+    if (px + width > client.right) {
+        px = client.right - width - 4;
+    }
+    if (py + height > client.bottom) {
+        py = client.bottom - height - 4;
+    }
+    if (px < 4) {
+        px = 4;
+    }
+    if (py < 4) {
+        py = 4;
+    }
+    m_pContextMenu->SetAttribute("width", Num(width));
     m_pContextMenu->SetAttribute("height", Num(height));
     m_pContextMenu->SetPos(ui::UiRect(px, py, px + width, py + height));
     m_pContextMenu->SetVisible(true);
@@ -1346,6 +1515,377 @@ void FilesForm::HideContextMenu()
         m_pContextMenu->SetVisible(false);
         InvalidateAll();
     }
+}
+
+// ---------------------------------------------------------------------------
+// Copy, cut and paste
+// ---------------------------------------------------------------------------
+
+void FilesForm::CopySelection()
+{
+    StoreSelection(false);
+}
+
+void FilesForm::CutSelection()
+{
+    StoreSelection(true);
+}
+
+void FilesForm::StoreSelection(bool cut)
+{
+    // Resolve the containing directory, not the entries: a relative start
+    // directory (or a symlinked one) must not leave a relative path in the
+    // clipboard file, but resolving an entry itself would turn a copied
+    // symlink into a copy of its target -- cp -R copies the link as a link.
+    U8String dir = m_curDir;
+    char resolved[PATH_MAX];
+    if (realpath(m_curDir.c_str(), resolved) != nullptr) {
+        dir = resolved;
+    }
+
+    std::vector<U8String> picked;
+    for (size_t i = 0; i < m_entries.size(); ++i) {
+        if (IsSelected(i)) {
+            picked.push_back(JoinPath(dir, m_entries[i].name));
+        }
+    }
+    if (picked.empty()) {
+        ShowStatusNote(cut ? "没有选中要剪切的项目" : "没有选中要复制的项目");
+        return;
+    }
+    m_clipboard = std::move(picked);
+    m_clipboardCut = cut;
+    SaveClipboard();
+    ShowStatusNote(U8String(cut ? "已剪切 " : "已复制 ") +
+                   Num(static_cast<int>(m_clipboard.size())) + " 项");
+    // Repaint the rows the selection took, and put the status bar back in
+    // step with it.
+    ReloadList();
+}
+
+void FilesForm::SaveClipboard()
+{
+    const U8String file = ClipboardFile();
+    if (file.empty()) {
+        return;
+    }
+    // mkdir directly rather than through the shell: the write below is not
+    // asynchronous, so ordering a child command first would race it.
+    const char* home = std::getenv("HOME");
+    const U8String cache = U8String(home) + "/.cache";
+    mkdir(cache.c_str(), 0700);
+    mkdir((cache + "/polluxdesk").c_str(), 0700);
+
+    FILE* fp = std::fopen(file.c_str(), "wb");
+    if (fp == nullptr) {
+        // The operation still works in this window; it just will not reach
+        // another one.
+        return;
+    }
+    // The first record is the mode word, so a paste in any window knows
+    // whether to copy or move.  It is written even for an empty list: "copy"
+    // followed by no paths is an explicitly cleared clipboard, which is not
+    // the same thing as a file that could not be written at all.
+    const char* mode = m_clipboardCut ? "cut" : "copy";
+    std::fwrite(mode, 1, std::strlen(mode), fp);
+    std::fputc('\0', fp);
+    for (const U8String& path : m_clipboard) {
+        std::fwrite(path.data(), 1, path.size(), fp);
+        std::fputc('\0', fp);
+    }
+    std::fclose(fp);
+}
+
+void FilesForm::ClearClipboard()
+{
+    m_clipboard.clear();
+    m_clipboardCut = false;
+    SaveClipboard();
+}
+
+void FilesForm::LoadClipboard()
+{
+    const U8String file = ClipboardFile();
+    if (file.empty()) {
+        return;
+    }
+    FILE* fp = std::fopen(file.c_str(), "rb");
+    if (fp == nullptr) {
+        return;
+    }
+    std::string data;
+    char buf[4096];
+    size_t got = 0;
+    while ((got = std::fread(buf, 1, sizeof(buf), fp)) > 0) {
+        data.append(buf, got);
+        if (data.size() > (1u << 20)) {
+            break;   // a list of paths, not a file delivery
+        }
+    }
+    std::fclose(fp);
+
+    std::vector<U8String> fields;
+    size_t begin = 0;
+    for (size_t i = 0; i < data.size(); ++i) {
+        if (data[i] != '\0') {
+            continue;
+        }
+        if (i > begin) {
+            fields.push_back(U8String(data.c_str() + begin, i - begin));
+        }
+        begin = i + 1;
+    }
+    // A zero-byte file is a failed write, not a request to forget: keep what
+    // this window already has in memory.
+    if (fields.empty()) {
+        return;
+    }
+
+    bool cut = false;
+    size_t first = 0;
+    if (fields[0] == "copy" || fields[0] == "cut") {
+        cut = (fields[0] == "cut");
+        first = 1;
+    }
+    // No mode word means a file from before cut existed; it was a copy, and
+    // its first record is a path rather than a verb.
+    m_clipboardCut = cut;
+    m_clipboard.assign(fields.begin() + first, fields.end());
+}
+
+void FilesForm::PasteInto(const U8String& dir)
+{
+    LoadClipboard();
+    if (m_clipboard.empty()) {
+        ShowStatusNote("剪贴板中没有可粘贴的项目");
+        return;
+    }
+    const bool cut = m_clipboardCut;
+    struct stat st;
+    if (dir.empty() || stat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
+        ShowStatusNote("无法粘贴到这个位置");
+        return;
+    }
+    if (m_pasteTimerId != 0) {
+        ShowStatusNote("上一个粘贴还在进行中");
+        return;
+    }
+
+    std::vector<U8String> targets;
+    U8String script;
+    int skipped = 0;
+    for (const U8String& source : m_clipboard) {
+        struct stat sourceStat;
+        if (lstat(source.c_str(), &sourceStat) != 0) {
+            ++skipped;   // moved or deleted since the copy/cut
+            continue;
+        }
+        // A folder pasted into its own tree would either recurse (copy) or
+        // fail halfway (move), so it is refused rather than attempted.
+        if (IsPathAtOrUnder(source, dir)) {
+            ++skipped;
+            continue;
+        }
+        const U8String target = UniqueTargetPath(dir, BaseName(source), targets);
+        U8String quotedSource = source;
+        U8String quotedTarget = target;
+        ShellQuote(quotedSource);
+        ShellQuote(quotedTarget);
+        // A cut is a move: the source is gone once the target is in place.
+        // A copy uses -R, not -Rp: preserving an owner the user cannot chown
+        // to would turn an ordinary paste of someone else's file into a
+        // permission error, and what paste means here is the content.  -R
+        // copies a symlink as a link, which is what was copied.  "--" ends
+        // the options, so a directory whose name starts with "-" (possible
+        // when the window was opened with a relative start directory) cannot
+        // be read as a flag.
+        script += cut ? "mv -- " : "cp -R -- ";
+        script += quotedSource + " " + quotedTarget + "\n";
+        targets.push_back(target);
+    }
+    if (targets.empty()) {
+        ShowStatusNote(skipped > 0 ? "不能把文件夹放到它自身内部"
+                                   : "剪贴板中的项目已不存在");
+        return;
+    }
+
+    // The shell touches this after the last copy/move, so its arrival --
+    // rather than the first target appearing -- is what says the operation
+    // has finished.  /tmp keeps it out of the directory the user is about to
+    // see refreshed.
+    static unsigned int s_pasteSeq = 0;
+    m_pasteMarker = ui::StringUtil::Printf("/tmp/.polluxdesk-files-paste-%ld-%u",
+                                           static_cast<long>(getpid()),
+                                           ++s_pasteSeq);
+    U8String quotedMarker = m_pasteMarker;
+    ShellQuote(quotedMarker);
+    script += "touch " + quotedMarker + "\n";
+
+    LaunchCommand(script);
+    m_pasteDir = dir;
+    m_pasteCut = cut;
+    ShowStatusNote(U8String(cut ? "正在移动 " : "正在粘贴 ") +
+                   Num(static_cast<int>(targets.size())) + " 项…");
+    BeginPasteWait(targets);
+}
+
+void FilesForm::BeginPasteWait(const std::vector<U8String>& targets)
+{
+    m_pasteTargets = targets;
+    // The cap only exists so a child that never reaches its marker (killed,
+    // or out of space before it runs) cannot keep the window polling for the
+    // rest of the session.  Two minutes is generous for a desktop copy or
+    // move.
+    m_pasteTriesLeft = 400;   // 400 x 300 ms
+    m_pasteTimerId = ui::GlobalManager::Instance().Timer().AddTimer(
+        GetWeakFlag(), [this]() { PollPaste(); }, 300, 0x7FFFFFFF);
+}
+
+void FilesForm::PollPaste()
+{
+    const bool childDone = !m_pasteMarker.empty() &&
+        access(m_pasteMarker.c_str(), F_OK) == 0;
+    if (!childDone && --m_pasteTriesLeft > 0) {
+        return;
+    }
+
+    if (m_pasteTimerId != 0) {
+        ui::GlobalManager::Instance().Timer().RemoveTimer(m_pasteTimerId);
+        m_pasteTimerId = 0;
+    }
+    if (!m_pasteMarker.empty()) {
+        unlink(m_pasteMarker.c_str());
+        m_pasteMarker.clear();
+    }
+
+    int copied = 0;
+    std::vector<U8String> pastedNames;
+    const bool inCurrentDir = (m_pasteDir == m_curDir);
+    for (const U8String& target : m_pasteTargets) {
+        struct stat st;
+        if (lstat(target.c_str(), &st) == 0) {
+            ++copied;
+            if (inCurrentDir) {
+                pastedNames.push_back(BaseName(target));
+            }
+        }
+    }
+    const int wanted = static_cast<int>(m_pasteTargets.size());
+    const bool cut = m_pasteCut;
+    m_pasteTargets.clear();
+    m_pasteDir.clear();
+    m_pasteCut = false;
+
+    // The new items are what the user just asked for, so they become the
+    // selection.  Only when they landed in the directory on screen: pasting
+    // into a subfolder must not select same-named rows in the listing here.
+    if (!pastedNames.empty()) {
+        m_selected = pastedNames;
+        m_anchor = pastedNames.back();
+    }
+    if (cut) {
+        // A cut is used up by the paste that consumes it; pasting again would
+        // only find the sources gone.
+        ClearClipboard();
+    }
+
+    Refresh();
+    if (!childDone) {
+        ShowStatusNote(cut ? "移动仍在进行，可稍后刷新"
+                           : "粘贴仍在进行，可稍后刷新");
+    } else if (copied == wanted) {
+        ShowStatusNote(U8String(cut ? "已移动 " : "已粘贴 ") + Num(copied) +
+                       " 项");
+    } else if (copied > 0) {
+        ShowStatusNote(U8String(cut ? "已移动 " : "已粘贴 ") + Num(copied) +
+                       "/" + Num(wanted) + " 项");
+    } else {
+        ShowStatusNote(cut ? "移动失败：源项目可能已被移动或删除"
+                           : "粘贴失败：源项目可能已被移动或删除");
+    }
+}
+
+U8String FilesForm::JoinPath(const U8String& dir, const U8String& name)
+{
+    if (dir.empty()) {
+        return name;
+    }
+    U8String joined = dir;
+    if (joined.back() != '/') {
+        joined += '/';
+    }
+    joined += name;
+    return joined;
+}
+
+U8String FilesForm::BaseName(const U8String& path)
+{
+    U8String trimmed = path;
+    while (trimmed.size() > 1 && trimmed.back() == '/') {
+        trimmed.pop_back();
+    }
+    const size_t slash = trimmed.find_last_of('/');
+    return (slash == U8String::npos) ? trimmed : trimmed.substr(slash + 1);
+}
+
+bool FilesForm::IsPathAtOrUnder(const U8String& ancestor, const U8String& path)
+{
+    char resolvedAncestor[PATH_MAX];
+    char resolvedPath[PATH_MAX];
+    if (realpath(ancestor.c_str(), resolvedAncestor) == nullptr ||
+        realpath(path.c_str(), resolvedPath) == nullptr) {
+        return false;
+    }
+    if (std::strcmp(resolvedAncestor, "/") == 0) {
+        return true;   // everything is under the root
+    }
+    const size_t length = std::strlen(resolvedAncestor);
+    return std::strncmp(resolvedAncestor, resolvedPath, length) == 0 &&
+           (resolvedPath[length] == '\0' || resolvedPath[length] == '/');
+}
+
+U8String FilesForm::UniqueTargetPath(const U8String& dir, const U8String& name,
+                                     const std::vector<U8String>& reserved)
+{
+    struct stat st;
+    const U8String direct = JoinPath(dir, name);
+    const auto planned = [&reserved](const U8String& path) {
+        return std::find(reserved.begin(), reserved.end(), path) !=
+               reserved.end();
+    };
+    // lstat, not access: a dangling symlink already occupies the name, and
+    // cp would follow the link to wherever it points.
+    if (lstat(direct.c_str(), &st) != 0 && !planned(direct)) {
+        return direct;
+    }
+
+    // A file keeps its extension: "notes.txt" becomes "notes - 副本.txt",
+    // not "notes.txt - 副本", which no longer looks like the same kind of
+    // file.  A directory keeps its whole name.
+    U8String stem = name;
+    U8String extension;
+    const bool isDir = lstat(direct.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+    if (!isDir) {
+        const size_t dot = name.find_last_of('.');
+        if (dot != U8String::npos && dot != 0 && dot + 1 < name.size()) {
+            stem = name.substr(0, dot);
+            extension = name.substr(dot);
+        }
+    }
+    for (int n = 1; n < 10000; ++n) {
+        U8String candidate = stem + " - 副本";
+        if (n > 1) {
+            candidate += " (" + Num(n) + ")";
+        }
+        candidate += extension;
+        const U8String path = JoinPath(dir, candidate);
+        if (!planned(path) && lstat(path.c_str(), &st) != 0) {
+            return path;
+        }
+    }
+    // Nothing sensible left; the timestamp almost certainly is free.
+    return JoinPath(dir, stem + " - 副本 " +
+                    Num(static_cast<int>(std::time(nullptr))) + extension);
 }
 
 void FilesForm::TrashEntry(size_t index)
@@ -1525,16 +2065,30 @@ void FilesForm::UpdateBreadcrumb()
     }
 }
 
+void FilesForm::ShowStatusNote(const U8String& note)
+{
+    m_statusNote = note;
+    const unsigned int seq = ++m_statusNoteSeq;
+    if (m_pStatusLabel != nullptr) {
+        m_pStatusLabel->SetText(note);
+    }
+    // The message expires on its own.  An older expiry must not clear a newer
+    // message that replaced it in the meantime, which the sequence guards.
+    ui::GlobalManager::Instance().Timer().AddTimer(GetWeakFlag(), [this, seq]() {
+        if (seq != m_statusNoteSeq) {
+            return;
+        }
+        m_statusNote.clear();
+        UpdateStatus();
+    }, 2600, 1);
+}
+
 void FilesForm::UpdateStatus()
 {
     if (m_pStatusLabel != nullptr) {
-        size_t dirs = 0;
-        for (const Entry& entry : m_entries) {
-            if (entry.isDir) {
-                ++dirs;
-            }
-        }
-        m_pStatusLabel->SetText(m_curDir);
+        // A copy/paste message owns the path slot until it expires; a listing
+        // made while it is up must not wipe it.
+        m_pStatusLabel->SetText(m_statusNote.empty() ? m_curDir : m_statusNote);
     }
     if (m_pSelectionLabel != nullptr) {
         // The full path sits here rather than in a floating label over the

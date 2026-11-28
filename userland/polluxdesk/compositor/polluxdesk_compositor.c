@@ -42,6 +42,7 @@
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_shm.h>
 #include <wlr/types/wlr_subcompositor.h>
+#include <wlr/types/wlr_text_input_v3.h>
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include <wlr/types/wlr_virtual_pointer_v1.h>
 #include <wlr/types/wlr_xcursor_manager.h>
@@ -101,6 +102,8 @@ enum polluxdesk_cursor_mode {
 	POLLUXDESK_CURSOR_MOVE,
 	POLLUXDESK_CURSOR_RESIZE,
 };
+
+struct polluxdesk_text_input;
 
 struct polluxdesk_server {
 	struct wl_display *wl_display;
@@ -191,6 +194,23 @@ struct polluxdesk_server {
 	 * reset -- so without this the resize arrow stayed up across the whole
 	 * window. */
 	bool resize_cursor_shown;
+
+	/* Input method: zwp_text_input_v3 plus the pinyin engine that used to
+	 * live only inside dui's text controls.  See the "Input method" section
+	 * below for why it has to sit in the compositor to reach Chromium, GTK
+	 * and Qt windows. */
+	struct wlr_text_input_manager_v3 *text_input_manager;
+	struct wl_listener new_text_input;
+	struct wl_list text_inputs;
+	struct polluxdesk_text_input *ime_target;
+	char ime_buffer[64];
+	size_t ime_buffer_len;
+	char ime_candidates[9][64];
+	int ime_candidate_count;
+	int ime_selected;
+	struct wlr_scene_tree *ime_tree;
+	struct wlr_scene_buffer *ime_panel;
+	struct wlr_scene_buffer *ime_labels[10];
 };
 
 struct polluxdesk_output {
@@ -304,6 +324,18 @@ struct polluxdesk_keyboard {
 	struct wl_listener destroy;
 };
 
+/* One zwp_text_input_v3 created by a client (a focused text field). */
+struct polluxdesk_text_input {
+	struct wl_list link;
+	struct polluxdesk_server *server;
+	struct wlr_text_input_v3 *wlr;
+
+	struct wl_listener enable;
+	struct wl_listener commit;
+	struct wl_listener disable;
+	struct wl_listener destroy;
+};
+
 
 #ifndef BTN_LEFT
 #define BTN_LEFT 0x110
@@ -392,8 +424,9 @@ static uint32_t utf8_next_codepoint(const unsigned char **cursor) {
 	return 0xFFFD;
 }
 
-static struct wlr_buffer *title_text_buffer_create(const char *text,
-		bool active, int max_width) {
+static struct wlr_buffer *text_buffer_create(const char *text,
+		uint8_t red, uint8_t green, uint8_t blue, int font_px,
+		int max_width) {
 	if (text == NULL || text[0] == '\0' || max_width <= 0 ||
 			!FcInit() || (!g_title_font_library_ready &&
 			FT_Init_FreeType(&g_title_font_library) != 0)) {
@@ -447,7 +480,7 @@ static struct wlr_buffer *title_text_buffer_create(const char *text,
 	FT_Error error = FT_New_Face(g_title_font_library,
 		(const char *)font_path, 0, &face);
 	FcPatternDestroy(match);
-	if (error != 0 || FT_Set_Pixel_Sizes(face, 0, POLLUXDESK_TITLE_TEXT_HEIGHT) != 0) {
+	if (error != 0 || FT_Set_Pixel_Sizes(face, 0, (FT_UInt)font_px) != 0) {
 		if (error == 0) {
 			FT_Done_Face(face);
 		}
@@ -482,7 +515,12 @@ static struct wlr_buffer *title_text_buffer_create(const char *text,
 		free(codepoints);
 		return NULL;
 	}
-	const int text_height = 18;
+	/* The bitmap is as tall as the font needs: a fixed 18px box clipped the
+	 * descenders (and the bottom strokes of tall CJK glyphs) once the
+	 * candidate strip started using a larger face than the window titles. */
+	const int ascent = (int)((face->size->metrics.ascender + 63) >> 6);
+	const int descent = (int)(-((face->size->metrics.descender - 63) >> 6));
+	const int text_height = ascent + descent + 2;
 	struct polluxdesk_shadow_buffer *buffer = calloc(1, sizeof(*buffer));
 	if (buffer == NULL) {
 		FT_Done_Face(face);
@@ -498,10 +536,7 @@ static struct wlr_buffer *title_text_buffer_create(const char *text,
 		return NULL;
 	}
 
-	const uint8_t red = active ? 43 : 126;
-	const uint8_t green = active ? 47 : 131;
-	const uint8_t blue = active ? 54 : 141;
-	const int baseline = (int)(face->size->metrics.ascender >> 6);
+	const int baseline = ascent + 1;
 	FT_Pos pen_x = 0;
 	previous = 0;
 	for (size_t i = 0; i < count; ++i) {
@@ -557,6 +592,12 @@ static struct wlr_buffer *title_text_buffer_create(const char *text,
 	free(codepoints);
 	wlr_buffer_init(&buffer->base, &shadow_buffer_impl, text_width, text_height);
 	return &buffer->base;
+}
+
+static struct wlr_buffer *title_text_buffer_create(const char *text,
+		bool active, int max_width) {
+	return text_buffer_create(text, active ? 43 : 126, active ? 47 : 131,
+		active ? 54 : 141, POLLUXDESK_TITLE_TEXT_HEIGHT, max_width);
 }
 
 /* Signed distance to the rounded-rectangle window outline. Negative inside,
@@ -638,9 +679,7 @@ static const char *kMenuLabels[POLLUXDESK_MENU_ITEMS] = {
 };
 #define POLLUXDESK_MENU_HEIGHT (163 + POLLUXDESK_MENU_ITEM_HEIGHT + 6)
 
-static struct wlr_buffer *menu_panel_buffer_create(void) {
-	const int width = POLLUXDESK_MENU_WIDTH;
-	const int height = POLLUXDESK_MENU_HEIGHT;
+static struct wlr_buffer *rounded_panel_buffer_create(int width, int height) {
 	const int margin = POLLUXDESK_MENU_SHADOW;
 	const int bw = width + margin * 2;
 	const int bh = height + margin * 2;
@@ -686,6 +725,11 @@ static struct wlr_buffer *menu_panel_buffer_create(void) {
 	}
 	wlr_buffer_init(&panel->base, &shadow_buffer_impl, bw, bh);
 	return &panel->base;
+}
+
+static struct wlr_buffer *menu_panel_buffer_create(void) {
+	return rounded_panel_buffer_create(POLLUXDESK_MENU_WIDTH,
+		POLLUXDESK_MENU_HEIGHT);
 }
 
 static void window_menu_ensure(struct polluxdesk_server *server) {
@@ -1043,6 +1087,719 @@ static struct wlr_buffer *titlebar_button_glyph_buffer_create(int button) {
 	}
 	wlr_buffer_init(&buf->base, &shadow_buffer_impl, size, size);
 	return &buf->base;
+}
+
+/* ---------------------------------------------------------------------------
+ * Input method: zwp_text_input_v3 + pinyin
+ *
+ * dui's text fields compose pinyin themselves (common/PolluxIme.h), which is
+ * why 拼音 worked in Settings and Spotlight but nowhere else: a GTK, Qt or
+ * Chromium window never sees those text controls, and dui's Wayland backend
+ * does not speak the text-input protocol.  For every other client the input
+ * method has to live in the compositor, and on Wayland that means
+ * zwp_text_input_v3: the client's text field says "I am a text input", the
+ * compositor takes the keystrokes while a composition is in progress, draws
+ * the candidates, and sends the chosen text back.
+ *
+ * The dictionary is the same one the dui controls use -- pinyin_table.h is
+ * generated from common/PolluxPinyinData.h by scripts/gen-pinyin-table.py --
+ * and the input source is the same setting (input_source in
+ * ~/.config/polluxdesk/settings.conf), so the menu bar's 拼/A button,
+ * Settings, Ctrl+Space and this engine all agree.
+ *
+ * Scope: this covers every client that implements text-input-v3 (Chromium and
+ * Electron, GTK, Qt, Firefox).  Terminals such as wayst neither implement it
+ * nor take text any other way, so they still see plain keys -- 终端里打中文
+ * needs the terminal to grow text-input support, not the compositor.
+ * -------------------------------------------------------------------------*/
+#include "pinyin_table.h"
+
+#define IME_MAX_CANDIDATES 9
+#define IME_MAX_BUFFER 32
+#define IME_CANDIDATE_BYTES 64
+#define IME_PANEL_HEIGHT 44
+#define IME_PANEL_PADDING 12
+#define IME_FONT_PX 16
+
+struct ime_entry {
+	const char *key;
+	const char *values;
+	size_t key_len;
+};
+
+static struct ime_entry *g_ime_entries;
+static size_t g_ime_entry_count;
+static char *g_ime_table;
+
+static void ime_dictionary_init(void) {
+	if (g_ime_entries != NULL) {
+		return;
+	}
+	g_ime_table = strdup(kPinyinTable);
+	if (g_ime_table == NULL) {
+		return;
+	}
+	size_t lines = 1;
+	for (const char *p = g_ime_table; *p != '\0'; ++p) {
+		if (*p == '\n') {
+			++lines;
+		}
+	}
+	g_ime_entries = calloc(lines, sizeof(*g_ime_entries));
+	if (g_ime_entries == NULL) {
+		free(g_ime_table);
+		g_ime_table = NULL;
+		return;
+	}
+	char *line = g_ime_table;
+	while (line != NULL && *line != '\0') {
+		char *end = strchr(line, '\n');
+		if (end != NULL) {
+			*end = '\0';
+		}
+		char *equals = strchr(line, '=');
+		if (equals != NULL && equals != line) {
+			*equals = '\0';
+			g_ime_entries[g_ime_entry_count].key = line;
+			g_ime_entries[g_ime_entry_count].values = equals + 1;
+			g_ime_entries[g_ime_entry_count].key_len =
+				(size_t)(equals - line);
+			++g_ime_entry_count;
+		}
+		line = end != NULL ? end + 1 : NULL;
+	}
+}
+
+static const char *ime_lookup(const char *key, size_t len) {
+	ime_dictionary_init();
+	for (size_t i = 0; i < g_ime_entry_count; ++i) {
+		if (g_ime_entries[i].key_len == len &&
+				memcmp(g_ime_entries[i].key, key, len) == 0) {
+			return g_ime_entries[i].values;
+		}
+	}
+	return NULL;
+}
+
+/* Copy the space-separated candidates of one dictionary row into `out`. */
+static void ime_collect_values(const char *values,
+		char out[][IME_CANDIDATE_BYTES], int *count, int max) {
+	const char *p = values;
+	while (*p != '\0' && *count < max) {
+		while (*p == ' ') {
+			++p;
+		}
+		const char *start = p;
+		while (*p != '\0' && *p != ' ') {
+			++p;
+		}
+		const size_t len = (size_t)(p - start);
+		if (len == 0 || len >= IME_CANDIDATE_BYTES) {
+			continue;
+		}
+		bool duplicate = false;
+		for (int i = 0; i < *count; ++i) {
+			if (strlen(out[i]) == len && memcmp(out[i], start, len) == 0) {
+				duplicate = true;
+				break;
+			}
+		}
+		if (!duplicate) {
+			memcpy(out[*count], start, len);
+			out[*count][len] = '\0';
+			++(*count);
+		}
+	}
+}
+
+/* Cover the whole buffer with dictionary keys, fewest pieces first, and join
+ * their most common characters: "nihao" -> 你好 even when the table has no
+ * entry for the whole word. */
+static void ime_collect_segmented(const char *buffer,
+		char out[][IME_CANDIDATE_BYTES], int *count, int max) {
+	const size_t n = strlen(buffer);
+	if (n == 0 || n > 24) {
+		return;
+	}
+	const size_t inf = 1000;
+	size_t best[25];
+	size_t from[25];
+	for (size_t i = 0; i <= n; ++i) {
+		best[i] = inf;
+		from[i] = 0;
+	}
+	best[0] = 0;
+	for (size_t i = 0; i < n; ++i) {
+		if (best[i] >= inf) {
+			continue;
+		}
+		for (size_t len = 6; len >= 1; --len) {
+			if (i + len > n || ime_lookup(buffer + i, len) == NULL) {
+				continue;
+			}
+			/* Ties go to the longer first word: "nihaoma" is 你好+吗,
+			 * not 你+号码, exactly as a reader would split it. */
+			if (best[i] + 1 <= best[i + len]) {
+				best[i + len] = best[i] + 1;
+				from[i + len] = len;
+			}
+		}
+	}
+	if (best[n] >= inf) {
+		return;
+	}
+	/* Walk the split from the back (that is how `from` is filled), but emit
+	 * the pieces in reading order: appending while walking backwards produced
+	 * 吗好你 for nihaoma. */
+	const char *pieces[25];
+	size_t lengths[25];
+	int piece_count = 0;
+	size_t at = n;
+	while (at > 0) {
+		const size_t len = from[at];
+		if (len == 0 || piece_count >= 25) {
+			return;
+		}
+		const char *values = ime_lookup(buffer + at - len, len);
+		if (values == NULL) {
+			return;
+		}
+		pieces[piece_count] = values;
+		lengths[piece_count] = len;
+		++piece_count;
+		at -= len;
+	}
+	char joined[128] = "";
+	size_t joined_len = 0;
+	for (int index = piece_count - 1; index >= 0; --index) {
+		const char *p = pieces[index];
+		while (*p == ' ') {
+			++p;
+		}
+		const char *start = p;
+		while (*p != '\0' && *p != ' ') {
+			++p;
+		}
+		const size_t piece = (size_t)(p - start);
+		if (joined_len + piece + 1 >= sizeof(joined)) {
+			return;
+		}
+		memcpy(joined + joined_len, start, piece);
+		joined_len += piece;
+		joined[joined_len] = '\0';
+	}
+	if (joined_len == 0) {
+		return;
+	}
+	for (int i = 0; i < *count; ++i) {
+		if (strcmp(out[i], joined) == 0) {
+			return;
+		}
+	}
+	if (*count < max) {
+		snprintf(out[*count], IME_CANDIDATE_BYTES, "%s", joined);
+		++(*count);
+	}
+}
+
+static int ime_candidates_for(const char *buffer,
+		char out[][IME_CANDIDATE_BYTES], int max) {
+	int count = 0;
+	const char *values = ime_lookup(buffer, strlen(buffer));
+	if (values != NULL) {
+		ime_collect_values(values, out, &count, max);
+	}
+	ime_collect_segmented(buffer, out, &count, max);
+	return count;
+}
+
+/* -- the input source, shared with the desktop through settings.conf -------- */
+
+static void ime_settings_path(char *path, size_t size) {
+	const char *home = getenv("HOME");
+	if (home == NULL) {
+		path[0] = '\0';
+		return;
+	}
+	snprintf(path, size, "%s/.config/polluxdesk/settings.conf", home);
+}
+
+static bool ime_input_source_is_pinyin(void) {
+	char path[1024];
+	ime_settings_path(path, sizeof(path));
+	if (path[0] == '\0') {
+		return false;
+	}
+	FILE *file = fopen(path, "r");
+	if (file == NULL) {
+		return false;
+	}
+	bool pinyin = false;
+	char line[256];
+	while (fgets(line, sizeof(line), file) != NULL) {
+		if (strncmp(line, "input_source=", 13) == 0) {
+			char value[32] = "";
+			sscanf(line + 13, "%31s", value);
+			pinyin = strcmp(value, "en") != 0;
+		}
+	}
+	fclose(file);
+	return pinyin;
+}
+
+/* Rewrite one key in settings.conf the same way dui's SaveKey does: read all,
+ * replace, write a sibling, rename.  Both the desktop and this engine stat the
+ * file, so the change is picked up within a second on either side. */
+static void ime_write_input_source(bool pinyin) {
+	const char *home = getenv("HOME");
+	if (home == NULL) {
+		return;
+	}
+	char dir[1024];
+	char path[1100];
+	char temp[1200];
+	snprintf(dir, sizeof(dir), "%s/.config/polluxdesk", home);
+	mkdir(dir, 0755);
+	snprintf(path, sizeof(path), "%s/settings.conf", dir);
+	snprintf(temp, sizeof(temp), "%s/settings.conf.ime", dir);
+
+	FILE *in = fopen(path, "r");
+	FILE *out = fopen(temp, "w");
+	if (out == NULL) {
+		if (in != NULL) {
+			fclose(in);
+		}
+		return;
+	}
+	bool replaced = false;
+	char line[256];
+	if (in != NULL) {
+		while (fgets(line, sizeof(line), in) != NULL) {
+			if (strncmp(line, "input_source=", 13) == 0) {
+				fprintf(out, "input_source=%s\n",
+					pinyin ? "pinyin" : "en");
+				replaced = true;
+			} else {
+				fputs(line, out);
+			}
+		}
+		fclose(in);
+	}
+	if (!replaced) {
+		fprintf(out, "input_source=%s\n", pinyin ? "pinyin" : "en");
+	}
+	fflush(out);
+	fsync(fileno(out));
+	fclose(out);
+	rename(temp, path);
+}
+
+/* -- candidate strip ------------------------------------------------------- */
+
+static struct polluxdesk_toplevel *ime_toplevel_for_surface(
+		struct polluxdesk_server *server, struct wlr_surface *surface) {
+	struct polluxdesk_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (toplevel->xdg_toplevel != NULL &&
+				toplevel->xdg_toplevel->base != NULL &&
+				toplevel->xdg_toplevel->base->surface == surface) {
+			return toplevel;
+		}
+	}
+	return NULL;
+}
+
+/* wlroots asserts that enter is only sent to a text input that is not already
+ * on a surface, so a move has to be a leave followed by an enter. */
+static void ime_text_input_enter(struct wlr_text_input_v3 *text_input,
+		struct wlr_surface *surface) {
+	if (text_input->focused_surface == surface) {
+		return;
+	}
+	if (text_input->focused_surface != NULL) {
+		wlr_text_input_v3_send_leave(text_input);
+	}
+	wlr_text_input_v3_send_enter(text_input, surface);
+}
+
+static void ime_popup_ensure(struct polluxdesk_server *server) {
+	if (server->ime_tree != NULL) {
+		return;
+	}
+	struct wlr_scene_tree *tree =
+		wlr_scene_tree_create(&server->scene->tree);
+	if (tree == NULL) {
+		return;
+	}
+	server->ime_tree = tree;
+	server->ime_panel = wlr_scene_buffer_create(tree, NULL);
+	for (int i = 0; i < IME_MAX_CANDIDATES; ++i) {
+		server->ime_labels[i] = wlr_scene_buffer_create(tree, NULL);
+	}
+	wlr_scene_node_set_enabled(&tree->node, false);
+}
+
+static void ime_popup_hide(struct polluxdesk_server *server) {
+	if (server->ime_tree != NULL) {
+		wlr_scene_node_set_enabled(&server->ime_tree->node, false);
+	}
+}
+
+static void ime_popup_show(struct polluxdesk_server *server) {
+	struct polluxdesk_text_input *target = server->ime_target;
+	if (target == NULL || server->ime_candidate_count == 0 ||
+			target->wlr->focused_surface == NULL) {
+		ime_popup_hide(server);
+		return;
+	}
+	ime_popup_ensure(server);
+	if (server->ime_tree == NULL || server->ime_panel == NULL) {
+		return;
+	}
+
+	struct wlr_buffer *labels[IME_MAX_CANDIDATES] = { 0 };
+	int widths[IME_MAX_CANDIDATES] = { 0 };
+	int content = 0;
+	char text[96];
+	for (int i = 0; i < server->ime_candidate_count; ++i) {
+		snprintf(text, sizeof(text), "%d %s", i + 1,
+			server->ime_candidates[i]);
+		if (i == server->ime_selected) {
+			labels[i] = text_buffer_create(text, 10, 132, 255,
+				IME_FONT_PX, 320);
+		} else {
+			labels[i] = text_buffer_create(text, 58, 58, 64,
+				IME_FONT_PX, 320);
+		}
+		widths[i] = labels[i] != NULL ? labels[i]->width : 0;
+		content += widths[i] + 14;
+	}
+	const int width = content + IME_PANEL_PADDING;
+	const int height = IME_PANEL_HEIGHT;
+
+	struct wlr_buffer *panel = rounded_panel_buffer_create(width, height);
+	if (panel != NULL) {
+		wlr_scene_buffer_set_buffer(server->ime_panel, panel);
+		wlr_scene_node_set_position(&server->ime_panel->node,
+			-POLLUXDESK_MENU_SHADOW, -POLLUXDESK_MENU_SHADOW);
+		wlr_buffer_drop(panel);
+	}
+	int x = IME_PANEL_PADDING / 2;
+	for (int i = 0; i < IME_MAX_CANDIDATES; ++i) {
+		struct wlr_scene_buffer *label = server->ime_labels[i];
+		if (label == NULL) {
+			continue;
+		}
+		if (i >= server->ime_candidate_count || labels[i] == NULL) {
+			wlr_scene_node_set_enabled(&label->node, false);
+			if (labels[i] != NULL) {
+				wlr_buffer_drop(labels[i]);
+			}
+			continue;
+		}
+		wlr_scene_buffer_set_buffer(label, labels[i]);
+		const int label_h = labels[i]->height;
+		const int label_y = (height - label_h) / 2;
+		wlr_scene_node_set_position(&label->node, x,
+			label_y > 0 ? label_y : 0);
+		wlr_scene_node_set_enabled(&label->node, true);
+		x += widths[i] + 14;
+		wlr_buffer_drop(labels[i]);
+	}
+
+	/* Anchor the strip under the caret the client reported. */
+	struct wlr_box caret = target->wlr->current.cursor_rectangle;
+	struct polluxdesk_toplevel *toplevel =
+		ime_toplevel_for_surface(server, target->wlr->focused_surface);
+	int anchor_x = 0;
+	int anchor_y = 0;
+	if (caret.width == 0 && caret.height == 0 && caret.x == 0 && caret.y == 0) {
+		/* The client did not say where its caret is (some toolkits only send
+		 * the rectangle after the first composition).  Put the strip under
+		 * the pointer rather than in the window's top-left corner, which
+		 * looked like the input method ignoring the text field. */
+		anchor_x = (int)server->cursor->x;
+		anchor_y = (int)server->cursor->y + 18;
+		toplevel = NULL;
+	}
+	if (toplevel != NULL) {
+		struct wlr_scene_tree *tree = toplevel->content_tree != NULL
+			? toplevel->content_tree : toplevel->scene_tree;
+		int left = 0, top = 0;
+		wlr_scene_node_coords(&tree->node, &left, &top);
+		anchor_x = left + caret.x;
+		anchor_y = top + caret.y + (caret.height > 0 ? caret.height : 20) + 6;
+	}
+	struct wlr_box area;
+	wlr_output_layout_get_box(server->output_layout, NULL, &area);
+	if (anchor_x + width > area.x + area.width - 8) {
+		anchor_x = area.x + area.width - width - 8;
+	}
+	if (anchor_x < area.x + 8) {
+		anchor_x = area.x + 8;
+	}
+	if (anchor_y + height > area.y + area.height - 8) {
+		anchor_y = anchor_y - height - (caret.height > 0 ? caret.height : 20) - 12;
+	}
+	if (anchor_y < area.y + 8) {
+		anchor_y = area.y + 8;
+	}
+
+	wlr_scene_node_set_position(&server->ime_tree->node, anchor_x, anchor_y);
+	wlr_scene_node_raise_to_top(&server->ime_tree->node);
+	wlr_scene_node_set_enabled(&server->ime_tree->node, true);
+}
+
+/* -- composition ----------------------------------------------------------- */
+
+static void ime_cancel(struct polluxdesk_server *server) {
+	const bool was_composing = server->ime_buffer_len > 0;
+	server->ime_buffer_len = 0;
+	server->ime_buffer[0] = '\0';
+	server->ime_candidate_count = 0;
+	server->ime_selected = 0;
+	ime_popup_hide(server);
+	if (was_composing && server->ime_target != NULL) {
+		wlr_text_input_v3_send_preedit_string(server->ime_target->wlr,
+			"", 0, 0);
+		wlr_text_input_v3_send_done(server->ime_target->wlr);
+	}
+}
+
+static void ime_refresh(struct polluxdesk_server *server) {
+	server->ime_candidate_count = ime_candidates_for(server->ime_buffer,
+		server->ime_candidates, IME_MAX_CANDIDATES);
+	if (server->ime_selected >= server->ime_candidate_count) {
+		server->ime_selected = 0;
+	}
+	if (server->ime_target != NULL) {
+		wlr_text_input_v3_send_preedit_string(server->ime_target->wlr,
+			server->ime_buffer, (int32_t)server->ime_buffer_len,
+			(int32_t)server->ime_buffer_len);
+		wlr_text_input_v3_send_done(server->ime_target->wlr);
+	}
+	ime_popup_show(server);
+}
+
+static void ime_commit_selected(struct polluxdesk_server *server) {
+	char text[IME_CANDIDATE_BYTES] = "";
+	if (server->ime_candidate_count > 0) {
+		snprintf(text, sizeof(text), "%s",
+			server->ime_candidates[server->ime_selected]);
+	} else {
+		/* Nothing matched: commit the letters instead of swallowing them. */
+		snprintf(text, sizeof(text), "%s", server->ime_buffer);
+	}
+	struct polluxdesk_text_input *target = server->ime_target;
+	server->ime_buffer_len = 0;
+	server->ime_buffer[0] = '\0';
+	server->ime_candidate_count = 0;
+	server->ime_selected = 0;
+	ime_popup_hide(server);
+	if (target != NULL && text[0] != '\0') {
+		wlr_text_input_v3_send_preedit_string(target->wlr, "", 0, 0);
+		wlr_text_input_v3_send_commit_string(target->wlr, text);
+		wlr_text_input_v3_send_done(target->wlr);
+	}
+}
+
+/* Pick the text input that belongs to the surface holding keyboard focus. */
+static void ime_sync_focus(struct polluxdesk_server *server) {
+	struct wlr_surface *surface = server->seat != NULL
+		? server->seat->keyboard_state.focused_surface : NULL;
+	struct polluxdesk_text_input *match = NULL;
+	if (surface != NULL) {
+		struct wl_client *client = wl_resource_get_client(surface->resource);
+		struct polluxdesk_text_input *candidate;
+		wl_list_for_each(candidate, &server->text_inputs, link) {
+			if (wl_resource_get_client(candidate->wlr->resource) != client) {
+				continue;
+			}
+			/* Tell the client which surface a focused field is on.  Chromium
+			 * only sends `enable` after it knows (it commits surrounding text
+			 * first), so the enter cannot wait for the enable. */
+			ime_text_input_enter(candidate->wlr, surface);
+			if (candidate->wlr->pending_enabled && match == NULL) {
+				match = candidate;
+			}
+		}
+	}
+	if (match == server->ime_target) {
+		if (match != NULL) {
+			ime_popup_show(server);
+		}
+		return;
+	}
+	ime_cancel(server);
+	if (server->ime_target != NULL) {
+		wlr_text_input_v3_send_leave(server->ime_target->wlr);
+	}
+	server->ime_target = match;
+	wlr_log(WLR_DEBUG, "ime: target %s (surface %p)", match != NULL ? "set" : "none", (void *)surface);
+	if (match != NULL) {
+		ime_text_input_enter(match->wlr, surface);
+	}
+}
+
+static void text_input_handle_enable(struct wl_listener *listener, void *data) {
+	struct polluxdesk_text_input *text_input =
+		wl_container_of(listener, text_input, enable);
+	wlr_log(WLR_DEBUG, "ime: enable request");
+	ime_sync_focus(text_input->server);
+}
+
+static void text_input_handle_commit(struct wl_listener *listener, void *data) {
+	struct polluxdesk_text_input *text_input =
+		wl_container_of(listener, text_input, commit);
+	ime_sync_focus(text_input->server);
+}
+
+static void text_input_handle_disable(struct wl_listener *listener, void *data) {
+	struct polluxdesk_text_input *text_input =
+		wl_container_of(listener, text_input, disable);
+	wlr_log(WLR_DEBUG, "ime: disable request");
+	if (text_input->server->ime_target == text_input) {
+		ime_cancel(text_input->server);
+		text_input->server->ime_target = NULL;
+	}
+}
+
+static void text_input_handle_destroy(struct wl_listener *listener, void *data) {
+	struct polluxdesk_text_input *text_input =
+		wl_container_of(listener, text_input, destroy);
+	if (text_input->server->ime_target == text_input) {
+		ime_cancel(text_input->server);
+		text_input->server->ime_target = NULL;
+	}
+	wl_list_remove(&text_input->enable.link);
+	wl_list_remove(&text_input->commit.link);
+	wl_list_remove(&text_input->disable.link);
+	wl_list_remove(&text_input->destroy.link);
+	wl_list_remove(&text_input->link);
+	free(text_input);
+}
+
+static void server_new_text_input(struct wl_listener *listener, void *data) {
+	struct polluxdesk_server *server =
+		wl_container_of(listener, server, new_text_input);
+	struct wlr_text_input_v3 *wlr_text_input = data;
+	struct polluxdesk_text_input *text_input = calloc(1, sizeof(*text_input));
+	if (text_input == NULL) {
+		return;
+	}
+	text_input->server = server;
+	text_input->wlr = wlr_text_input;
+	wlr_log(WLR_DEBUG, "ime: text input created (%p)", (void *)wlr_text_input);
+	text_input->enable.notify = text_input_handle_enable;
+	wl_signal_add(&wlr_text_input->events.enable, &text_input->enable);
+	text_input->commit.notify = text_input_handle_commit;
+	wl_signal_add(&wlr_text_input->events.commit, &text_input->commit);
+	text_input->disable.notify = text_input_handle_disable;
+	wl_signal_add(&wlr_text_input->events.disable, &text_input->disable);
+	text_input->destroy.notify = text_input_handle_destroy;
+	wl_signal_add(&wlr_text_input->events.destroy, &text_input->destroy);
+	wl_list_insert(&server->text_inputs, &text_input->link);
+}
+
+/* -- key handling ---------------------------------------------------------- */
+
+static bool ime_handle_key(struct polluxdesk_server *server,
+		struct polluxdesk_keyboard *keyboard,
+		struct wlr_keyboard_key_event *event, uint32_t keycode,
+		const xkb_keysym_t *syms, int nsyms) {
+	(void)syms;
+	(void)nsyms;
+	if (server->ime_target == NULL ||
+			event->state != WL_KEYBOARD_KEY_STATE_PRESSED) {
+		return false;
+	}
+	struct wlr_keyboard *wlr_keyboard = keyboard->wlr_keyboard;
+	const uint32_t modifiers = wlr_keyboard_get_modifiers(wlr_keyboard);
+	const xkb_keysym_t sym =
+		xkb_state_key_get_one_sym(wlr_keyboard->xkb_state, keycode);
+	const bool pinyin = ime_input_source_is_pinyin();
+
+	if ((modifiers & WLR_MODIFIER_CTRL) && sym == XKB_KEY_space) {
+		ime_cancel(server);
+		ime_write_input_source(!pinyin);
+		wlr_log(WLR_INFO, "input source -> %s",
+			!pinyin ? "pinyin" : "en");
+		return true;
+	}
+	if ((modifiers & (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT |
+			WLR_MODIFIER_LOGO)) != 0) {
+		if (server->ime_buffer_len > 0) {
+			ime_cancel(server);
+		}
+		return false;
+	}
+	if (!pinyin) {
+		if (server->ime_buffer_len > 0) {
+			ime_cancel(server);
+		}
+		return false;
+	}
+
+	int letter = -1;
+	if (sym >= XKB_KEY_a && sym <= XKB_KEY_z) {
+		letter = (int)(sym - XKB_KEY_a);
+	} else if (sym >= XKB_KEY_A && sym <= XKB_KEY_Z) {
+		letter = (int)(sym - XKB_KEY_A);
+	}
+	if (letter >= 0) {
+		if (server->ime_buffer_len + 1 < sizeof(server->ime_buffer)) {
+			server->ime_buffer[server->ime_buffer_len++] =
+				(char)('a' + letter);
+			server->ime_buffer[server->ime_buffer_len] = '\0';
+			server->ime_selected = 0;
+			ime_refresh(server);
+		}
+		return true;
+	}
+
+	if (server->ime_buffer_len == 0) {
+		return false;
+	}
+	switch (sym) {
+	case XKB_KEY_space:
+	case XKB_KEY_Return:
+	case XKB_KEY_KP_Enter:
+		ime_commit_selected(server);
+		return true;
+	case XKB_KEY_BackSpace:
+		server->ime_buffer[--server->ime_buffer_len] = '\0';
+		if (server->ime_buffer_len == 0) {
+			ime_cancel(server);
+		} else {
+			server->ime_selected = 0;
+			ime_refresh(server);
+		}
+		return true;
+	case XKB_KEY_Tab:
+	case XKB_KEY_Right:
+		if (server->ime_candidate_count > 0) {
+			server->ime_selected =
+				(server->ime_selected + 1) % server->ime_candidate_count;
+			ime_popup_show(server);
+		}
+		return true;
+	case XKB_KEY_Escape:
+		ime_cancel(server);
+		return true;
+	default:
+		break;
+	}
+	if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
+		const int index = (int)(sym - XKB_KEY_1);
+		if (index < server->ime_candidate_count) {
+			server->ime_selected = index;
+		}
+		ime_commit_selected(server);
+		return true;
+	}
+	/* Punctuation and shortcuts: finish the word, then let the key through. */
+	ime_commit_selected(server);
+	return false;
 }
 
 /* One rounded-window corner mask. Each pixel reproduces what would actually
@@ -1666,9 +2423,14 @@ static void arrange_toplevel(struct polluxdesk_toplevel *toplevel) {
 		(!toplevel->fullscreen || fullscreen_chrome_visible);
 	int titlebar_height = has_server_titlebar && !toplevel->fullscreen
 		? POLLUXDESK_TITLEBAR_HEIGHT : 0;
-	bool show_shadows = !toplevel->is_borderless && !toplevel->minimized &&
-		!toplevel->maximized && !toplevel->fullscreen &&
-		!toplevel->restore_geometry_pending;
+	/* The Launchpad and Spotlight are borderless because the compositor must
+	 * not decorate them, but they float above the desktop just like an app
+	 * window and need the same drop shadow. Keeping them in the
+	 * "borderless" shadow exclusion left the overlays as flat cut-outs on the
+	 * wallpaper. */
+	bool show_shadows = (!toplevel->is_borderless || toplevel->is_overlay) &&
+		!toplevel->minimized && !toplevel->maximized &&
+		!toplevel->fullscreen && !toplevel->restore_geometry_pending;
 
 	/* App content is usually a separate scene subtree below the server
 	 * titlebar. Client-side decorated windows keep their content at y=0 but
@@ -2483,6 +3245,7 @@ static void focus_toplevel(struct polluxdesk_toplevel *toplevel) {
 		wlr_seat_keyboard_notify_enter(seat, surface,
 			keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
 	}
+	ime_sync_focus(server);
 	server_raise_shell_layers(server);
 	write_window_state(server);
 }
@@ -2632,6 +3395,21 @@ static void keyboard_handle_key(
 			}
 			break;
 		}
+	}
+
+	/* The input method only claims keys when a client text field has focus and
+	 * the desktop's input source is 拼音; otherwise every key goes straight
+	 * through, exactly as before. */
+	if (!handled) {
+		handled = ime_handle_key(server, keyboard, event, keycode, syms,
+			nsyms);
+	}
+	/* A key the IME swallowed must not leak its release to the client either
+	 * (a lone key-up moves some apps' caret handling on). */
+	if (!handled && event->state == WL_KEYBOARD_KEY_STATE_RELEASED &&
+			server->ime_target != NULL && server->ime_buffer_len > 0 &&
+			nsyms > 0 && syms[0] >= XKB_KEY_a && syms[0] <= XKB_KEY_z) {
+		handled = true;
 	}
 
 	if (!handled) {
@@ -4620,6 +5398,14 @@ int main(int argc, char *argv[]) {
 	server.new_xdg_decoration.notify = server_new_xdg_decoration;
 	wl_signal_add(&server.xdg_decoration_manager->events.new_toplevel_decoration,
 		&server.new_xdg_decoration);
+
+	/* Input method: text fields in GTK/Qt/Chromium windows hand their keys to
+	 * the compositor through these two objects. */
+	wl_list_init(&server.text_inputs);
+	server.text_input_manager = wlr_text_input_manager_v3_create(server.wl_display);
+	server.new_text_input.notify = server_new_text_input;
+	wl_signal_add(&server.text_input_manager->events.new_text_input,
+		&server.new_text_input);
 
 	/* Screenshots (grim) for testing/debugging. */
 	server.screencopy_manager = wlr_screencopy_manager_v1_create(server.wl_display);
