@@ -94,7 +94,12 @@ own text fields compose inside the app instead (`common/PolluxIme.h`), because
 dui's Wayland backend does not implement text-input.
 
 - dictionary: `pinyin_table.h`, generated from
-  `../common/PolluxPinyinData.h` by `scripts/gen-pinyin-table.py`
+  `../common/PolluxPinyinData.h` by `scripts/gen-pinyin-table.py`; roughly
+  40,000 keys (every syllable plus the common words) and up to 40 candidates
+  for one syllable
+- candidates are paged nine at a time: `+` / `=` / PageDown for the next page,
+  `-` / PageUp for the previous, `1`..`9` for the visible row. The strip shows
+  `2/5 +` while there are pages left
 - input source: `input_source` in `~/.config/polluxdesk/settings.conf`
   (Ctrl+Space while a text field has focus toggles it and rewrites the file)
 - Chromium/Electron apps must be launched with `--enable-wayland-ime`, else they

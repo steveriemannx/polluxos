@@ -103,6 +103,13 @@ enum polluxdesk_cursor_mode {
 	POLLUXDESK_CURSOR_RESIZE,
 };
 
+/* Input method limits.  The dictionary offers a deep list (paging through it
+ * with + and - is how a Chinese IME behaves); the strip shows one page of nine
+ * at a time.  Defined here because the server struct below holds both. */
+#define IME_MAX_CANDIDATES 9
+#define IME_MAX_ALL 90
+#define IME_CANDIDATE_BYTES 64
+
 struct polluxdesk_text_input;
 
 struct polluxdesk_server {
@@ -205,12 +212,18 @@ struct polluxdesk_server {
 	struct polluxdesk_text_input *ime_target;
 	char ime_buffer[64];
 	size_t ime_buffer_len;
-	char ime_candidates[9][64];
+	/* ime_all is what the dictionary returned; ime_candidates is the page of
+	 * it the strip is showing, which is what the digit row chooses from. */
+	char ime_all[IME_MAX_ALL][IME_CANDIDATE_BYTES];
+	int ime_total;
+	int ime_page;
+	char ime_candidates[IME_MAX_CANDIDATES][IME_CANDIDATE_BYTES];
 	int ime_candidate_count;
 	int ime_selected;
 	struct wlr_scene_tree *ime_tree;
 	struct wlr_scene_buffer *ime_panel;
-	struct wlr_scene_buffer *ime_labels[10];
+	struct wlr_scene_buffer *ime_labels[IME_MAX_CANDIDATES];
+	struct wlr_scene_buffer *ime_page_label;
 };
 
 struct polluxdesk_output {
@@ -1114,9 +1127,7 @@ static struct wlr_buffer *titlebar_button_glyph_buffer_create(int button) {
  * -------------------------------------------------------------------------*/
 #include "pinyin_table.h"
 
-#define IME_MAX_CANDIDATES 9
 #define IME_MAX_BUFFER 32
-#define IME_CANDIDATE_BYTES 64
 #define IME_PANEL_HEIGHT 44
 #define IME_PANEL_PADDING 12
 #define IME_FONT_PX 16
@@ -1130,6 +1141,40 @@ struct ime_entry {
 static struct ime_entry *g_ime_entries;
 static size_t g_ime_entry_count;
 static char *g_ime_table;
+
+/* Open-addressed index over g_ime_entries.  The old linear scan was fine for
+ * 12000 keys but not for the 40000 the desktop ships now: every keystroke
+ * segments the buffer and misses, and each miss walked the whole table. */
+#define IME_HASH_SIZE (1u << 17)
+static uint32_t *g_ime_buckets;   /* index into g_ime_entries, plus one; 0 = empty */
+
+static uint32_t ime_hash(const char *key, size_t len) {
+	uint32_t hash = 2166136261u;   /* FNV-1a */
+	for (size_t i = 0; i < len; ++i) {
+		hash ^= (unsigned char)key[i];
+		hash *= 16777619u;
+	}
+	return hash;
+}
+
+static void ime_dictionary_index(void) {
+	if (g_ime_buckets != NULL || g_ime_entries == NULL) {
+		return;
+	}
+	g_ime_buckets = calloc(IME_HASH_SIZE, sizeof(*g_ime_buckets));
+	if (g_ime_buckets == NULL) {
+		return;
+	}
+	const size_t mask = IME_HASH_SIZE - 1;
+	for (size_t i = 0; i < g_ime_entry_count; ++i) {
+		size_t slot = ime_hash(g_ime_entries[i].key,
+			g_ime_entries[i].key_len) & mask;
+		while (g_ime_buckets[slot] != 0) {
+			slot = (slot + 1) & mask;
+		}
+		g_ime_buckets[slot] = (uint32_t)(i + 1);
+	}
+}
 
 static void ime_dictionary_init(void) {
 	if (g_ime_entries != NULL) {
@@ -1172,13 +1217,24 @@ static void ime_dictionary_init(void) {
 
 static const char *ime_lookup(const char *key, size_t len) {
 	ime_dictionary_init();
-	for (size_t i = 0; i < g_ime_entry_count; ++i) {
-		if (g_ime_entries[i].key_len == len &&
-				memcmp(g_ime_entries[i].key, key, len) == 0) {
-			return g_ime_entries[i].values;
-		}
+	ime_dictionary_index();
+	if (g_ime_buckets == NULL) {
+		return NULL;
 	}
-	return NULL;
+	const size_t mask = IME_HASH_SIZE - 1;
+	size_t slot = ime_hash(key, len) & mask;
+	for (;;) {
+		const uint32_t ref = g_ime_buckets[slot];
+		if (ref == 0) {
+			return NULL;
+		}
+		const struct ime_entry *entry = &g_ime_entries[ref - 1];
+		if (entry->key_len == len &&
+				memcmp(entry->key, key, len) == 0) {
+			return entry->values;
+		}
+		slot = (slot + 1) & mask;
+	}
 }
 
 /* Copy the space-separated candidates of one dictionary row into `out`. */
@@ -1222,6 +1278,9 @@ static void ime_collect_segmented(const char *buffer,
 		return;
 	}
 	const size_t inf = 1000;
+	/* Keys run up to 24 letters, so a shorter piece limit would never match
+	 * 今天 ("jintian") and the split fell back to single syllables. */
+	const size_t max_piece = 24;
 	size_t best[25];
 	size_t from[25];
 	for (size_t i = 0; i <= n; ++i) {
@@ -1233,13 +1292,13 @@ static void ime_collect_segmented(const char *buffer,
 		if (best[i] >= inf) {
 			continue;
 		}
-		for (size_t len = 6; len >= 1; --len) {
+		for (size_t len = max_piece; len >= 1; --len) {
 			if (i + len > n || ime_lookup(buffer + i, len) == NULL) {
 				continue;
 			}
-			/* Ties go to the longer first word: "nihaoma" is 你好+吗,
-			 * not 你+号码, exactly as a reader would split it. */
-			if (best[i] + 1 <= best[i + len]) {
+			/* Fewer pieces win; on a tie the earlier, longer piece wins,
+			 * so "jintiantianqi" is 今天+天气 rather than 进+天体+暗器. */
+			if (best[i] + 1 < best[i + len]) {
 				best[i + len] = best[i] + 1;
 				from[i + len] = len;
 			}
@@ -1422,6 +1481,8 @@ static void ime_text_input_enter(struct wlr_text_input_v3 *text_input,
 	wlr_text_input_v3_send_enter(text_input, surface);
 }
 
+static int ime_page_count(const struct polluxdesk_server *server);
+
 static void ime_popup_ensure(struct polluxdesk_server *server) {
 	if (server->ime_tree != NULL) {
 		return;
@@ -1436,6 +1497,7 @@ static void ime_popup_ensure(struct polluxdesk_server *server) {
 	for (int i = 0; i < IME_MAX_CANDIDATES; ++i) {
 		server->ime_labels[i] = wlr_scene_buffer_create(tree, NULL);
 	}
+	server->ime_page_label = wlr_scene_buffer_create(tree, NULL);
 	wlr_scene_node_set_enabled(&tree->node, false);
 }
 
@@ -1474,7 +1536,21 @@ static void ime_popup_show(struct polluxdesk_server *server) {
 		widths[i] = labels[i] != NULL ? labels[i]->width : 0;
 		content += widths[i] + 14;
 	}
-	const int width = content + IME_PANEL_PADDING;
+	/* "2/5 +" at the end of the row: the page keys are only discoverable if
+	 * the strip says there is more than one page.  The arrow points the way
+	 * that is still available, so the last page does not promise a sixth. */
+	struct wlr_buffer *page_label = NULL;
+	const int page_total = ime_page_count(server);
+	if (page_total > 1) {
+		char page_text[48];
+		snprintf(page_text, sizeof(page_text), "%d/%d %s",
+			server->ime_page + 1, page_total,
+			server->ime_page + 1 < page_total ? "+" : "-");
+		page_label = text_buffer_create(page_text, 142, 142, 147,
+			IME_FONT_PX - 4, 320);
+	}
+	const int width = content + (page_label != NULL ? page_label->width + 14 : 0)
+		+ IME_PANEL_PADDING;
 	const int height = IME_PANEL_HEIGHT;
 
 	struct wlr_buffer *panel = rounded_panel_buffer_create(width, height);
@@ -1505,6 +1581,21 @@ static void ime_popup_show(struct polluxdesk_server *server) {
 		wlr_scene_node_set_enabled(&label->node, true);
 		x += widths[i] + 14;
 		wlr_buffer_drop(labels[i]);
+	}
+	if (server->ime_page_label != NULL) {
+		if (page_label != NULL) {
+			wlr_scene_buffer_set_buffer(server->ime_page_label, page_label);
+			const int page_h = page_label->height;
+			const int page_y = (height - page_h) / 2;
+			wlr_scene_node_set_position(&server->ime_page_label->node, x,
+				page_y > 0 ? page_y : 0);
+			wlr_scene_node_set_enabled(&server->ime_page_label->node, true);
+		} else {
+			wlr_scene_node_set_enabled(&server->ime_page_label->node, false);
+		}
+	}
+	if (page_label != NULL) {
+		wlr_buffer_drop(page_label);
 	}
 
 	/* Anchor the strip under the caret the client reported. */
@@ -1556,6 +1647,8 @@ static void ime_cancel(struct polluxdesk_server *server) {
 	const bool was_composing = server->ime_buffer_len > 0;
 	server->ime_buffer_len = 0;
 	server->ime_buffer[0] = '\0';
+	server->ime_total = 0;
+	server->ime_page = 0;
 	server->ime_candidate_count = 0;
 	server->ime_selected = 0;
 	ime_popup_hide(server);
@@ -1566,12 +1659,58 @@ static void ime_cancel(struct polluxdesk_server *server) {
 	}
 }
 
-static void ime_refresh(struct polluxdesk_server *server) {
-	server->ime_candidate_count = ime_candidates_for(server->ime_buffer,
-		server->ime_candidates, IME_MAX_CANDIDATES);
-	if (server->ime_selected >= server->ime_candidate_count) {
-		server->ime_selected = 0;
+/* Copy the page the strip is on out of the full list.  The digit row and the
+ * chip highlight index into this slice, so both always mean "what is shown". */
+static void ime_page_slice(struct polluxdesk_server *server) {
+	const int first = server->ime_page * IME_MAX_CANDIDATES;
+	int count = server->ime_total - first;
+	if (count < 0) {
+		count = 0;
 	}
+	if (count > IME_MAX_CANDIDATES) {
+		count = IME_MAX_CANDIDATES;
+	}
+	for (int i = 0; i < count; ++i) {
+		snprintf(server->ime_candidates[i], IME_CANDIDATE_BYTES, "%s",
+			server->ime_all[first + i]);
+	}
+	server->ime_candidate_count = count;
+	server->ime_selected = 0;
+}
+
+static int ime_page_count(const struct polluxdesk_server *server) {
+	return (server->ime_total + IME_MAX_CANDIDATES - 1) / IME_MAX_CANDIDATES;
+}
+
+static void ime_page_set(struct polluxdesk_server *server, int page) {
+	if (page < 0 || page >= ime_page_count(server) ||
+			page == server->ime_page) {
+		return;
+	}
+	server->ime_page = page;
+	ime_page_slice(server);
+	wlr_log(WLR_DEBUG, "ime: page %d/%d for \"%s\"",
+		page + 1, ime_page_count(server), server->ime_buffer);
+	ime_popup_show(server);
+}
+
+static void ime_page_next(struct polluxdesk_server *server) {
+	ime_page_set(server, server->ime_page + 1);
+}
+
+static void ime_page_prev(struct polluxdesk_server *server) {
+	ime_page_set(server, server->ime_page - 1);
+}
+
+static void ime_refresh(struct polluxdesk_server *server) {
+	server->ime_total = ime_candidates_for(server->ime_buffer,
+		server->ime_all, IME_MAX_ALL);
+	/* A new buffer starts on the first page: keeping the old page would show
+	 * "3/5" of a list that no longer exists. */
+	server->ime_page = 0;
+	ime_page_slice(server);
+	wlr_log(WLR_DEBUG, "ime: \"%s\" -> %d candidates", server->ime_buffer,
+		server->ime_total);
 	if (server->ime_target != NULL) {
 		wlr_text_input_v3_send_preedit_string(server->ime_target->wlr,
 			server->ime_buffer, (int32_t)server->ime_buffer_len,
@@ -1590,9 +1729,12 @@ static void ime_commit_selected(struct polluxdesk_server *server) {
 		/* Nothing matched: commit the letters instead of swallowing them. */
 		snprintf(text, sizeof(text), "%s", server->ime_buffer);
 	}
+	wlr_log(WLR_DEBUG, "ime: commit \"%s\"", text);
 	struct polluxdesk_text_input *target = server->ime_target;
 	server->ime_buffer_len = 0;
 	server->ime_buffer[0] = '\0';
+	server->ime_total = 0;
+	server->ime_page = 0;
 	server->ime_candidate_count = 0;
 	server->ime_selected = 0;
 	ime_popup_hide(server);
@@ -1740,6 +1882,25 @@ static bool ime_handle_key(struct polluxdesk_server *server,
 		return false;
 	}
 
+	/* Shift is the first half of '+' (the page key), and Caps Lock is not
+	 * text either: a modifier press must not commit the composition, or
+	 * paging with Shift+'=' would end the word before '=' arrives. */
+	switch (sym) {
+	case XKB_KEY_Shift_L:
+	case XKB_KEY_Shift_R:
+	case XKB_KEY_Control_L:
+	case XKB_KEY_Control_R:
+	case XKB_KEY_Alt_L:
+	case XKB_KEY_Alt_R:
+	case XKB_KEY_Super_L:
+	case XKB_KEY_Super_R:
+	case XKB_KEY_Caps_Lock:
+	case XKB_KEY_Num_Lock:
+		return false;
+	default:
+		break;
+	}
+
 	int letter = -1;
 	if (sym >= XKB_KEY_a && sym <= XKB_KEY_z) {
 		letter = (int)(sym - XKB_KEY_a);
@@ -1782,6 +1943,19 @@ static bool ime_handle_key(struct polluxdesk_server *server,
 				(server->ime_selected + 1) % server->ime_candidate_count;
 			ime_popup_show(server);
 		}
+		return true;
+	/* Paging.  '=' and Shift+'=' (plus) both arrive as their own keysyms
+	 * here; the keypad variants are included for completeness. */
+	case XKB_KEY_plus:
+	case XKB_KEY_equal:
+	case XKB_KEY_KP_Add:
+	case XKB_KEY_Page_Down:
+		ime_page_next(server);
+		return true;
+	case XKB_KEY_minus:
+	case XKB_KEY_KP_Subtract:
+	case XKB_KEY_Page_Up:
+		ime_page_prev(server);
 		return true;
 	case XKB_KEY_Escape:
 		ime_cancel(server);

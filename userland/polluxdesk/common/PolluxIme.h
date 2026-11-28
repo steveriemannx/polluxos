@@ -15,8 +15,11 @@
 // Behaviour, matching what people expect from a Chinese IME on macOS:
 //   * type letters            -> the letters gather in a candidate strip;
 //   * Space / Return          -> commit the selected candidate;
-//   * 1..9                    -> commit that candidate;
-//   * Tab / Right arrow       -> move to the next candidate;
+//   * 1..9                    -> commit that candidate on this page;
+//   * + / = / PageDown        -> next page of candidates;
+//   * - / PageUp              -> previous page;
+//   * Tab / Right arrow       -> move to the next candidate (wrapping, and
+//                                following it onto the next page);
 //   * Backspace               -> drop the last letter (or the strip at 1 letter);
 //   * Escape                  -> drop the composition, nothing is inserted;
 //   * Ctrl+Space              -> switch between 拼音 and English (ABC), and the
@@ -26,7 +29,9 @@
 //                                so punctuation does not get swallowed.
 //
 // Candidates come from common/PolluxPinyinData.h: an exact word match first,
-// then a syllable segmentation of the buffer, e.g. "nihaoma" -> 你好吗.
+// then a syllable segmentation of the buffer, e.g. "nihaoma" -> 你好吗.  The
+// table keeps up to 90 candidates per buffer and the strip shows nine at a
+// time, the way a Chinese IME pages through them.
 
 #include "dui/dui.h"
 #include "dui/Utils/StringConvert.h"
@@ -34,6 +39,7 @@
 #include "PolluxI18n.h"
 #include "PolluxPinyinData.h"
 
+#include <algorithm>
 #include <cctype>
 #include <functional>
 #include <string>
@@ -85,9 +91,10 @@ public:
             }
         }
 
-        // Syllable segmentation.  The longest key that still allows the rest of
-        // the buffer to be covered wins, which is what makes "nihaoma" prefer
-        // 你好+吗 instead of 你+好+吗.
+        // Syllable segmentation.  The fewest pieces win, and on a tie the
+        // longest piece from the earliest position: that is what makes
+        // "jintiantianqi" 今天+天气 rather than 进+天体+暗器, and "nihaoma"
+        // 你好+吗 rather than 你+好+吗.
         const std::vector<std::string> parts = Segment(buffer);
         if (!parts.empty()) {
             std::string joined;
@@ -145,6 +152,10 @@ private:
             return {};
         }
         constexpr size_t kInf = 1000;
+        // Keys run up to 24 letters ("jintiantianqi"), so a piece shorter than
+        // that would never match 今天 and the split fell back to single
+        // syllables.
+        constexpr size_t kMaxPiece = 24;
         std::vector<size_t> best(n + 1, kInf);
         std::vector<size_t> from(n + 1, 0);
         best[0] = 0;
@@ -152,7 +163,7 @@ private:
             if (best[i] >= kInf) {
                 continue;
             }
-            for (size_t len = 6; len >= 1; --len) {
+            for (size_t len = kMaxPiece; len >= 1; --len) {
                 if (i + len > n) {
                     continue;
                 }
@@ -160,10 +171,11 @@ private:
                 if (!Knows(piece)) {
                     continue;
                 }
-                // Ties go to the longer first word: "nihaoma" is 你好+吗,
-                // not 你+号码, which is how a reader splits it.  The
+                // Strictly fewer pieces, or the same count reached with a
+                // longer piece at an earlier position: the first writer wins
+                // ties, and the length loop tries long pieces first.  The
                 // compositor's C copy of this loop does the same.
-                if (best[i] + 1 <= best[i + len]) {
+                if (best[i] + 1 < best[i + len]) {
                     best[i + len] = best[i] + 1;
                     from[i + len] = len;
                 }
@@ -247,6 +259,13 @@ protected:
             return ui::RichEdit::OnKeyDown(msg);
         }
 
+        // Shift is the first half of '+', the page key: letting it fall through
+        // to the switch below would commit the word before the '=' arrived,
+        // which is why paging felt broken.
+        if (msg.vkCode == ui::kVK_SHIFT || msg.vkCode == ui::kVK_CAPITAL) {
+            return true;
+        }
+
         if (msg.vkCode >= ui::kVK_A && msg.vkCode <= ui::kVK_Z) {
             m_buffer.push_back(static_cast<char>(
                 std::tolower(static_cast<int>(msg.vkCode))));
@@ -276,8 +295,20 @@ protected:
             if (!m_candidates.empty()) {
                 m_selected = (m_selected + 1) %
                              static_cast<int>(m_candidates.size());
-                RefreshCandidates();
+                ShowCandidates();
             }
+            return true;
+        // Paging.  Both the '=' key and Shift+'=' (which is '+') arrive as
+        // kVK_OEM_PLUS, and the keypad keys as kVK_ADD/SUBTRACT.
+        case ui::kVK_OEM_PLUS:
+        case ui::kVK_ADD:
+        case ui::kVK_NEXT:
+            NextPage();
+            return true;
+        case ui::kVK_OEM_MINUS:
+        case ui::kVK_SUBTRACT:
+        case ui::kVK_PRIOR:
+            PrevPage();
             return true;
         case ui::kVK_ESCAPE:
             Cancel();
@@ -286,11 +317,9 @@ protected:
             break;
         }
         if (msg.vkCode >= ui::kVK_1 && msg.vkCode <= ui::kVK_9) {
-            const int index = msg.vkCode - ui::kVK_1;
+            const int index = PageStart() + (msg.vkCode - ui::kVK_1);
             if (index < static_cast<int>(m_candidates.size())) {
                 Commit(m_candidates[index]);
-            } else {
-                CommitSelected();
             }
             return true;
         }
@@ -322,12 +351,48 @@ protected:
     }
 
 private:
+    // Nine candidates fit the strip; the rest live on further pages, which is
+    // why the table keeps a deep list for one syllable instead of nine words.
+    static constexpr int kPageSize = 9;
+    static constexpr int kMaxCandidates = 90;
+
     void RefreshCandidates() {
-        m_candidates = PinyinDictionary::Instance().Candidates(m_buffer, 9);
-        if (m_selected >= static_cast<int>(m_candidates.size())) {
-            m_selected = 0;
-        }
+        // The buffer changed, so start again at the first page and the first
+        // candidate; a page left over from the previous buffer would point at
+        // words that are no longer offered.
+        m_candidates = PinyinDictionary::Instance().Candidates(
+            m_buffer, kMaxCandidates);
+        m_selected = 0;
         ShowCandidates();
+    }
+
+    int PageStart() const { return (m_selected / kPageSize) * kPageSize; }
+
+    int PageCount() const {
+        return (static_cast<int>(m_candidates.size()) + kPageSize - 1) /
+               kPageSize;
+    }
+
+    void NextPage() {
+        if (m_candidates.empty()) {
+            return;
+        }
+        const int page = m_selected / kPageSize;
+        if (page + 1 < PageCount()) {
+            m_selected = (page + 1) * kPageSize;
+            ShowCandidates();
+        }
+    }
+
+    void PrevPage() {
+        if (m_candidates.empty()) {
+            return;
+        }
+        const int page = m_selected / kPageSize;
+        if (page > 0) {
+            m_selected = (page - 1) * kPageSize;
+            ShowCandidates();
+        }
     }
 
     void CommitSelected() {
@@ -422,9 +487,14 @@ private:
         panel->AddItem(buffer);
         width += bufferWidth + 10;
 
-        for (size_t i = 0; i < m_candidates.size(); ++i) {
+        // One page at a time.  The number under each candidate is its position
+        // on this page, so "3" always chooses the third thing visible.
+        const int first = PageStart();
+        const int last = std::min(first + kPageSize,
+                                  static_cast<int>(m_candidates.size()));
+        for (int i = first; i < last; ++i) {
             const std::string label =
-                std::to_string(i + 1) + " " + m_candidates[i];
+                std::to_string(i - first + 1) + " " + m_candidates[i];
             ui::Label* item = new ui::Label(window);
             item->SetText(label);
             item->SetFontId("system_14");
@@ -435,7 +505,7 @@ private:
             item->SetAttribute("text_align", "hcenter,vcenter");
             item->SetAttribute("margin", "0,0,2,0");
             item->SetMouseEnabled(false);
-            if (static_cast<int>(i) == m_selected) {
+            if (i == m_selected) {
                 item->SetBkColor(accent);
                 item->SetStateTextColor(ui::kControlStateNormal, "#FFFFFFFF");
                 item->SetAttribute("border_round", "6,6");
@@ -446,6 +516,28 @@ private:
             }
             panel->AddItem(item);
             width += itemWidth + 2;
+        }
+
+        // "2/5 +", so paging is discoverable without a manual; the arrow
+        // follows the page the user is on instead of always promising more.
+        if (PageCount() > 1) {
+            const int page = m_selected / kPageSize + 1;
+            const int pages = PageCount();
+            std::string hint = std::to_string(page) + "/" + std::to_string(pages);
+            hint += page < pages ? " +" : " -";
+
+            ui::Label* pageLabel = new ui::Label(window);
+            pageLabel->SetText(hint);
+            pageLabel->SetFontId("system_12");
+            pageLabel->SetStateTextColor(ui::kControlStateNormal, "#FF8E8E93");
+            pageLabel->SetAttribute("height", "22");
+            pageLabel->SetAttribute("valign", "center");
+            const int hintWidth = ImeTextWidth(hint, 12) + 8;
+            pageLabel->SetAttribute("width", std::to_string(hintWidth));
+            pageLabel->SetAttribute("margin", "6,0,0,0");
+            pageLabel->SetMouseEnabled(false);
+            panel->AddItem(pageLabel);
+            width += hintWidth + 6;
         }
 
         // Keep the strip on screen: a narrow window gets a clipped strip

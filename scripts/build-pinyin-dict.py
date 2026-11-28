@@ -16,9 +16,19 @@ single table both dui's text controls and the compositor's input method use
     python3 scripts/build-pinyin-dict.py --chars pinyin.txt \
         --phrases pinyin.txt --freq dict.txt
 
+The three inputs are fetched from the upstream projects (all MIT):
+
+    curl -L -o pinyin.txt  https://raw.githubusercontent.com/mozillazg/pinyin-data/master/pinyin.txt
+    curl -L -o phrases.txt https://raw.githubusercontent.com/mozillazg/phrase-pinyin-data/master/pinyin.txt
+    curl -L -o dict.txt    https://raw.githubusercontent.com/fxsjy/jieba/master/jieba/dict.txt
+
 The curated entries already in the header are kept and stay in front of each
 key, because they carry the desktop's own vocabulary (粘贴, 搜索, ...) and the
 order the UI relies on.
+
+The table is deliberately far larger than one screen of candidates: the input
+method pages through them with + and - (and PageDown/PageUp), so a syllable
+like "shi" can offer forty characters instead of nine.
 """
 
 import argparse
@@ -32,9 +42,13 @@ TARGET = ROOT / "userland/polluxdesk/common/PolluxPinyinData.h"
 CURATED = ROOT / "userland/polluxdesk/common/pinyin-curated.txt"
 
 MAX_BUFFER_KEY = 24          # matches the segmentation limit in both engines
-MAX_CANDIDATES_SINGLE = 9
-MAX_CANDIDATES_WORD = 5
-MAX_KEYS = 12000
+# Candidates per key.  Single syllables get a deep list because that is where a
+# Chinese IME needs it ("shi" has dozens of everyday characters); words are
+# longer to type and need fewer, so they are kept shorter to leave room in the
+# table for more words.
+MAX_CANDIDATES_SINGLE = 40
+MAX_CANDIDATES_WORD = 12
+MAX_KEYS = 40000
 MAX_CANDIDATE_BYTES = 24
 
 TONE_MAP = str.maketrans({
