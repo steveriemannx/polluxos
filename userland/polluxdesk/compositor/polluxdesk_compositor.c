@@ -52,6 +52,7 @@
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/log.h>
+#include <wlr/xwayland.h>
 #include <xkbcommon/xkbcommon.h>
 
 #include "PolluxPowerC.h"
@@ -149,6 +150,13 @@ struct polluxdesk_server {
 	struct wl_listener new_xdg_popup;
 	struct wl_listener new_xdg_decoration;
 	struct wl_list toplevels;
+
+	/* XWayland: the X11 windows (Tk, xterm, older toolkits).  wlroots
+	 * provides the XWM; the compositor owns the scene nodes. */
+	struct wlr_compositor *compositor;
+	struct wlr_xwayland *xwayland;
+	struct wl_listener new_xwayland_surface;
+	struct wl_listener xwayland_ready;
 
 	struct wlr_cursor *cursor;
 	struct wlr_xcursor_manager *cursor_mgr;
@@ -5709,6 +5717,129 @@ static void server_new_xdg_popup(struct wl_listener *listener, void *data) {
 	wl_signal_add(&xdg_popup->events.destroy, &popup->destroy);
 }
 
+/* ---------------------------------------------------------------------------
+ * XWayland
+ *
+ * wlroots ships the X11 window manager (struct wlr_xwayland).  A compositor
+ * still has to create it, hand it the seat, and put the X11 surfaces into the
+ * scene graph -- otherwise Xwayland runs and X11 clients connect, but no window
+ * is ever mapped.
+ * ------------------------------------------------------------------------- */
+
+struct polluxdesk_xwayland_view {
+	struct polluxdesk_server *server;
+	struct wlr_xwayland_surface *xsurface;
+	struct wlr_scene_tree *scene_tree;
+	struct wl_listener associate;
+	struct wl_listener dissociate;
+	struct wl_listener destroy;
+	struct wl_listener request_configure;
+	struct wl_listener set_geometry;
+};
+
+static void xwayland_view_associate(struct wl_listener *listener, void *data) {
+	struct polluxdesk_xwayland_view *view =
+		wl_container_of(listener, view, associate);
+
+	view->scene_tree = wlr_scene_tree_create(&view->server->scene->tree);
+	if (view->scene_tree == NULL) {
+		return;
+	}
+	wlr_scene_surface_create(view->scene_tree, view->xsurface->surface);
+	wlr_scene_node_set_position(&view->scene_tree->node,
+		view->xsurface->x, view->xsurface->y);
+	wlr_xwayland_surface_activate(view->xsurface, true);
+}
+
+static void xwayland_view_dissociate(struct wl_listener *listener, void *data) {
+	struct polluxdesk_xwayland_view *view =
+		wl_container_of(listener, view, dissociate);
+
+	if (view->scene_tree != NULL) {
+		wlr_scene_node_destroy(&view->scene_tree->node);
+		view->scene_tree = NULL;
+	}
+}
+
+static void xwayland_view_destroy(struct wl_listener *listener, void *data) {
+	struct polluxdesk_xwayland_view *view =
+		wl_container_of(listener, view, destroy);
+
+	if (view->scene_tree != NULL) {
+		wlr_scene_node_destroy(&view->scene_tree->node);
+		view->scene_tree = NULL;
+	}
+	wl_list_remove(&view->associate.link);
+	wl_list_remove(&view->dissociate.link);
+	wl_list_remove(&view->request_configure.link);
+	wl_list_remove(&view->set_geometry.link);
+	wl_list_remove(&view->destroy.link);
+	free(view);
+}
+
+static void xwayland_view_request_configure(struct wl_listener *listener,
+		void *data) {
+	struct polluxdesk_xwayland_view *view =
+		wl_container_of(listener, view, request_configure);
+	struct wlr_xwayland_surface_configure_event *event = data;
+
+	wlr_xwayland_surface_configure(view->xsurface, event->x, event->y,
+		event->width, event->height);
+	if (view->scene_tree != NULL) {
+		wlr_scene_node_set_position(&view->scene_tree->node,
+			event->x, event->y);
+	}
+}
+
+static void xwayland_view_set_geometry(struct wl_listener *listener,
+		void *data) {
+	struct polluxdesk_xwayland_view *view =
+		wl_container_of(listener, view, set_geometry);
+
+	if (view->scene_tree != NULL) {
+		wlr_scene_node_set_position(&view->scene_tree->node,
+			view->xsurface->x, view->xsurface->y);
+	}
+}
+
+static void server_new_xwayland_surface(struct wl_listener *listener,
+		void *data) {
+	struct polluxdesk_server *server =
+		wl_container_of(listener, server, new_xwayland_surface);
+	struct wlr_xwayland_surface *xsurface = data;
+
+	struct polluxdesk_xwayland_view *view = calloc(1, sizeof(*view));
+	if (view == NULL) {
+		return;
+	}
+	view->server = server;
+	view->xsurface = xsurface;
+	xsurface->data = view;
+
+	view->associate.notify = xwayland_view_associate;
+	wl_signal_add(&xsurface->events.associate, &view->associate);
+	view->dissociate.notify = xwayland_view_dissociate;
+	wl_signal_add(&xsurface->events.dissociate, &view->dissociate);
+	view->request_configure.notify = xwayland_view_request_configure;
+	wl_signal_add(&xsurface->events.request_configure,
+		&view->request_configure);
+	view->set_geometry.notify = xwayland_view_set_geometry;
+	wl_signal_add(&xsurface->events.set_geometry, &view->set_geometry);
+	view->destroy.notify = xwayland_view_destroy;
+	wl_signal_add(&xsurface->events.destroy, &view->destroy);
+}
+
+static void server_xwayland_ready(struct wl_listener *listener, void *data) {
+	struct polluxdesk_server *server =
+		wl_container_of(listener, server, xwayland_ready);
+
+	if (server->xwayland != NULL && server->xwayland->display_name != NULL) {
+		/* Let every child started from now on (Alt+Space, the dock,
+		 * app launches) find the X server. */
+		setenv("DISPLAY", server->xwayland->display_name, true);
+	}
+}
+
 int main(int argc, char *argv[]) {
 	wlr_log_init(WLR_DEBUG, NULL);
 	desktop_ready_marker_set(false);
@@ -5798,7 +5929,7 @@ int main(int argc, char *argv[]) {
 	 * to dig your fingers in and play with their behavior if you want. Note that
 	 * the clients cannot set the selection directly without compositor approval,
 	 * see the handling of the request_set_selection event below.*/
-	wlr_compositor_create(server.wl_display, 5, server.renderer);
+	server.compositor = wlr_compositor_create(server.wl_display, 5, server.renderer);
 	wlr_subcompositor_create(server.wl_display);
 	wlr_data_device_manager_create(server.wl_display);
 	/* PRIMARY selection is a separate protocol: exposing it is what makes
@@ -5920,6 +6051,20 @@ int main(int argc, char *argv[]) {
 	server.new_input.notify = server_new_input;
 	wl_signal_add(&server.backend->events.new_input, &server.new_input);
 	server.seat = wlr_seat_create(server.wl_display, "seat0");
+
+	/* Bring up XWayland so X11 clients can map windows.  The seat has to
+	 * exist first: wlr_xwayland_set_seat() feeds it keyboard/pointer focus. */
+	server.xwayland = wlr_xwayland_create(server.wl_display,
+		server.compositor, false);
+	if (server.xwayland != NULL) {
+		server.new_xwayland_surface.notify = server_new_xwayland_surface;
+		wl_signal_add(&server.xwayland->events.new_surface,
+			&server.new_xwayland_surface);
+		server.xwayland_ready.notify = server_xwayland_ready;
+		wl_signal_add(&server.xwayland->events.ready,
+			&server.xwayland_ready);
+		wlr_xwayland_set_seat(server.xwayland, server.seat);
+	}
 
 	/* Idle management: understand ext-idle-notify-v1 (so clients can observe
 	 * idleness, e.g. a screen locker) and idle-inhibit-v1 (so a video player
@@ -6046,6 +6191,13 @@ int main(int argc, char *argv[]) {
 	if (server.idle_inhibit != NULL) {
 		wl_list_remove(&server.new_idle_inhibitor.link);
 	}
+	if (server.xwayland != NULL) {
+		wl_list_remove(&server.new_xwayland_surface.link);
+		wl_list_remove(&server.xwayland_ready.link);
+		wlr_xwayland_destroy(server.xwayland);
+		server.xwayland = NULL;
+	}
+
 	wl_display_destroy_clients(server.wl_display);
 
 	wl_list_remove(&server.new_xdg_toplevel.link);
