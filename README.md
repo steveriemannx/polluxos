@@ -27,9 +27,11 @@ follows macOS:
 - **Control Centre** (top-right): light/dark/auto appearance, wallpaper,
   volume, screenshot and Spotlight shortcuts, Wi-Fi and battery status.
 - **Battery & automatic sleep**: Settings → 电池 shows charge, remaining time,
-  battery health and cycle count, and configures the low-battery warning and
-  critical threshold, display blanking and automatic system sleep separately
-  for battery and mains. The compositor tracks real input idleness
+  battery health and cycle count, and configures the low-battery warning,
+  display blanking, automatic system sleep and a Low Power Mode switch
+  separately for battery and mains. Low Power Mode caps idle timeouts at
+  2/10 minutes on battery and 5/20 minutes on mains, and disables the Dock
+  launch animation. The compositor tracks real input idleness
   (`ext-idle-notify-v1` and `idle-inhibit-v1` honoured), blanks the panel, and
   asks the root `pollux-powerd` helper to suspend; the shell warns before the
   critical action and gives a 30-second grace period. The critical action

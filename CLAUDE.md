@@ -91,10 +91,12 @@ scripts/            fetch.sh, apply-patches.sh, build.sh, mkimage.sh, run-qemu.s
   in `/var/run/pollux-timed`. Dev machines can install it with
   `scripts/enable-time-service.sh`.
 - power: Settings → 「电池」 shows charge/remaining time/health and writes the
-  policy keys in `settings.conf` (`battery_warn`, `battery_critical`,
-  `display_sleep_battery/ac`, `sleep_battery/ac`; minutes, 0 = never). The
-  critical-battery action still comes from `battery_action` (default sleep) but
-  has no panel row. The compositor owns idle detection: it calls
+  policy keys in `settings.conf` (`battery_warn`, `display_sleep_battery/ac`,
+  `sleep_battery/ac`, `low_power_mode`; minutes, 0 = never). Low Power Mode
+  caps idle timeouts at 2/10 minutes on battery and 5/20 on mains and disables
+  the shell's Dock bounce. The critical-battery threshold/action still come
+  from `battery_critical`/`battery_action` (default 5%/sleep) but have no panel
+  rows. The compositor owns idle detection: it calls
   `wlr_idle_notifier_v1_notify_activity()` from key/pointer events, honours
   `ext-idle-notify-v1`/`idle-inhibit-v1`, blanks outputs after the display
   timeout and sends `suspend` after the sleep timeout. The shell handles the

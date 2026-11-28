@@ -248,6 +248,7 @@ struct polluxdesk_server {
 	int display_sleep_ac_min;
 	int sleep_battery_min;
 	int sleep_ac_min;
+	bool low_power_mode;
 	time_t power_settings_mtime;
 };
 
@@ -4843,6 +4844,7 @@ static void reload_user_settings(struct polluxdesk_server *server) {
 	int display_ac = server->display_sleep_ac_min;
 	int sleep_battery = server->sleep_battery_min;
 	int sleep_ac = server->sleep_ac_min;
+	bool low_power = server->low_power_mode;
 	char line[128];
 	while (fgets(line, sizeof(line), file) != NULL) {
 		int value = 0;
@@ -4862,6 +4864,11 @@ static void reload_user_settings(struct polluxdesk_server *server) {
 		} else if (strncmp(line, "sleep_ac=", 9) == 0 &&
 				sscanf(line + 9, "%d", &value) == 1 && value >= 0) {
 			sleep_ac = value;
+		} else if (strncmp(line, "low_power_mode=", 15) == 0) {
+			int enabled = 0;
+			if (sscanf(line + 15, "%d", &enabled) == 1) {
+				low_power = enabled != 0;
+			}
 		}
 	}
 	fclose(file);
@@ -4873,6 +4880,7 @@ static void reload_user_settings(struct polluxdesk_server *server) {
 	server->display_sleep_ac_min = display_ac > 1440 ? 1440 : display_ac;
 	server->sleep_battery_min = sleep_battery > 1440 ? 1440 : sleep_battery;
 	server->sleep_ac_min = sleep_ac > 1440 ? 1440 : sleep_ac;
+	server->low_power_mode = low_power;
 
 	if (strcmp(wallpaper, "purple") == 0) {
 		gBackgroundTop[0] = 0.48f; gBackgroundTop[1] = 0.35f; gBackgroundTop[2] = 0.78f;
@@ -4963,10 +4971,23 @@ static int power_timer_cb(void *data) {
 			// treated as portable (battery policy), a desktop as on mains.
 			ac = pollux_acpi_battery_life() >= 0 ? 0 : 1;
 		}
-		const int display_min = ac ? server->display_sleep_ac_min
-					   : server->display_sleep_battery_min;
-		const int sleep_min = ac ? server->sleep_ac_min
-					 : server->sleep_battery_min;
+		int display_min = ac ? server->display_sleep_ac_min
+				     : server->display_sleep_battery_min;
+		int sleep_min = ac ? server->sleep_ac_min
+				   : server->sleep_battery_min;
+		/* Low Power Mode is a saver, so it may shorten a timeout but never
+		 * lengthen one.  "Never" becomes the cap while the switch is on:
+		 * that is the point of turning it on. */
+		if (server->low_power_mode) {
+			const int display_cap = ac ? 5 : 2;
+			const int sleep_cap = ac ? 20 : 10;
+			if (display_min <= 0 || display_min > display_cap) {
+				display_min = display_cap;
+			}
+			if (sleep_min <= 0 || sleep_min > sleep_cap) {
+				sleep_min = sleep_cap;
+			}
+		}
 		const double idle = now - server->last_activity;
 
 		if (display_min > 0 && idle >= (double)display_min * 60.0) {

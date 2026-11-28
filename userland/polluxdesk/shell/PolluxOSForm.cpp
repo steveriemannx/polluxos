@@ -433,6 +433,11 @@ void PolluxOSForm::StartDockAnimation()
 
 void PolluxOSForm::StartDockBounce(int index)
 {
+    if (m_settings.lowPowerMode) {
+        // The bounce is pure decoration; Low Power Mode spends its animation
+        // budget on nothing.
+        return;
+    }
     if (!m_dockOverlay || index < 0 ||
             index >= static_cast<int>(m_dockItems.size())) {
         return;

@@ -2168,11 +2168,11 @@ void SettingsForm::BuildBatteryPanel(ui::VBox* panel)
                    settings.batteryWarnPercent, warnValues, warnNames, 4);
     AddDivider(policy);
 
-    const int criticalValues[] = { 3, 5, 10 };
-    const char* criticalNames[] = { "3%", "5%", "10%" };
-    AddPowerChoice(policy, "紧急电量", pollux::kKeyBatteryCritical,
-                   settings.batteryCriticalPercent, criticalValues,
-                   criticalNames, 3);
+    const int lowPowerValues[] = { 0, 1 };
+    const char* lowPowerNames[] = { "关闭", "开启" };
+    AddPowerChoice(policy, "低电量模式", pollux::kKeyLowPowerMode,
+                   settings.lowPowerMode ? 1 : 0, lowPowerValues,
+                   lowPowerNames, 2);
 
     ui::VBox* display = AddCard(panel);
     const int displayValues[] = { 0, 1, 2, 5, 10, 15, 30, 60, 120 };
@@ -2207,8 +2207,9 @@ void SettingsForm::BuildBatteryPanel(ui::VBox* panel)
                    settings.sleepAcMin, sleepAcValues, sleepAcNames, 5);
 
     AddNote(panel,
-            "自动睡眠和紧急电量操作需要 pollux-powerd 服务；"
-            "更改会立即保存，选择「从不」可关闭对应的自动操作。");
+            "开启低电量模式后，使用电池时最多 2 分钟熄屏、10 分钟睡眠；"
+            "接通电源时最多 5 分钟熄屏、20 分钟睡眠，并关闭程序坞启动动画。"
+            "自动睡眠和低电量保护需要 pollux-powerd 服务。");
 
     StartPowerTimer();
     RefreshBatteryStatus();

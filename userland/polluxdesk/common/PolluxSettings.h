@@ -54,6 +54,10 @@ inline constexpr const char* kKeySleepAc             = "sleep_ac";
 inline constexpr const char* kKeyBatteryWarn         = "battery_warn";
 inline constexpr const char* kKeyBatteryCritical     = "battery_critical";
 inline constexpr const char* kKeyBatteryAction       = "battery_action";
+// User-facing power saver.  The compositor caps the idle timeouts and the
+// shell drops the dock launch animation while it is on; the exact caps live
+// in the compositor so the panel does not have to duplicate them.
+inline constexpr const char* kKeyLowPowerMode        = "low_power_mode";
 
 // Wallpapers the compositor knows how to paint.
 inline constexpr const char* kWallpapers[] = { "blue", "purple", "dark", "green" };
@@ -84,6 +88,7 @@ struct Settings {
     int batteryWarnPercent     = 20;           // 0 = warning off
     int batteryCriticalPercent = 5;
     std::string batteryAction  = "sleep";      // none | sleep | hibernate | shutdown
+    bool lowPowerMode          = false;
 };
 
 // ---------------------------------------------------------------------------
@@ -533,6 +538,9 @@ inline Settings Load() {
     if (!(v = ValueOf(lines, kKeyBatteryAction)).empty() &&
         IsBatteryAction(v)) {
         s.batteryAction = v;
+    }
+    if (!(v = ValueOf(lines, kKeyLowPowerMode)).empty()) {
+        s.lowPowerMode = std::atoi(v.c_str()) != 0;
     }
 
     s.dockIconPx = DockIconPx(s);
