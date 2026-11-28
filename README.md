@@ -26,18 +26,17 @@ follows macOS:
   Up/Down selects, `Enter` opens, `Esc` or a click outside dismisses it.
 - **Control Centre** (top-right): light/dark/auto appearance, wallpaper,
   volume, screenshot and Spotlight shortcuts, Wi-Fi and battery status.
-- **Battery & automatic sleep**: Settings → 电池 shows charge, remaining time,
+- **Power & automatic sleep**: Settings → 电源 shows charge, remaining time,
   battery health and cycle count, and configures the low-battery warning,
-  display blanking, automatic system sleep and a Low Power Mode switch
-  separately for battery and mains. Low Power Mode caps idle timeouts at
-  2/10 minutes on battery and 5/20 minutes on mains, and disables the Dock
-  launch animation. The compositor tracks real input idleness
-  (`ext-idle-notify-v1` and `idle-inhibit-v1` honoured), blanks the panel, and
-  asks the root `pollux-powerd` helper to suspend; the shell warns before the
-  critical action and gives a 30-second grace period. The critical action
-  itself stays at the `battery_action` value in `settings.conf` (default
-  sleep). `scripts/enable-power-service.sh` installs the helper on a
-  development machine.
+  display blanking, automatic system sleep, the Auto-Sleep Battery Level and
+  a Low Power Mode switch separately for battery and mains. Low Power Mode
+  lowers CPU frequency and panel brightness and caps idle timeouts at
+  2/10 minutes on battery and 5/20 minutes on mains. The compositor tracks
+  real input idleness (`ext-idle-notify-v1` and `idle-inhibit-v1` honoured),
+  blanks the panel, and asks the root `pollux-powerd` helper to suspend; at
+  the Auto-Sleep Battery Level the shell warns for 30 seconds and then sleeps.
+  `scripts/enable-power-service.sh` installs the helper on a development
+  machine.
 - **Screenshots**: *文件 → 截屏* or the Control Centre button; full-screen via
   `grim`, region via `grim -g "$(slurp)"`. Files are saved to `~/Desktop` with
   a Finder-style name, followed by a notification toast.

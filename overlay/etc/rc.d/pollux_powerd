@@ -54,6 +54,9 @@ pollux_powerd_start()
 # after a stop would advertise a service that cannot answer.
 pollux_powerd_cleanup()
 {
+    # Low Power Mode changes CPU frequency and panel brightness; put the
+    # machine back before the daemon that knows the saved values goes away.
+    "$command" --restore >/dev/null 2>&1 || true
     rm -f "$pidfile"
     rm -f /var/run/pollux-powerd/request
 }

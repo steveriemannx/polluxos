@@ -559,6 +559,7 @@ void PolluxOSForm::OnInitWindow()
     m_settings = pollux::Load();
     pollux::ApplyTimezone(m_settings.timezone);
     m_settingsMtime = pollux::MtimeNs(pollux::ConfigPath());
+    ApplyLowPowerMode(m_settings.lowPowerMode);
     ApplyAppearance();
     BuildUi();
 
@@ -1022,6 +1023,9 @@ void PolluxOSForm::PollSettings()
         // change is one of the things that needs a rebuild.
         pollux::ApplyLanguage();
         m_uiDirty = true;
+    }
+    if (before.lowPowerMode != m_settings.lowPowerMode) {
+        ApplyLowPowerMode(m_settings.lowPowerMode);
     }
     if (before.appearance   != m_settings.appearance ||
         before.accent       != m_settings.accent ||
@@ -1853,14 +1857,6 @@ static std::string ShellQuote(const std::string& text)
     return out;
 }
 
-// The verb shown in the critical-battery countdown and toast button.
-static const char* BatteryActionWord(const std::string& action)
-{
-    if (action == "hibernate") return "休眠";
-    if (action == "shutdown")  return "关机";
-    return "睡眠";
-}
-
 void PolluxOSForm::ShowPopover(int x, int y, int width,
                                const std::function<int(ui::VBox* panel)>& build)
 {
@@ -2176,7 +2172,7 @@ void PolluxOSForm::ShowBatteryPanel(int x, int y)
 {
     ShowPopover(x, y, kPopoverWidth, [this](ui::VBox* pPanel) -> int {
         int h = kPopoverPad * 2;
-        AddPopoverText(this, pPanel, "电池", g_pal.textDark, "system_15");
+        AddPopoverText(this, pPanel, "电源", g_pal.textDark, "system_15");
         h += kPopoverRowH;
 
         const pollux::BatteryStatus battery = pollux::ReadBatteryStatus();
@@ -2223,7 +2219,7 @@ void PolluxOSForm::ShowBatteryPanel(int x, int y)
         }
 
         ui::Button* pOpen = new ui::Button(this);
-        pOpen->SetText(U8String("电池设置…"));
+        pOpen->SetText(U8String(pollux::T("电源设置…")));
         pOpen->SetAttribute("font", "system_13");
         pOpen->SetAttribute("width", "stretch");
         pOpen->SetAttribute("height", "30");
@@ -2719,7 +2715,7 @@ void PolluxOSForm::ShowToast(const std::string& text,
 
         if (!actionLabel.empty()) {
             ui::Button* pAction = new ui::Button(this);
-            pAction->SetText(U8String(actionLabel.c_str()));
+            pAction->SetText(U8String(pollux::T(actionLabel.c_str())));
             pAction->SetAttribute("font", "system_13");
             pAction->SetAttribute("width", "stretch");
             pAction->SetAttribute("height", "30");
@@ -3664,17 +3660,17 @@ void PolluxOSForm::UpdateBatteryPolicy()
         m_batteryWarned = true;
         QueueToast("电池电量低（" + std::to_string(battery.life) +
                        "%），请接通电源。",
-                   "电池设置", "--battery-settings");
+                   "电源设置", "--battery-settings");
     }
 
-    if (m_settings.batteryAction != "none" && !m_batteryActed &&
-        m_batteryCriticalTicks == 0 && battery.life <= critical) {
+    // The critical action is always sleep: the threshold is the only
+    // policy the panel exposes, so "at this percentage, sleep".
+    if (!m_batteryActed && m_batteryCriticalTicks == 0 &&
+        battery.life <= critical) {
         m_batteryCriticalTicks = 120;   // 30 s at the 250 ms clock tick
-        const char* word = BatteryActionWord(m_settings.batteryAction);
-        QueueToast(std::string("电池电量极低（") +
-                       std::to_string(battery.life) + "%），30 秒后自动" +
-                       word + "。",
-                   std::string("立即") + word, "--power-now");
+        QueueToast("电池电量极低（" + std::to_string(battery.life) +
+                       "%），30 秒后自动睡眠。",
+                   "立即睡眠", "--power-now");
     }
 }
 
@@ -3686,14 +3682,24 @@ void PolluxOSForm::PerformBatteryAction()
     m_batteryActed = true;
     m_batteryCriticalTicks = 0;
     if (!pollux_power_service_running()) {
-        QueueToast("无法连接 pollux-powerd 服务", "电池设置",
+        QueueToast("无法连接 pollux-powerd 服务", "电源设置",
                    "--battery-settings");
         return;
     }
-    if (!pollux::RequestPowerAction(m_settings.batteryAction)) {
-        QueueToast("无法连接 pollux-powerd 服务", "电池设置",
+    if (!pollux::RequestPowerAction("sleep")) {
+        QueueToast("无法连接 pollux-powerd 服务", "电源设置",
                    "--battery-settings");
     }
+}
+
+void PolluxOSForm::ApplyLowPowerMode(bool enabled)
+{
+    // One request per session, from the wallpaper shell; the dock and menu-bar
+    // overlays share settings but must not each hammer the FIFO.
+    if (m_dockOverlay || m_menuOverlay) {
+        return;
+    }
+    pollux_power_send("lowpower", enabled ? "on" : "off", nullptr, 0);
 }
 
 void PolluxOSForm::UpdateWifiGlyph()

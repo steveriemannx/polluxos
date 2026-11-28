@@ -93,11 +93,16 @@ private:
 
     /** Apply the configured low/critical battery policy after a fresh
      *  reading: warn once, then give the user half a minute before the
-     *  configured action (sleep, hibernate, shutdown). `m_batteryCriticalTicks`
-     *  counts the 250 ms clock ticks until that action fires. */
+     *  fixed critical action (sleep). `m_batteryCriticalTicks` counts the
+     *  250 ms clock ticks until that action fires. */
     void UpdateBatteryPolicy();
     void PerformBatteryAction();
     void ResetBatteryPolicy();
+
+    /** Ask pollux-powerd for the CPU-frequency/brightness half of Low Power
+     *  Mode.  The compositor and the dock bounce follow the same setting
+     *  independently, so a missing service still leaves those working. */
+    void ApplyLowPowerMode(bool enabled);
 
     /** Re-read the Wi-Fi link and, when it disagrees with the glyph already
      *  drawn, swap in the slashed or the ordinary one. The menu bar is the

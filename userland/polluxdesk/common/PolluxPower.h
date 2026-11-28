@@ -144,7 +144,7 @@ inline std::string FormatWattHours(long mwh)
     return std::string(buffer);
 }
 
-// The operation the root helper performs for a battery_action value.
+// The operation the root helper performs for an action name.
 inline const char* PowerActionOperation(const std::string& action)
 {
     if (action == "sleep")     return "suspend";

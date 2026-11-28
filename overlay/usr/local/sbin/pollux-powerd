@@ -14,6 +14,7 @@
 #     suspend               acpiconf -s 3, suspend to RAM
 #     hibernate             acpiconf -s 4, suspend to disk
 #     shutdown              shutdown -p now
+#     lowpower on|off       lower CPU frequency and panel brightness, or restore
 #
 # and writes exactly one answer into <dir>/status:
 #
@@ -40,7 +41,11 @@ STATUS="$DIR/status"
 ACPICONF=${POLLUX_POWERD_ACPICONF:-/usr/sbin/acpiconf}
 SYSCTL=${POLLUX_POWERD_SYSCTL:-/sbin/sysctl}
 SHUTDOWN=${POLLUX_POWERD_SHUTDOWN:-/sbin/shutdown}
+BACKLIGHT=${POLLUX_POWERD_BACKLIGHT:-/usr/bin/backlight}
 DRY_RUN=${POLLUX_POWERD_DRY_RUN:-0}
+# Original brightness/frequency while Low Power Mode is on.  Kept under the
+# daemon directory so a service stop can restore them even after a crash.
+LOWPOWER_STATE="$DIR/lowpower"
 
 mkdir -p "$DIR" 2>/dev/null || exit 1
 chmod 755 "$DIR" 2>/dev/null || true
@@ -59,6 +64,74 @@ say() {
     printf '%s|%s|%s\n' "$1" "$2" "$3" > "$STATUS.$$" 2>/dev/null || return 0
     chmod 644 "$STATUS.$$" 2>/dev/null || true
     mv -f "$STATUS.$$" "$STATUS" 2>/dev/null || rm -f "$STATUS.$$"
+}
+
+# --- Low Power Mode ---------------------------------------------------------
+# There are two backlight interfaces on FreeBSD: backlight(8) for the
+# registered /dev/backlight device (the one amdgpu and i915 expose) and the
+# ACPI video sysctl used by older laptops.  Try the modern one first and fall
+# back to the sysctl; a machine with neither simply keeps its brightness.
+read_backlight() {
+    if [ -x "$BACKLIGHT" ]; then
+        value=$("$BACKLIGHT" -q 2>/dev/null)
+        case $value in
+        ''|*[!0-9]*) ;;
+        *) printf '%s\n' "$value"; return 0 ;;
+        esac
+    fi
+    value=$("$SYSCTL" -n hw.acpi.video.lcd0.brightness 2>/dev/null)
+    case $value in
+    ''|*[!0-9]*) return 1 ;;
+    *) printf '%s\n' "$value"; return 0 ;;
+    esac
+}
+
+write_backlight() {
+    if [ -x "$BACKLIGHT" ] && "$BACKLIGHT" "$1" >/dev/null 2>&1; then
+        return 0
+    fi
+    "$SYSCTL" hw.acpi.video.lcd0.brightness="$1" >/dev/null 2>&1
+}
+
+read_cpu_freq() {
+    value=$("$SYSCTL" -n dev.cpu.0.freq 2>/dev/null)
+    case $value in
+    ''|*[!0-9]*) return 1 ;;
+    *) printf '%s\n' "$value" ;;
+    esac
+}
+
+min_cpu_freq() {
+    levels=$("$SYSCTL" -n dev.cpu.0.freq_levels 2>/dev/null)
+    [ -n "$levels" ] || return 1
+    # "2900/3534 1700/1615 1400/1277" is ordered fastest first; the last
+    # entry is the lowest supported frequency.
+    last=${levels##* }
+    value=${last%%/*}
+    case $value in
+    ''|*[!0-9]*) return 1 ;;
+    *) printf '%s\n' "$value" ;;
+    esac
+}
+
+restore_lowpower() {
+    if [ -f "$LOWPOWER_STATE/freq" ]; then
+        saved=$(cat "$LOWPOWER_STATE/freq" 2>/dev/null)
+        case $saved in
+        ''|*[!0-9]*) ;;
+        *) "$SYSCTL" dev.cpu.0.freq="$saved" >/dev/null 2>&1 ;;
+        esac
+        rm -f "$LOWPOWER_STATE/freq"
+    fi
+    if [ -f "$LOWPOWER_STATE/brightness" ]; then
+        saved=$(cat "$LOWPOWER_STATE/brightness" 2>/dev/null)
+        case $saved in
+        ''|*[!0-9]*) ;;
+        *) write_backlight "$saved" ;;
+        esac
+        rm -f "$LOWPOWER_STATE/brightness"
+    fi
+    rmdir "$LOWPOWER_STATE" 2>/dev/null || true
 }
 
 supports_state() {
@@ -107,10 +180,72 @@ do_shutdown() {
     "$SHUTDOWN" -p now >/dev/null 2>&1 || say "$TOKEN" err "关机失败"
 }
 
+do_lowpower() {
+    case $1 in
+    on)
+        if [ "$DRY_RUN" = "1" ]; then
+            say "$TOKEN" ok "测试模式：低电量模式已开启"
+            return
+        fi
+        mkdir -p "$LOWPOWER_STATE" 2>/dev/null || true
+        changed=""
+
+        if [ ! -f "$LOWPOWER_STATE/brightness" ]; then
+            current=$(read_backlight)
+            if [ -n "$current" ]; then
+                printf '%s\n' "$current" > "$LOWPOWER_STATE/brightness" 2>/dev/null
+                target=$((current * 60 / 100))
+                [ "$target" -lt 10 ] && target=10
+                if write_backlight "$target"; then
+                    changed="屏幕亮度"
+                fi
+            fi
+        fi
+
+        if [ ! -f "$LOWPOWER_STATE/freq" ]; then
+            current=$(read_cpu_freq)
+            minimum=$(min_cpu_freq)
+            if [ -n "$current" ] && [ -n "$minimum" ]; then
+                printf '%s\n' "$current" > "$LOWPOWER_STATE/freq" 2>/dev/null
+                if "$SYSCTL" dev.cpu.0.freq="$minimum" >/dev/null 2>&1; then
+                    if [ -n "$changed" ]; then
+                        changed="$changed、CPU 频率"
+                    else
+                        changed="CPU 频率"
+                    fi
+                fi
+            fi
+        fi
+
+        if [ -n "$changed" ]; then
+            say "$TOKEN" ok "低电量模式已开启（$changed）"
+        else
+            say "$TOKEN" ok "低电量模式已开启"
+        fi
+        ;;
+    off)
+        if [ "$DRY_RUN" = "1" ]; then
+            say "$TOKEN" ok "测试模式：低电量模式已关闭"
+            return
+        fi
+        restore_lowpower
+        say "$TOKEN" ok "低电量模式已关闭"
+        ;;
+    *)
+        say "$TOKEN" err "参数无效"
+        ;;
+    esac
+}
+
 # Keep the read end open ourselves: with only clients opening the FIFO, the
 # daemon would sit in open() and a client's non-blocking open could fail in
 # the gap between requests.  Holding it read-write means a reader is always
 # present and the read below simply blocks when idle.
+if [ "${1:-}" = "--restore" ]; then
+    restore_lowpower
+    exit 0
+fi
+trap 'restore_lowpower; exit 0' TERM INT HUP
 exec 3<> "$FIFO" || exit 1
 
 while IFS= read -r line <&3; do
@@ -137,6 +272,7 @@ while IFS= read -r line <&3; do
     suspend)   do_sleep 3 ;;
     hibernate) do_sleep 4 ;;
     shutdown)  do_shutdown ;;
+    lowpower)  do_lowpower "$arg" ;;
     *)         say "$TOKEN" err "未知操作" ;;
     esac
 done

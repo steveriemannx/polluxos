@@ -374,7 +374,7 @@ void SettingsForm::BuildUi()
     m_pSidebar->AddItem(MakeSidebarItem("日期与时间", kDateTime));
 
     group("系统");
-    m_pSidebar->AddItem(MakeSidebarItem("电池", kBattery));
+    m_pSidebar->AddItem(MakeSidebarItem("电源", kBattery));
     m_pSidebar->AddItem(MakeSidebarItem("关于本机", kAbout));
 
     // Content ---------------------------------------------------------------
@@ -2117,7 +2117,7 @@ void SettingsForm::BuildBatteryPanel(ui::VBox* panel)
     const pollux::Settings settings = pollux::Load();
     m_batteryHealth = pollux::ReadBatteryHealth();
 
-    AddTitle(panel, "电池");
+    AddTitle(panel, "电源");
 
     ui::VBox* status = AddCard(panel);
     ui::HBox* body = new ui::HBox(this);
@@ -2173,6 +2173,13 @@ void SettingsForm::BuildBatteryPanel(ui::VBox* panel)
     AddPowerChoice(policy, "低电量模式", pollux::kKeyLowPowerMode,
                    settings.lowPowerMode ? 1 : 0, lowPowerValues,
                    lowPowerNames, 2);
+    AddDivider(policy);
+
+    const int sleepAtValues[] = { 3, 5, 10, 15, 20 };
+    const char* sleepAtNames[] = { "3%", "5%", "10%", "15%", "20%" };
+    AddPowerChoice(policy, "自动睡眠电量", pollux::kKeyBatteryCritical,
+                   settings.batteryCriticalPercent, sleepAtValues,
+                   sleepAtNames, 5);
 
     ui::VBox* display = AddCard(panel);
     const int displayValues[] = { 0, 1, 2, 5, 10, 15, 30, 60, 120 };
@@ -2207,9 +2214,10 @@ void SettingsForm::BuildBatteryPanel(ui::VBox* panel)
                    settings.sleepAcMin, sleepAcValues, sleepAcNames, 5);
 
     AddNote(panel,
-            "开启低电量模式后，使用电池时最多 2 分钟熄屏、10 分钟睡眠；"
-            "接通电源时最多 5 分钟熄屏、20 分钟睡眠，并关闭程序坞启动动画。"
-            "自动睡眠和低电量保护需要 pollux-powerd 服务。");
+            "开启低电量模式会降低 CPU 频率和屏幕亮度，并缩短熄屏/睡眠时间"
+            "（电池 2/10 分钟，电源 5/20 分钟）。达到「自动睡眠电量」后"
+            "会提示 30 秒再进入睡眠。自动睡眠和低电量保护需要 "
+            "pollux-powerd 服务。");
 
     StartPowerTimer();
     RefreshBatteryStatus();
