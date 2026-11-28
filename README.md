@@ -27,14 +27,15 @@ follows macOS:
 - **Control Centre** (top-right): light/dark/auto appearance, wallpaper,
   volume, screenshot and Spotlight shortcuts, Wi-Fi and battery status.
 - **Battery & automatic sleep**: Settings → 电池 shows charge, remaining time,
-  battery health and cycle count, and configures the low-battery warning, the
-  critical-battery action (sleep / hibernate / shut down / nothing), display
-  blanking and automatic system sleep separately for battery and mains. The
-  compositor tracks real input idleness (`ext-idle-notify-v1` and
-  `idle-inhibit-v1` honoured), blanks the panel, and asks the root
-  `pollux-powerd` helper to suspend; the shell warns before the critical
-  action and gives a 30-second grace period. `scripts/enable-power-service.sh`
-  installs the helper on a development machine.
+  battery health and cycle count, and configures the low-battery warning and
+  critical threshold, display blanking and automatic system sleep separately
+  for battery and mains. The compositor tracks real input idleness
+  (`ext-idle-notify-v1` and `idle-inhibit-v1` honoured), blanks the panel, and
+  asks the root `pollux-powerd` helper to suspend; the shell warns before the
+  critical action and gives a 30-second grace period. The critical action
+  itself stays at the `battery_action` value in `settings.conf` (default
+  sleep). `scripts/enable-power-service.sh` installs the helper on a
+  development machine.
 - **Screenshots**: *文件 → 截屏* or the Control Centre button; full-screen via
   `grim`, region via `grim -g "$(slurp)"`. Files are saved to `~/Desktop` with
   a Finder-style name, followed by a notification toast.

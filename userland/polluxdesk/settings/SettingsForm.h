@@ -101,10 +101,6 @@ private:
     void AddPowerChoice(ui::VBox* card, const char* label, const char* key,
                         int current, const int* values,
                         const char* const* names, int count);
-    void AddPowerActionChoice(ui::VBox* card, const char* label,
-                              const std::string& current,
-                              const char* const* values,
-                              const char* const* names, int count);
     void StartPowerTimer();
     void StopPowerTimer();
     void RefreshBatteryStatus();

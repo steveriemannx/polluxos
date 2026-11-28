@@ -2091,24 +2091,6 @@ void SettingsForm::AddPowerChoice(ui::VBox* card, const char* label,
     }
 }
 
-void SettingsForm::AddPowerActionChoice(ui::VBox* card, const char* label,
-                                        const std::string& current,
-                                        const char* const* values,
-                                        const char* const* names, int count)
-{
-    ui::HBox* row = AddRow(card, label, nullptr, 44);
-    for (int i = 0; i < count; ++i) {
-        const std::string value = values[i];
-        ui::Button* chip = MakeChip(names[i], current == value);
-        chip->AttachClick([this, value](const ui::EventArgs&) {
-            pollux::SaveKey(pollux::kKeyBatteryAction, value);
-            ScheduleRebuild();
-            return true;
-        });
-        row->AddItem(chip);
-    }
-}
-
 void SettingsForm::StartPowerTimer()
 {
     if (m_powerTimerId != 0) {
@@ -2191,12 +2173,6 @@ void SettingsForm::BuildBatteryPanel(ui::VBox* panel)
     AddPowerChoice(policy, "紧急电量", pollux::kKeyBatteryCritical,
                    settings.batteryCriticalPercent, criticalValues,
                    criticalNames, 3);
-    AddDivider(policy);
-
-    const char* actionValues[] = { "sleep", "hibernate", "shutdown", "none" };
-    const char* actionNames[] = { "睡眠", "休眠", "关机", "不操作" };
-    AddPowerActionChoice(policy, "紧急电量操作", settings.batteryAction,
-                         actionValues, actionNames, 4);
 
     ui::VBox* display = AddCard(panel);
     const int displayValues[] = { 0, 1, 2, 5, 10, 15, 30, 60, 120 };
