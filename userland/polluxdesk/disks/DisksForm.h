@@ -163,6 +163,9 @@ private:
     static void SyncScrollRange(ui::VScrollBox* box);
     static void PrepareScrollBox(ui::VScrollBox* box);
     static void ShellQuote(U8String& arg);
+    /** Keep the tail of a long path, cut at a component boundary: the deepest
+     *  directory is what a scan is reading when the head no longer fits. */
+    static std::string ElideHead(const std::string& path, size_t chars);
     ui::Label* MakeLabel(ui::Box* parent, const U8String& text,
                          const U8String& font, const U8String& colour,
                          const U8String& align,

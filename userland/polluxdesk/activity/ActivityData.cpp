@@ -1,5 +1,7 @@
 #include "ActivityData.h"
 
+#include "PolluxDiskUsage.h"
+
 #include <sys/param.h>
 #include <sys/types.h>
 #include <sys/mount.h>
@@ -345,23 +347,23 @@ void Sampler::SampleDisks(std::vector<DiskInfo>& out)
         const struct statfs& fs = volumes[static_cast<size_t>(i)];
         const std::string type = fs.f_fstypename;
         // Pseudo filesystems report sizes that mean nothing to a person
-        // looking at how full their disk is.
-        if (type == "devfs" || type == "procfs" || type == "linprocfs" ||
-            type == "linsysfs" || type == "fdescfs" || type == "autofs") {
+        // looking at how full their disk is -- and the disk manager hides the
+        // same ones, so the two windows list the same volumes.
+        if (pollux::IsPseudoFilesystem(type)) {
             continue;
         }
+        // df(1)'s arithmetic, from the one shared definition: the reserve UFS
+        // keeps for root is not capacity, so it stays out of the percentage.
+        const pollux::DiskSpace space = pollux::DiskSpaceOf(fs);
         DiskInfo info;
         info.mount = fs.f_mntonname;
         info.device = fs.f_mntfromname;
         info.type = type;
-        const unsigned long long blockSize = fs.f_bsize;
-        info.total = static_cast<unsigned long long>(fs.f_blocks) * blockSize;
-        info.avail = static_cast<unsigned long long>(fs.f_bavail) * blockSize;
-        info.used  = static_cast<unsigned long long>(fs.f_blocks - fs.f_bfree) * blockSize;
-        if (info.total > 0) {
-            info.usedPercent = 100.0 * static_cast<double>(info.used) /
-                               static_cast<double>(info.total);
-        }
+        info.total = static_cast<unsigned long long>(space.total);
+        info.used = static_cast<unsigned long long>(space.used);
+        info.avail = static_cast<unsigned long long>(space.avail);
+        info.reserved = static_cast<unsigned long long>(space.reserved);
+        info.capacity = space.capacity;
         out.push_back(std::move(info));
     }
 

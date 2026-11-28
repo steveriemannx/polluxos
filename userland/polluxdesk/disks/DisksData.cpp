@@ -1,5 +1,7 @@
 #include "DisksData.h"
 
+#include "PolluxDiskUsage.h"
+
 #include <sys/param.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
@@ -254,15 +256,9 @@ struct MountEntry {
     uint64_t    total = 0;
     uint64_t    used = 0;
     uint64_t    avail = 0;
+    uint64_t    reserved = 0;
     bool        readOnly = false;
 };
-
-bool IsPseudoFs(const std::string& fs)
-{
-    return fs == "devfs" || fs == "procfs" || fs == "linprocfs" ||
-           fs == "linsysfs" || fs == "fdescfs" || fs == "autofs" ||
-           fs == "tmpfs" || fs == "nullfs" || fs == "unionfs";
-}
 
 std::vector<MountEntry> ReadMounts()
 {
@@ -281,17 +277,20 @@ std::vector<MountEntry> ReadMounts()
     entries.reserve(static_cast<size_t>(count));
     for (int i = 0; i < count; ++i) {
         const struct statfs& fs = table[static_cast<size_t>(i)];
-        if (IsPseudoFs(fs.f_fstypename)) {
+        // The predicate is shared with the activity monitor: the two windows
+        // must list the same volumes or their totals cannot agree.
+        if (pollux::IsPseudoFilesystem(fs.f_fstypename)) {
             continue;
         }
+        const pollux::DiskSpace space = pollux::DiskSpaceOf(fs);
         MountEntry entry;
         entry.special = fs.f_mntfromname;
         entry.point = fs.f_mntonname;
         entry.fs = fs.f_fstypename;
-        const uint64_t block = fs.f_bsize;
-        entry.total = static_cast<uint64_t>(fs.f_blocks) * block;
-        entry.used = static_cast<uint64_t>(fs.f_blocks - fs.f_bfree) * block;
-        entry.avail = static_cast<uint64_t>(fs.f_bavail) * block;
+        entry.total = space.total;
+        entry.used = space.used;
+        entry.avail = space.avail;
+        entry.reserved = space.reserved;
         entry.readOnly = (fs.f_flags & MNT_RDONLY) != 0;
         entries.push_back(std::move(entry));
     }
@@ -540,6 +539,7 @@ void AttachMounts(std::vector<Disk>& disks, const std::vector<MountEntry>& mount
                     part.mountFs = mount.fs;
                     part.used = mount.used;
                     part.avail = mount.avail;
+                    part.reserved = mount.reserved;
                     part.readOnly = mount.readOnly;
                     matched = true;
                     break;
@@ -570,6 +570,7 @@ void AttachMounts(std::vector<Disk>& disks, const std::vector<MountEntry>& mount
             whole.mountFs = mount.fs;
             whole.used = mount.used;
             whole.avail = mount.avail;
+            whole.reserved = mount.reserved;
             whole.readOnly = mount.readOnly;
             disk.partitions.push_back(std::move(whole));
             std::sort(disk.partitions.begin(), disk.partitions.end(),
@@ -943,39 +944,19 @@ bool Unmount(const Partition& part, std::string& error)
 // ---------------------------------------------------------------------------
 std::string SizeText(uint64_t bytes)
 {
-    char buffer[64];
-    const double kb = 1024.0;
-    const double mb = kb * 1024.0;
-    const double gb = mb * 1024.0;
-    const double tb = gb * 1024.0;
-    const double value = static_cast<double>(bytes);
-    if (value >= tb) {
-        std::snprintf(buffer, sizeof(buffer), "%.2f TB", value / tb);
-    } else if (value >= gb) {
-        if (value / gb < 10.0) {
-            std::snprintf(buffer, sizeof(buffer), "%.1f GB", value / gb);
-        } else {
-            std::snprintf(buffer, sizeof(buffer), "%.0f GB", value / gb);
-        }
-    } else if (value >= mb) {
-        if (value / mb < 10.0) {
-            std::snprintf(buffer, sizeof(buffer), "%.1f MB", value / mb);
-        } else {
-            std::snprintf(buffer, sizeof(buffer), "%.0f MB", value / mb);
-        }
-    } else if (value >= kb) {
-        std::snprintf(buffer, sizeof(buffer), "%.0f KB", value / kb);
-    } else {
-        std::snprintf(buffer, sizeof(buffer), "%llu B",
-                      static_cast<unsigned long long>(bytes));
-    }
-    return buffer;
+    // The formatter lives in common/PolluxDiskUsage.h: the activity monitor
+    // prints the same volumes from the same bytes, and the two windows must
+    // show the same string, not merely the same number.
+    return pollux::FormatSize(bytes);
 }
 
 std::string TypeText(const Partition& part)
 {
     if (part.freeSpace) {
-        return "可用空间";
+        // Space no partition covers.  Never "可用": the activity monitor uses
+        // that word for a filesystem's free space, and the two numbers are not
+        // the same thing.
+        return "未分区空间";
     }
     const std::string& type = part.type;
     if (type == "efi") return "EFI 系统分区";
@@ -1011,7 +992,7 @@ std::string TypeText(const Partition& part)
 std::string StatusText(const Partition& part)
 {
     if (part.freeSpace) {
-        return "可用空间";
+        return "未分区空间";
     }
     if (part.mounted) {
         std::string text = "已装载 · " + part.mountPoint;

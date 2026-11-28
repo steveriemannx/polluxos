@@ -53,7 +53,12 @@ follows macOS:
 - **Disk manager**: a Disk Utility-shaped window listing every disk and
   partition, a to-scale capacity map with the free space included, per-volume
   usage, and mount/unmount of the selected partition (`磁盘管理器` in the menu
-  and Launchpad).
+  and Launchpad). Usage is `df -h`'s arithmetic -- `used / (used + avail)`, the
+  root-only UFS reserve left out -- and shares its definition with the activity
+  monitor (`userland/polluxdesk/common/PolluxDiskUsage.h`), so the two windows
+  agree about the same volume. Its file-space tab ranks what fills a folder,
+  with the live file/folder/byte counters climbing in the status bar while the
+  walk runs.
 
 ## Layout
 

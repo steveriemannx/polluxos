@@ -1,5 +1,7 @@
 #include "ActivityForm.h"
 
+#include "PolluxDiskUsage.h"
+
 #include <unistd.h>
 
 #include <algorithm>
@@ -728,7 +730,7 @@ void ActivityForm::BuildDiskPanel(ui::VBox* pPanel)
                                  m_pal.textStrong);
     pTitle->SetAttribute("width", "stretch");
 
-    ui::Label* pHint = AddLabel(pTitleRow, "已用 / 总容量", "system_12",
+    ui::Label* pHint = AddLabel(pTitleRow, "已用 · 可用 · 占比", "system_12",
                                 m_pal.textHint);
     pHint->SetAttribute("width", "auto");
     pHint->SetAttribute("text_align", "right,vcenter");
@@ -965,12 +967,28 @@ void ActivityForm::RefreshDiskPanel()
         }
         const activity::DiskInfo& disk = m_disks[i];
         row.name->SetText(U8String(disk.mount.c_str()));
+        // df(1)'s three numbers, in df's order: used, available, capacity.
+        // The volume's size is not on the line: it is larger than used + avail
+        // by the root-only reserve, and three numbers that do not add up are
+        // worse than three that do.  The tooltip says where the reserve went,
+        // and the disk manager shows the same figures for the same volume.
         row.detail->SetText(
-            FormatBytes(disk.used) + " / " + FormatBytes(disk.total) +
-            "   ·   可用 " + FormatBytes(disk.avail));
+            "已用 " + FormatBytes(disk.used) + " · 可用 " +
+            FormatBytes(disk.avail) + " · " +
+            FormatDouble(disk.capacity * 100.0, "%.0f") + "%");
         row.bar->SetColours(m_pal.track,
-                            disk.usedPercent >= 90.0 ? m_pal.diskFull : m_pal.diskFill);
-        row.bar->SetFraction(static_cast<float>(disk.usedPercent / 100.0));
+                            disk.capacity >= 0.9 ? m_pal.diskFull : m_pal.diskFill);
+        row.bar->SetFraction(static_cast<float>(disk.capacity));
+
+        U8String tip = U8String(disk.device.c_str()) + " · " +
+                       U8String(disk.type.c_str()) + "\n总容量 " +
+                       FormatBytes(disk.total);
+        if (disk.reserved > 0) {
+            tip += "，其中 " + FormatBytes(disk.reserved) +
+                   " 由系统保留（仅 root 可写）";
+        }
+        row.name->SetToolTipText(tip);
+        row.detail->SetToolTipText(tip);
     }
     if (m_pDiskEmpty != nullptr) {
         m_pDiskEmpty->SetAttribute("height",
@@ -1148,17 +1166,10 @@ void ActivityForm::UpdateColumnTitles()
 // ---------------------------------------------------------------------------
 U8String ActivityForm::FormatBytes(unsigned long long bytes)
 {
-    const double value = static_cast<double>(bytes);
-    if (bytes >= 1024ULL * 1024 * 1024) {
-        return FormatDouble(value / (1024.0 * 1024.0 * 1024.0), "%.1f GB");
-    }
-    if (bytes >= 1024ULL * 1024) {
-        return FormatDouble(value / (1024.0 * 1024.0), "%.0f MB");
-    }
-    if (bytes >= 1024) {
-        return FormatDouble(value / 1024.0, "%.0f KB");
-    }
-    return Num(static_cast<long long>(bytes)) + " B";
+    // Shared with the disk manager (common/PolluxDiskUsage.h) so a volume's
+    // "76 GB" is the same string in both windows; also used for memory and the
+    // process table, which had their own copy of the same rounding before.
+    return U8String(pollux::FormatSize(static_cast<uint64_t>(bytes)).c_str());
 }
 
 U8String ActivityForm::FormatRate(double bytesPerSecond)

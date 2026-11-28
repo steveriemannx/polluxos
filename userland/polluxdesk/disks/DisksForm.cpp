@@ -339,6 +339,22 @@ void DisksForm::ShellQuote(U8String& arg)
     arg = quoted;
 }
 
+std::string DisksForm::ElideHead(const std::string& path, size_t chars)
+{
+    if (path.size() <= chars || chars == 0) {
+        return path;
+    }
+    // Cut at the next component boundary rather than mid-byte: a path is not
+    // guaranteed to end a multibyte character exactly where the byte count
+    // does, and a slash is always one byte.
+    size_t cut = path.size() - chars;
+    const size_t slash = path.find('/', cut);
+    if (slash != std::string::npos && slash + 1 < path.size()) {
+        cut = slash + 1;
+    }
+    return "…" + path.substr(cut);
+}
+
 ui::Label* DisksForm::MakeLabel(ui::Box* parent, const U8String& text,
                                 const U8String& font, const U8String& colour,
                                 const U8String& align, const U8String& width,
@@ -773,7 +789,7 @@ void DisksForm::BuildDiskCard(ui::VBox* pParent)
     };
     addLegend(m_pal.accent, "已装载", false);
     addLegend(m_pal.mapInactive, "未装载", false);
-    addLegend(m_pal.mapFree, "可用空间", true);
+    addLegend(m_pal.mapFree, "未分区空间", true);
 
     ui::Control* pSpacer = new ui::Control(this);
     pSpacer->SetAttribute("width", "stretch");
@@ -1348,9 +1364,13 @@ ui::ButtonHBox* DisksForm::MakeVolumeRow(const disks::Disk& disk,
 
     MakeLabel(pRow, PercentText(part.UsedFraction()), "system_10",
               m_pal.textHint, "right,vcenter", "40", "stretch");
+    // The activity monitor prints exactly these three readings for the same
+    // volume; the tooltip is where the disk manager shows them in full.
     pRow->SetToolTipText(disk.name + " · " + part.device + " · " +
                          part.mountFs + " · 已用 " +
-                         PercentText(part.UsedFraction()));
+                         disks::SizeText(part.used) + " · 可用 " +
+                         disks::SizeText(part.avail) + "（" +
+                         PercentText(part.UsedFraction()) + "）");
     return pRow;
 }
 
@@ -1494,9 +1514,27 @@ void DisksForm::ReloadTable()
         pBar->SetFraction(static_cast<float>(fraction));
         pUsage->AddItem(pBar);
 
-        MakeLabel(pUsage, mounted ? PercentText(fraction) : U8String("—"),
-                  "system_11", m_pal.textHint, "right,vcenter",
-                  "52", "stretch");
+        ui::Label* pPercent =
+            MakeLabel(pUsage, mounted ? PercentText(fraction) : U8String("—"),
+                      "system_11", m_pal.textHint, "right,vcenter",
+                      "52", "stretch");
+        if (mounted) {
+            // The same two numbers the activity monitor prints for this
+            // volume, plus the two reasons the row's partition size does not
+            // add up to them: the root-only reserve inside the filesystem, and
+            // the part of the partition the filesystem does not cover.  A
+            // person comparing 104 GB with 76 + 16 wants to know why.
+            const uint64_t fsTotal = part.used + part.avail + part.reserved;
+            std::string tip = "已用 " + disks::SizeText(part.used) +
+                              " · 可用 " + disks::SizeText(part.avail) +
+                              " · 文件系统 " + disks::SizeText(fsTotal);
+            if (part.reserved > 0) {
+                tip += "（其中 " + disks::SizeText(part.reserved) +
+                       " 由系统保留，仅 root 可写）";
+            }
+            pBar->SetToolTipText(tip);
+            pPercent->SetToolTipText(tip);
+        }
 
         const std::string name = part.name;
         pRow->AttachClick([this, name](const ui::EventArgs&) {
@@ -1614,7 +1652,11 @@ void DisksForm::UpdateMap()
         U8String total = U8String("共 ") +
                          U8String(disks::SizeText(disk->size).c_str());
         if (freeBytes > 0) {
-            total += U8String(" · 可用 ") +
+            // "未分区", not "可用": this is room no partition covers, while the
+            // activity monitor's "可用" is a filesystem's free space.  Two
+            // different numbers under one word is what made the windows look
+            // like they disagreed about the same disk.
+            total += U8String(" · 未分区 ") +
                      U8String(disks::SizeText(freeBytes).c_str());
         }
         m_pMapTotalLabel->SetText(total);
@@ -1669,13 +1711,38 @@ void DisksForm::UpdateStatus()
     if (m_pStatusLabel == nullptr) {
         return;
     }
+
+    U8String status;
+    // The right-hand field is normally the last action's message; while a walk
+    // is reading the disk it names the entry being read instead, which is the
+    // one thing about a scan a person cannot already see in the list.
+    U8String message = U8String(m_message.c_str());
+    U8String messageColour = m_messageError ? m_pal.danger : m_pal.success;
+    std::string currentPath;
+
     if (m_view == kViewFiles) {
-        m_pStatusLabel->SetText(
-            "双击文件夹进入 · 双击文件在文件管理器中显示");
+        if (m_scanner.Running()) {
+            // A walk has no total to measure progress against -- the size is
+            // only known once the last entry has been read -- so the status
+            // bar counts what has been read so far.  Those counters are what
+            // make the bottom of the window climb during a scan; before this,
+            // the bar sat on the hint line and the window looked frozen.
+            const space::Progress progress = m_scanner.GetProgress();
+            status = "正在扫描…  " +
+                     Num(static_cast<long long>(progress.files)) + " 个文件 · " +
+                     Num(static_cast<long long>(progress.dirs)) + " 个文件夹 · " +
+                     U8String(disks::SizeText(progress.bytes).c_str());
+            currentPath = progress.current;
+            message = progress.current.empty()
+                          ? U8String("正在读取目录…")
+                          : U8String(ElideHead(progress.current, 64).c_str());
+            messageColour = m_pal.textHint;
+        } else {
+            status = "双击文件夹进入 · 双击文件在文件管理器中显示";
+        }
     } else if (m_disks.empty()) {
-        m_pStatusLabel->SetText(m_loadError.empty()
-                                    ? U8String("未发现磁盘。")
-                                    : U8String(m_loadError.c_str()));
+        status = m_loadError.empty() ? U8String("未发现磁盘。")
+                                     : U8String(m_loadError.c_str());
     } else {
         int parts = 0;
         int mounted = 0;
@@ -1683,19 +1750,21 @@ void DisksForm::UpdateStatus()
             parts += disk.PartitionCount();
             mounted += disk.MountedCount();
         }
-        U8String text = Num(static_cast<long long>(m_disks.size())) + " 个磁盘 · " +
-                        Num(parts) + " 个分区";
+        status = Num(static_cast<long long>(m_disks.size())) + " 个磁盘 · " +
+                 Num(parts) + " 个分区";
         if (mounted > 0) {
-            text += " · " + Num(mounted) + " 个已装载";
+            status += " · " + Num(mounted) + " 个已装载";
         }
-        m_pStatusLabel->SetText(text);
     }
+    m_pStatusLabel->SetText(status);
 
     if (m_pMessageLabel != nullptr) {
-        m_pMessageLabel->SetText(U8String(m_message.c_str()));
-        m_pMessageLabel->SetStateTextColor(
-            ui::kControlStateNormal,
-            m_messageError ? m_pal.danger : m_pal.success);
+        m_pMessageLabel->SetText(message);
+        m_pMessageLabel->SetStateTextColor(ui::kControlStateNormal,
+                                           messageColour);
+        // The elided text is right-aligned and short; the tooltip carries the
+        // whole path while a scan is running.
+        m_pMessageLabel->SetToolTipText(currentPath);
     }
 }
 
@@ -1866,15 +1935,23 @@ void DisksForm::PollSpaceScan()
                 std::make_unique<space::Result>(std::move(result));
             ReloadSpaceTable();
             UpdateFileView();
-            UpdateStatus();
         }
+        // Also for a cancelled or stale walk: the bar must stop saying it is
+        // reading the disk the moment nothing is reading it.
+        UpdateStatus();
         return;
     }
     if (m_scanner.Running()) {
         UpdateFileView();
+        // The status bar is part of the scan's progress display: without this
+        // call it would be written only when the walk starts or the selection
+        // changes, and the numbers at the bottom would sit still while the
+        // walk climbed.
+        UpdateStatus();
     } else {
         StopScanTimer();
         UpdateFileView();
+        UpdateStatus();
     }
 }
 

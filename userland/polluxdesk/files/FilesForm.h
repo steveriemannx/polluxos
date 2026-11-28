@@ -6,6 +6,10 @@
 
 #include <vector>
 
+namespace pollux {
+class ImeRichEdit;
+}
+
 /** PolluxOS file manager (pure code mode, no layout XML, Wayland/wlroots).
  *
  *  Modelled on the two browsers people actually compare things to: Windows
@@ -17,11 +21,12 @@
  *    - single click selects a row, double click opens it; clicking the empty
  *      part of the list clears the selection
  *    - clicking a column heading sorts by it, and again reverses it
- *    - right click opens a menu for that row (open / cut / copy / paste into
- *      it / terminal here / move to the trash)
+ *    - right click opens a menu for that row (open / rename / cut / copy /
+ *      paste into it / terminal here / move to the trash)
  *    - right click on the empty part of the list pastes, makes a folder or
  *      refreshes, the way the same click does in Explorer and Files
- *    - a finished paste selects the items it created
+ *    - a finished paste selects the items it created, and so does a folder
+ *      the toolbar or that menu just made
  *    - the toolbar walks the history, goes up, makes a folder and switches
  *      between the list and the icon grid
  */
@@ -73,6 +78,7 @@ private:
     void BuildContent(ui::HBox* pParent);
     void BuildStatusBar(ui::VBox* pRoot);
     void BuildContextMenu();
+    void BuildRenamePanel();
 
     // ---- navigation ------------------------------------------------------
     /** @return false when the directory could not be listed. */
@@ -89,8 +95,23 @@ private:
     void OpenEntry(const Entry& entry);
     void SelectRow(size_t index, unsigned int modifiers);
     void OpenRow(size_t index);
+    /** Drop the selection and redraw the rows.  Clicks on any blank part of
+     *  the window -- the list, the sidebar beside its places, the toolbar and
+     *  status-bar backgrounds -- end up here, the way they do in Explorer. */
+    void ClearSelection();
     void ShowEntryMenu(size_t index, const ui::UiPoint& pt);
     void HideContextMenu();
+    /** Floating rename field for one entry, placed at a click.  The same
+     *  panel is reused for every rename; the entry it belongs to is
+     *  m_renameOriginal. */
+    void ShowRenamePanel(size_t index, const ui::UiPoint& pt);
+    void HideRenamePanel();
+    /** Rename the entry the panel is open for to what the field holds.  A
+     *  name that is empty, contains "/" or already exists keeps the panel
+     *  open with the reason in its error line. */
+    void CommitRename();
+    /** Size and place the rename panel at a click, kept inside the window. */
+    void PlaceRenamePanelAt(const ui::UiPoint& pt);
     void TrashEntry(size_t index);
     void NewFolder();
     void SetIconView(bool icons);
@@ -222,6 +243,18 @@ private:
     // technique the desktop shell uses for its dropdowns.
     ui::VBox* m_pContextMenu = nullptr;
     size_t    m_contextIndex = 0;
+
+    // Rename is a small floating panel of its own rather than an edit field
+    // swapped into a row: dui lays a control out once, so putting a field in
+    // place of a row's label would need the whole pane re-measured, and the
+    // rebuild would destroy the very field that is receiving the keystroke.
+    // A panel is built once with the window and only moved and shown.
+    ui::VBox*        m_pRenamePanel = nullptr;
+    pollux::ImeRichEdit* m_pRenameEdit = nullptr;
+    ui::Label*       m_pRenameError = nullptr;
+    // The entry the panel is renaming, by name rather than by row: the listing
+    // is sorted on every reload, so the position can move under the panel.
+    U8String m_renameOriginal;
 };
 
 #endif // EXAMPLES_POLLUXDESK_FILES_FILES_FORM_H_

@@ -70,7 +70,10 @@ struct DiskInfo
 {
     std::string mount, device, type;
     unsigned long long total = 0, used = 0, avail = 0;
-    double usedPercent = 0.0;
+    unsigned long long reserved = 0;   // root-only reserve, inside total
+    // df's capacity: used / (used + avail), not used / total.  See
+    // common/PolluxDiskUsage.h for why the reserve is left out.
+    double capacity = 0.0;
 };
 
 struct NetInfo

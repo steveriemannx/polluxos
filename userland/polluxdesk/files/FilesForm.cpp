@@ -1,6 +1,8 @@
 #include "FilesForm.h"
+#include "PolluxIme.h"
 #include "PolluxSettings.h"
 
+#include <cerrno>
 #include <ctime>
 #include <cstdio>
 #include <string>
@@ -371,6 +373,28 @@ ui::Button* MakeMenuRow(ui::Window* pWindow, const U8String& label, bool danger)
     return pItem;
 }
 
+// A button of the rename panel.  The primary one is the accent colour with
+// white text; Cancel is a quiet grey.  Like every other control here, all of
+// its state colours are set, so no stale hover state can repaint it.
+ui::Button* MakePanelButton(ui::Window* pWindow, const U8String& label,
+                            bool primary, int width)
+{
+    ui::Button* pButton = new ui::Button(pWindow);
+    pButton->SetText(label);
+    pButton->SetAttribute("font", "system_14");
+    pButton->SetAttribute("width", Num(width));
+    pButton->SetAttribute("height", "30");
+    pButton->SetAttribute("text_align", "hcenter,vcenter");
+    pButton->SetAttribute("cursor_type", "hand");
+    SetAllStateColors(pButton, primary ? kAccent : "#14000000");
+    pButton->SetStateTextColor(ui::kControlStateNormal,
+                               primary ? kTextOnAccent : kTextBody);
+    pButton->SetStateTextColor(ui::kControlStatePushed,
+                               primary ? kTextOnAccent : kTextBody);
+    SetRadius(pButton, 7, true);
+    return pButton;
+}
+
 // One line of text in the status bar.
 ui::Label* MakeStatusText(ui::Window* pWindow, const U8String& text,
                           const U8String& colour, const U8String& align)
@@ -421,6 +445,18 @@ void FilesForm::OnInitWindow()
     BuildUi();
 
     BaseClass::OnInitWindow();
+
+    // Escape closes the rename panel even when the focus has moved off its
+    // field (the buttons take it): the field itself handles the key while it
+    // has focus, and this is the fallback for the rest of the window.
+    AttachWindowKeyDownMsg([this](const ui::EventArgs& args) {
+        if (args.vkCode == ui::kVK_ESCAPE && m_pRenamePanel != nullptr &&
+            m_pRenamePanel->IsVisible()) {
+            HideRenamePanel();
+            return true;
+        }
+        return false;
+    });
 
     // The pane scrolls on the wheel out of the box; the bar is shown outright
     // rather than left to the theme's fade.
@@ -474,7 +510,18 @@ void FilesForm::BuildUi()
     BuildStatusBar(pRoot);
     BuildContextMenu();
     pRoot->AddItem(m_pContextMenu);
+    BuildRenamePanel();
+    pRoot->AddItem(m_pRenamePanel);
 
+    // Every container that has blank pixels of its own gets this: a click that
+    // finds no button or row falls through to the box, and the box drops the
+    // selection.  The panes that hold controls first (the rows, the places)
+    // consume their own clicks, so only the empty parts arrive here.
+    auto clearOnBlank = [this](const ui::EventArgs&) {
+        ClearSelection();
+        return true;
+    };
+    pRoot->AttachButtonDown(clearOnBlank);
 
     AttachBox(pRoot);
 }
@@ -549,6 +596,12 @@ void FilesForm::BuildToolbar(ui::VBox* pRoot)
         return true;
     });
     pRow->AddItem(pRefresh);
+    // Blank space between the buttons is this row, not the toolbar box around
+    // it, so the row is what a click on that emptiness reaches.
+    pRow->AttachButtonDown([this](const ui::EventArgs&) {
+        ClearSelection();
+        return true;
+    });
     pToolbar->AddItem(pRow);
 
     // Row two is the path. Its segments are built once here at a fixed width
@@ -598,6 +651,14 @@ void FilesForm::BuildToolbar(ui::VBox* pRoot)
         m_pCrumbButtons[i] = pCrumb;
     }
     pToolbar->AddItem(m_pBreadcrumb);
+    pToolbar->AttachButtonDown([this](const ui::EventArgs&) {
+        ClearSelection();
+        return true;
+    });
+    m_pBreadcrumb->AttachButtonDown([this](const ui::EventArgs&) {
+        ClearSelection();
+        return true;
+    });
 
     pRoot->AddItem(pToolbar);
     pRoot->AddItem(MakeHairline(this, false));
@@ -694,6 +755,15 @@ void FilesForm::BuildSidebar(ui::HBox* pParent)
         }
     }
 
+    // A click on the sidebar's own background -- below the last place, or in
+    // the margins around them -- clears the file selection, like the same
+    // click in Explorer's navigation pane.  The place rows are buttons and
+    // consume their own clicks, so they never reach this handler.
+    m_pSidebar->AttachButtonDown([this](const ui::EventArgs&) {
+        ClearSelection();
+        return true;
+    });
+
     // The sidebar's own record of where each button points, so the highlight
     // can follow navigation. Stored on the button's tooltip, which is unused
     // here and survives without another parallel array to keep in step.
@@ -771,16 +841,18 @@ void FilesForm::BuildContent(ui::HBox* pParent)
     // list does.  Rows are the target of their own clicks, so this never
     // swallows one.
     m_pFileList->AttachButtonDown([this](const ui::EventArgs&) {
-        HideContextMenu();
-        if (!m_selected.empty()) {
-            m_selected.clear();
-            m_anchor.clear();
-            // This runs inside the pane's own event; rebuilding the rows now
-            // would delete controls while the dispatch is still under way.
-            ui::GlobalManager::Instance().Timer().AddTimer(GetWeakFlag(), [this]() {
-                ReloadList();
-            }, 1, 1);
-        }
+        ClearSelection();
+        return true;
+    });
+
+    // The content pane's own margins and the spaces between the header
+    // buttons and the list are blank too.
+    pContent->AttachButtonDown([this](const ui::EventArgs&) {
+        ClearSelection();
+        return true;
+    });
+    m_pHeaderRow->AttachButtonDown([this](const ui::EventArgs&) {
+        ClearSelection();
         return true;
     });
 
@@ -803,6 +875,13 @@ void FilesForm::BuildStatusBar(ui::VBox* pRoot)
     pRow->SetAttribute("height", "stretch");
     pRow->AddItem(nullptr);
     pRow->RemoveAllItems();
+    // The bar and its row both hold blank pixels; a click on either one is a
+    // click on nothing.  The two labels in the row are mouse-disabled, so a
+    // click on their text falls through here too.
+    pRow->AttachButtonDown([this](const ui::EventArgs&) {
+        ClearSelection();
+        return true;
+    });
 
     // The path takes whatever room is left; the counts get a fixed column so
     // neither squeezes the other off the end.
@@ -814,6 +893,10 @@ void FilesForm::BuildStatusBar(ui::VBox* pRoot)
     pRow->AddItem(m_pSelectionLabel);
 
     pStatus->AddItem(pRow);
+    pStatus->AttachButtonDown([this](const ui::EventArgs&) {
+        ClearSelection();
+        return true;
+    });
     pRoot->AddItem(pStatus);
 }
 
@@ -832,8 +915,246 @@ void FilesForm::BuildContextMenu()
     m_pContextMenu->SetVisible(false);
 }
 
+// The rename panel: a title, the field, a line for a refusal, and the two
+// buttons.  It is built with the window rather than on every rename because
+// dui measures a box when it is laid out, not when a child is added; a panel
+// filled on demand would show children with no size at all.
+void FilesForm::BuildRenamePanel()
+{
+    m_pRenamePanel = new ui::VBox(this);
+    m_pRenamePanel->SetFloat(true);
+    m_pRenamePanel->SetKeepFloatPos(true);
+    m_pRenamePanel->SetBkColor(kBarBg);
+    m_pRenamePanel->SetBorderColor(kBarBorder);
+    m_pRenamePanel->SetAttribute("border_size", "1");
+    m_pRenamePanel->SetAttribute("width", "340");
+    m_pRenamePanel->SetAttribute("height", "146");
+    m_pRenamePanel->SetAttribute("padding", "12,10,12,12");
+    SetRadius(m_pRenamePanel, 10, false);
+    // Above the context menu: a rename is opened from a menu row and must not
+    // be painted underneath the menu it came from.
+    m_pRenamePanel->SetPaintOrder(210);
+    m_pRenamePanel->SetVisible(false);
+
+    ui::Label* pTitle = new ui::Label(this);
+    pTitle->SetText("重命名");
+    pTitle->SetAttribute("font", "system_14");
+    pTitle->SetStateTextColor(ui::kControlStateNormal, kTextDark);
+    pTitle->SetAttribute("text_align", "left,vcenter");
+    pTitle->SetAttribute("width", "stretch");
+    pTitle->SetAttribute("height", "20");
+    pTitle->SetMouseEnabled(false);
+    m_pRenamePanel->AddItem(pTitle);
+
+    m_pRenameEdit = new pollux::ImeRichEdit(this);
+    m_pRenameEdit->SetAttribute("width", "stretch");
+    m_pRenameEdit->SetAttribute("height", "34");
+    m_pRenameEdit->SetAttribute("margin", "0,8,0,0");
+    m_pRenameEdit->SetAttribute("single_line", "true");
+    m_pRenameEdit->SetAttribute("want_return", "false");
+    m_pRenameEdit->SetFontId("system_16");
+    m_pRenameEdit->SetTextColor(kTextDark);
+    m_pRenameEdit->SetBkColor("#FFFFFFFF");
+    m_pRenameEdit->SetBorderColor("#33000000");
+    m_pRenameEdit->SetAttribute("border_size", "1");
+    m_pRenameEdit->SetAttribute("border_round", "7,7");
+    m_pRenameEdit->SetAttribute("text_padding", "8,0,8,0");
+    // NAME_MAX on FreeBSD; a longer name would only fail in rename(2).
+    m_pRenameEdit->SetLimitText(255);
+    m_pRenameEdit->AttachReturn([this](const ui::EventArgs&) {
+        CommitRename();
+        return true;
+    });
+    m_pRenameEdit->AttachEsc([this](const ui::EventArgs&) {
+        HideRenamePanel();
+        return true;
+    });
+    m_pRenameEdit->AttachTextChanged([this](const ui::EventArgs&) {
+        if (m_pRenameError != nullptr) {
+            m_pRenameError->SetText("");
+        }
+        return true;
+    });
+    m_pRenamePanel->AddItem(m_pRenameEdit);
+
+    m_pRenameError = new ui::Label(this);
+    m_pRenameError->SetText("");
+    m_pRenameError->SetAttribute("font", "system_12");
+    m_pRenameError->SetStateTextColor(ui::kControlStateNormal, "#FFFF453A");
+    m_pRenameError->SetAttribute("text_align", "left,vcenter");
+    m_pRenameError->SetAttribute("width", "stretch");
+    m_pRenameError->SetAttribute("height", "18");
+    m_pRenameError->SetAttribute("margin", "0,4,0,0");
+    m_pRenameError->SetMouseEnabled(false);
+    m_pRenamePanel->AddItem(m_pRenameError);
+
+    ui::HBox* pActions = new ui::HBox(this);
+    pActions->SetAttribute("width", "stretch");
+    pActions->SetAttribute("height", "32");
+    pActions->SetAttribute("margin", "0,8,0,0");
+
+    ui::Control* pSpacer = new ui::Control(this);
+    pSpacer->SetAttribute("width", "stretch");
+    pSpacer->SetMouseEnabled(false);
+    pActions->AddItem(pSpacer);
+
+    ui::Button* pCancel = MakePanelButton(this, "取消", false, 76);
+    pCancel->SetAttribute("valign", "center");
+    pCancel->AttachClick([this](const ui::EventArgs&) {
+        HideRenamePanel();
+        return true;
+    });
+    pActions->AddItem(pCancel);
+
+    ui::Button* pConfirm = MakePanelButton(this, "重命名", true, 88);
+    pConfirm->SetAttribute("valign", "center");
+    pConfirm->SetAttribute("margin", "8,0,0,0");
+    pConfirm->AttachClick([this](const ui::EventArgs&) {
+        CommitRename();
+        return true;
+    });
+    pActions->AddItem(pConfirm);
+
+    m_pRenamePanel->AddItem(pActions);
+}
+
+void FilesForm::ShowRenamePanel(size_t index, const ui::UiPoint& pt)
+{
+    if (m_pRenamePanel == nullptr || m_pRenameEdit == nullptr ||
+        index >= m_entries.size()) {
+        return;
+    }
+    HideContextMenu();
+    m_renameOriginal = m_entries[index].name;
+    m_pRenameError->SetText("");
+    m_pRenameEdit->SetTextNoEvent(m_renameOriginal);
+    PlaceRenamePanelAt(pt);
+
+    // The panel has to be visible and laid out before a child can take focus.
+    // One timer turn is long enough and keeps the click that opened the menu
+    // from being delivered into the field.
+    ui::GlobalManager::Instance().Timer().AddTimer(GetWeakFlag(), [this]() {
+        if (m_pRenamePanel != nullptr && m_pRenamePanel->IsVisible() &&
+            m_pRenameEdit != nullptr) {
+            m_pRenameEdit->SetFocus();
+            m_pRenameEdit->SetSelAll();
+        }
+    }, 40, 1);
+}
+
+void FilesForm::HideRenamePanel()
+{
+    if (m_pRenamePanel == nullptr || !m_pRenamePanel->IsVisible()) {
+        return;
+    }
+    // Leave whatever part of the panel had the focus before hiding it: an
+    // invisible focused control would go on taking the keyboard, and the next
+    // click would seem to do nothing.
+    SetFocusControl(nullptr);
+    m_pRenamePanel->SetVisible(false);
+    m_renameOriginal.clear();
+    InvalidateAll();
+}
+
+void FilesForm::CommitRename()
+{
+    if (m_pRenamePanel == nullptr || m_pRenameEdit == nullptr ||
+        !m_pRenamePanel->IsVisible()) {
+        return;
+    }
+    // The listing may have been reloaded while the panel was open; the entry
+    // is tracked by name so the row index does not matter.
+    size_t index = m_entries.size();
+    for (size_t i = 0; i < m_entries.size(); ++i) {
+        if (m_entries[i].name == m_renameOriginal) {
+            index = i;
+            break;
+        }
+    }
+    if (index >= m_entries.size()) {
+        HideRenamePanel();
+        ShowStatusNote("要重命名的项目已不存在");
+        return;
+    }
+
+    const U8String entered = U8String(m_pRenameEdit->GetText());
+    const U8String name = U8String(pollux::Trim(entered));
+    if (name.empty()) {
+        m_pRenameError->SetText("名称不能为空");
+        return;
+    }
+    if (name == "." || name == "..") {
+        m_pRenameError->SetText("这个名称不能用");
+        return;
+    }
+    if (name.find('/') != U8String::npos) {
+        m_pRenameError->SetText("名称不能包含“/”");
+        return;
+    }
+    if (name == m_renameOriginal) {
+        HideRenamePanel();
+        return;
+    }
+
+    const U8String source = JoinPath(m_curDir, m_renameOriginal);
+    const U8String target = JoinPath(m_curDir, name);
+    // rename(2) replaces an existing target, so the collision has to be
+    // checked first: Enter on a name that is already there must not delete the
+    // file that has it.
+    struct stat st;
+    if (lstat(target.c_str(), &st) == 0) {
+        m_pRenameError->SetText("已有同名项目");
+        return;
+    }
+    if (::rename(source.c_str(), target.c_str()) != 0) {
+        U8String reason = std::strerror(errno);
+        m_pRenameError->SetText("无法重命名：" + reason);
+        return;
+    }
+
+    HideRenamePanel();
+    // The new name is what the user just asked for, so it becomes the
+    // selection, exactly like a freshly created folder or pasted item.
+    m_selected.assign(1, name);
+    m_anchor = name;
+    Refresh();
+    ShowStatusNote("已重命名为 " + name);
+}
+
+void FilesForm::PlaceRenamePanelAt(const ui::UiPoint& pt)
+{
+    if (m_pRenamePanel == nullptr) {
+        return;
+    }
+    const int width = 340;
+    const int height = 146;
+    ui::UiRect client;
+    GetClientRect(client);
+    int px = pt.x;
+    int py = pt.y;
+    if (px + width > client.right) {
+        px = client.right - width - 4;
+    }
+    if (py + height > client.bottom) {
+        py = client.bottom - height - 4;
+    }
+    if (px < 4) {
+        px = 4;
+    }
+    if (py < 4) {
+        py = 4;
+    }
+    m_pRenamePanel->SetAttribute("width", Num(width));
+    m_pRenamePanel->SetAttribute("height", Num(height));
+    m_pRenamePanel->SetPos(ui::UiRect(px, py, px + width, py + height));
+    m_pRenamePanel->SetVisible(true);
+    m_pRenamePanel->Invalidate();
+}
+
 bool FilesForm::Navigate(const U8String& path)
 {
+    HideContextMenu();
+    HideRenamePanel();
     std::vector<Entry> entries;
     if (!ListDirectory(path, entries)) {
         if (m_pStatusLabel != nullptr) {
@@ -908,6 +1229,7 @@ void FilesForm::NavigateUp()
 
 void FilesForm::Refresh()
 {
+    HideRenamePanel();
     std::vector<Entry> entries;
     if (ListDirectory(m_curDir, entries)) {
         m_entries = std::move(entries);
@@ -917,6 +1239,7 @@ void FilesForm::Refresh()
 
 void FilesForm::SetIconView(bool icons)
 {
+    HideRenamePanel();
     m_iconView = icons;
     ReloadList();
 }
@@ -1197,12 +1520,31 @@ void FilesForm::ReloadList()
     UpdateStatus();
 }
 
+void FilesForm::ClearSelection()
+{
+    HideContextMenu();
+    HideRenamePanel();
+    if (m_selected.empty()) {
+        return;
+    }
+    m_selected.clear();
+    m_anchor.clear();
+    // This usually runs inside a control's own event (a pane's button-down).
+    // Rebuilding the rows now would delete controls while the dispatch is
+    // still under way, so one timer turn later is soon enough.  The rows are
+    // painted from m_selected, so the same turn also repaints them.
+    ui::GlobalManager::Instance().Timer().AddTimer(GetWeakFlag(), [this]() {
+        ReloadList();
+    }, 1, 1);
+}
+
 void FilesForm::SelectRow(size_t index, unsigned int modifiers)
 {
     if (index >= m_entries.size()) {
         return;
     }
     HideContextMenu();
+    HideRenamePanel();
 
     if ((modifiers & ui::kControl) != 0 || (modifiers & ui::kShift) != 0) {
         if ((modifiers & ui::kShift) != 0) {
@@ -1242,6 +1584,7 @@ void FilesForm::OpenRow(size_t index)
 {
     if (index < m_entries.size()) {
         HideContextMenu();
+        HideRenamePanel();
         OpenEntry(m_entries[index]);
     }
 }
@@ -1251,6 +1594,7 @@ void FilesForm::ShowEntryMenu(size_t index, const ui::UiPoint& pt)
     if (m_pContextMenu == nullptr || index >= m_entries.size()) {
         return;
     }
+    HideRenamePanel();
 
     // Right-clicking a row outside the selection selects just that row, the
     // way Explorer does; right-clicking one that is already selected keeps
@@ -1275,11 +1619,12 @@ void FilesForm::ShowEntryMenu(size_t index, const ui::UiPoint& pt)
     m_pContextMenu->RemoveAllItems();
     const Entry& entry = m_entries[index];
 
-    enum ActionId { kOpen = 0, kCut, kCopy, kPasteInto, kTerminal, kNewFolder,
-                    kProperties, kTrash };
+    enum ActionId { kOpen = 0, kRename, kCut, kCopy, kPasteInto, kTerminal,
+                    kNewFolder, kProperties, kTrash };
     struct Action { const char* label; int id; bool danger; };
     std::vector<Action> actions;
     actions.push_back({ "打开", kOpen, false });
+    actions.push_back({ "重命名", kRename, false });
     actions.push_back({ "剪切", kCut, false });
     actions.push_back({ "复制", kCopy, false });
     // Only a folder can take a paste, and only when there is something to
@@ -1297,7 +1642,7 @@ void FilesForm::ShowEntryMenu(size_t index, const ui::UiPoint& pt)
         ui::Button* pItem = MakeMenuRow(this, U8String(action.label),
                                         action.danger);
         const int id = action.id;
-        pItem->AttachClick([this, row, id](const ui::EventArgs&) {
+        pItem->AttachClick([this, row, id, pt](const ui::EventArgs&) {
             HideContextMenu();
             if (row >= m_entries.size()) {
                 return true;
@@ -1305,6 +1650,9 @@ void FilesForm::ShowEntryMenu(size_t index, const ui::UiPoint& pt)
             switch (id) {
             case kOpen:
                 OpenEntry(m_entries[row]);
+                break;
+            case kRename:
+                ShowRenamePanel(row, pt);
                 break;
             case kCut:
                 CutSelection();
@@ -1347,6 +1695,7 @@ void FilesForm::ShowBackgroundMenu(const ui::UiPoint& pt)
     if (m_pContextMenu == nullptr) {
         return;
     }
+    HideRenamePanel();
     LoadClipboard();
     m_pContextMenu->RemoveAllItems();
 
@@ -1921,13 +2270,23 @@ void FilesForm::TrashEntry(size_t index)
 
 void FilesForm::NewFolder()
 {
+    HideRenamePanel();
     std::vector<Entry> existing;
     ListDirectory(m_curDir, existing);
+
+    // mkdir here rather than through the shell so the folder exists before the
+    // listing is re-read: the child used to be forked and Refresh ran first,
+    // which left the new folder missing from the list -- and therefore
+    // impossible to select -- until something else refreshed the window.
     U8String name = "新建文件夹";
-    bool taken = true;
-    int suffix = 1;
-    while (taken) {
-        taken = false;
+    U8String path;
+    bool created = false;
+    int mkdirError = 0;
+    for (int suffix = 1; suffix < 10000; ++suffix) {
+        if (suffix > 1) {
+            name = U8String("新建文件夹 ") + Num(suffix);
+        }
+        bool taken = false;
         for (const Entry& entry : existing) {
             if (entry.name == name) {
                 taken = true;
@@ -1935,21 +2294,33 @@ void FilesForm::NewFolder()
             }
         }
         if (taken) {
-            U8String candidate = "新建文件夹 ";
-            candidate += std::to_string(++suffix).c_str();
-            name = candidate;
+            continue;
+        }
+        path = JoinPath(m_curDir, name);
+        if (::mkdir(path.c_str(), 0777) == 0) {
+            created = true;
+            break;
+        }
+        // A race, or a stale listing: try the next free number rather than
+        // reporting a failure that a suffix would have avoided.
+        if (errno != EEXIST) {
+            mkdirError = errno;
+            break;
         }
     }
-
-    U8String path = m_curDir;
-    if (!path.empty() && path.back() != '/') {
-        path += '/';
+    if (!created) {
+        const char* reason = mkdirError != 0 ? std::strerror(mkdirError)
+                                             : "已存在同名文件夹";
+        ShowStatusNote(U8String("无法新建文件夹：") + U8String(reason));
+        return;
     }
-    path += name;
-    U8String quoted = path;
-    ShellQuote(quoted);
-    LaunchCommand(U8String("mkdir -p ") + quoted);
+
+    // What was just created is what the user wants to act on, so it becomes
+    // the selection and the anchor, in the list and the icon grid alike.
+    m_selected.assign(1, name);
+    m_anchor = name;
     Refresh();
+    ShowStatusNote("已新建文件夹 " + name);
 }
 
 void FilesForm::UpdateBreadcrumb()

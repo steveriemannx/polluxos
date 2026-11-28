@@ -109,6 +109,10 @@ private:
      *  only window with that glyph; elsewhere this is a no-op. */
     void UpdateWifiGlyph();
 
+    /** Swap the menu-bar speaker for its crossed-out variant when the mixer
+     *  is muted. The popover and the icon therefore never disagree. */
+    void UpdateVolumeGlyph();
+
     /** One window as reported by the compositor's state file. */
     struct WindowInfo
     {

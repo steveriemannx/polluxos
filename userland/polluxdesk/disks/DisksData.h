@@ -48,9 +48,12 @@ struct Partition {
     std::string mountFs;
     uint64_t    used = 0;       // bytes used inside the filesystem
     uint64_t    avail = 0;      // bytes available to the user
+    uint64_t    reserved = 0;   // root-only reserve (f_bfree - f_bavail)
     bool        readOnly = false;
 
-    double UsedFraction() const;    // 0..1, 0 when the size is unknown
+    /** 0..1, df's capacity: used / (used + avail).  The reserve is left out of
+     *  the denominator because an ordinary user cannot fill it. */
+    double UsedFraction() const;
 };
 
 // ---------------------------------------------------------------------------

@@ -1201,9 +1201,11 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
     // to draw them exactly like a working connection. UpdateWifiGlyph() keeps
     // the slashed variant for that case; starting from the last reading means
     // a rebuild does not flash the wrong one.
-    ui::Button* pWifi = AddStatusGlyph(m_wifiUp ? "wifi" : "wifi_off", 30, 22);
+    ui::Button* pWifi = AddStatusGlyph(m_wifiUp ? "wifi" : "wifi_off", 36, 22);
     m_pWifiButton = pWifi;
-    ui::Button* pVolume = AddStatusGlyph("volume", 38, 30);
+    ui::Button* pVolume = AddStatusGlyph("volume", 36, 30);
+    m_pVolumeButton = pVolume;
+    UpdateVolumeGlyph();
     ui::Button* pBattery = AddStatusGlyph("battery", 38, 30);
     // Each handler opens its panel directly rather than through a shared
     // helper: the click callbacks outlive this function, so anything they
@@ -1895,6 +1897,7 @@ void PolluxOSForm::ShowPopover(int x, int y, int width,
 
 void PolluxOSForm::ShowVolumePanel(int x, int y)
 {
+    UpdateVolumeGlyph();
     ShowPopover(x, y, kPopoverWidth, [this](ui::VBox* pPanel) -> int {
         int h = kPopoverPad * 2;
         AddPopoverText(this, pPanel, "声音", g_pal.textDark, "system_15");
@@ -1934,20 +1937,31 @@ void PolluxOSForm::ShowVolumePanel(int x, int y)
         pPanel->AddItem(pRow);
         h += 26;
 
-        ui::CheckBox* pMute = new ui::CheckBox(this);
-        pMute->SetText("静音");
+        // The mute control is a blue action button; the label says what the
+        // click will do and the menu-bar glyph mirrors the mixer state.
+        const bool muted = ReadVolumeMuted();
+        ui::Button* pMute = new ui::Button(this);
+        pMute->SetText(U8String(pollux::T(muted ? "取消静音" : "静音")));
         pMute->SetAttribute("font", "system_13");
-        pMute->SetStateTextColor(ui::kControlStateNormal, g_pal.textBody);
-        pMute->SetAttribute("height", Num(kPopoverRowH));
+        pMute->SetAttribute("width", "stretch");
+        pMute->SetAttribute("height", "28");
+        pMute->SetAttribute("margin", "0,4,0,0");
+        pMute->SetAttribute("text_align", "hcenter,vcenter");
         pMute->SetAttribute("cursor_type", "hand");
-        pMute->Selected(ReadVolumeMuted());
-        pMute->AttachSelect([this](const ui::EventArgs&) {
-            const bool muted = !ReadVolumeMuted();
-            pollux::Run(muted ? "mixer vol.mute=on" : "mixer vol.mute=off");
+        pMute->SetStateColor(ui::kControlStateNormal, g_pal.accent);
+        pMute->SetStateColor(ui::kControlStateHot, g_pal.accent);
+        pMute->SetStateTextColor(ui::kControlStateNormal, "#FFFFFFFF");
+        pMute->SetStateTextColor(ui::kControlStateHot, "#FFFFFFFF");
+        SetRadius(pMute, 7, true);
+        pMute->AttachClick([this, pMute](const ui::EventArgs&) {
+            const bool nowMuted = !ReadVolumeMuted();
+            pollux::Run(nowMuted ? "mixer vol.mute=on" : "mixer vol.mute=off");
+            pMute->SetText(U8String(pollux::T(nowMuted ? "取消静音" : "静音")));
+            UpdateVolumeGlyph();
             return true;
         });
         pPanel->AddItem(pMute);
-        return h + kPopoverRowH;
+        return h + 32;
     });
 }
 
@@ -3731,4 +3745,19 @@ void PolluxOSForm::UpdateWifiGlyph()
     m_pWifiButton->SetToolTipText(
         !haveRadio ? "没有无线网卡"
                    : (up ? "Wi-Fi 已连接" : "Wi-Fi 未连接"));
+}
+
+void PolluxOSForm::UpdateVolumeGlyph()
+{
+    if (m_pVolumeButton == nullptr) {
+        return;
+    }
+
+    const bool muted = ReadVolumeMuted();
+    m_pVolumeButton->SetBkImage(
+        U8String("file='polluxdesk/icons/status_") +
+        (muted ? "volume_mute_" : "volume_") + g_pal.glyphVariant +
+        ".svg' width='30' height='19' halign='center' valign='center'");
+    m_pVolumeButton->SetToolTipText(
+        U8String(pollux::T(muted ? "静音" : "声音")));
 }
