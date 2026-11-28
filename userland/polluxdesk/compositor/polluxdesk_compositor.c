@@ -30,6 +30,8 @@
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_idle_inhibit_v1.h>
+#include <wlr/types/wlr_idle_notify_v1.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_output.h>
@@ -51,6 +53,8 @@
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/log.h>
 #include <xkbcommon/xkbcommon.h>
+
+#include "PolluxPowerC.h"
 
 /* For brevity's sake, struct members are annotated where they are used. */
 #define POLLUXDESK_TITLEBAR_HEIGHT 28
@@ -224,6 +228,27 @@ struct polluxdesk_server {
 	struct wlr_scene_buffer *ime_panel;
 	struct wlr_scene_buffer *ime_labels[IME_MAX_CANDIDATES];
 	struct wlr_scene_buffer *ime_page_label;
+
+	/* Power management.  The compositor is the only component that sees every
+	 * input event, so it owns idle detection.  It blanks the outputs after the
+	 * configured display timeout and asks pollux-powerd to suspend after the
+	 * longer system-sleep timeout.  Thresholds are read from settings.conf in
+	 * minutes; 0 means "never". */
+	struct wlr_idle_notifier_v1 *idle_notifier;
+	struct wlr_idle_inhibit_manager_v1 *idle_inhibit;
+	struct wl_listener new_idle_inhibitor;
+	int idle_inhibitors;
+	struct wl_event_source *power_timer;
+	double last_activity;       /* monotonic seconds */
+	double sleep_requested_at;  /* when the suspend request was sent */
+	double sleep_retry_at;      /* cooldown after a failed request */
+	bool sleep_requested;
+	bool display_off;
+	int display_sleep_battery_min;
+	int display_sleep_ac_min;
+	int sleep_battery_min;
+	int sleep_ac_min;
+	time_t power_settings_mtime;
 };
 
 struct polluxdesk_output {
@@ -238,6 +263,106 @@ struct polluxdesk_output {
 	struct wl_listener request_state;
 	struct wl_listener destroy;
 };
+
+/* One idle-inhibitor surface (a video player, a presentation, ...).  The
+ * inhibitor object itself belongs to wlroots; this only counts it so the last
+ * destroy can restart the idle clock. */
+struct polluxdesk_idle_inhibitor {
+	struct wl_listener destroy;
+	struct polluxdesk_server *server;
+};
+
+static double power_now_seconds(void) {
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (double)now.tv_sec + (double)now.tv_nsec / 1000000000.0;
+}
+
+/* Turn every output on or off.  wlroots exposes this as an output state, so a
+ * disabled output stops scanning out but keeps its mode and connector, which
+ * is what makes re-enabling it on the next key press cheap. */
+static void power_set_display(struct polluxdesk_server *server, bool on) {
+	if (server->display_off == !on) {
+		return;
+	}
+	struct polluxdesk_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		struct wlr_output_state state;
+		wlr_output_state_init(&state);
+		wlr_output_state_set_enabled(&state, on);
+		if (!wlr_output_commit_state(output->wlr_output, &state)) {
+			wlr_log(WLR_ERROR, "power: failed to %s display %s",
+				on ? "enable" : "disable",
+				output->wlr_output->name);
+		}
+		wlr_output_state_finish(&state);
+		if (on) {
+			wlr_output_schedule_frame(output->wlr_output);
+		}
+	}
+	server->display_off = !on;
+	wlr_log(WLR_INFO, "power: display %s", on ? "on" : "off");
+}
+
+/* Any real input resets idleness and wakes the display immediately.  This is
+ * called before the event is forwarded, so a key that arrives while the panel
+ * is dark is not lost to a client. */
+static void power_note_activity(struct polluxdesk_server *server) {
+	server->last_activity = power_now_seconds();
+	server->sleep_requested = false;
+	if (server->idle_notifier != NULL && server->seat != NULL) {
+		wlr_idle_notifier_v1_notify_activity(server->idle_notifier,
+			server->seat);
+	}
+	if (server->display_off) {
+		power_set_display(server, true);
+	}
+}
+
+static void idle_inhibitor_destroy(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct polluxdesk_idle_inhibitor *entry =
+		wl_container_of(listener, entry, destroy);
+	struct polluxdesk_server *server = entry->server;
+	wl_list_remove(&entry->destroy.link);
+	free(entry);
+	if (server->idle_inhibitors > 0) {
+		server->idle_inhibitors--;
+	}
+	if (server->idle_notifier != NULL) {
+		wlr_idle_notifier_v1_set_inhibited(server->idle_notifier,
+			server->idle_inhibitors > 0);
+	}
+	if (server->idle_inhibitors == 0) {
+		// Idleness starts again when the last inhibitor goes away, rather
+		// than counting the whole film as idle time.
+		server->last_activity = power_now_seconds();
+		if (server->display_off) {
+			power_set_display(server, true);
+		}
+	}
+}
+
+static void idle_inhibitor_new(struct wl_listener *listener, void *data) {
+	struct polluxdesk_server *server =
+		wl_container_of(listener, server, new_idle_inhibitor);
+	struct wlr_idle_inhibitor_v1 *inhibitor = data;
+	struct polluxdesk_idle_inhibitor *entry = calloc(1, sizeof(*entry));
+	if (entry == NULL) {
+		return;
+	}
+	entry->server = server;
+	entry->destroy.notify = idle_inhibitor_destroy;
+	wl_signal_add(&inhibitor->events.destroy, &entry->destroy);
+	server->idle_inhibitors++;
+	if (server->idle_notifier != NULL) {
+		wlr_idle_notifier_v1_set_inhibited(server->idle_notifier, true);
+	}
+	server->last_activity = power_now_seconds();
+	if (server->display_off) {
+		power_set_display(server, true);
+	}
+}
 
 enum polluxdesk_titlebar_button {
 	POLLUXDESK_BUTTON_CLOSE,
@@ -3522,6 +3647,8 @@ static void keyboard_handle_key(
 	struct wlr_keyboard_key_event *event = data;
 	struct wlr_seat *seat = server->seat;
 
+	power_note_activity(server);
+
 	/* Translate libinput keycode -> xkbcommon */
 	uint32_t keycode = event->keycode + 8;
 	/* Get a list of keysyms based on the keymap for this keyboard */
@@ -4477,6 +4604,7 @@ static void server_cursor_motion(struct wl_listener *listener, void *data) {
 	struct polluxdesk_server *server =
 		wl_container_of(listener, server, cursor_motion);
 	struct wlr_pointer_motion_event *event = data;
+	power_note_activity(server);
 	/* The cursor doesn't move unless we tell it to. The cursor automatically
 	 * handles constraining the motion to the output layout, as well as any
 	 * special configuration applied for the specific input device which
@@ -4498,6 +4626,7 @@ static void server_cursor_motion_absolute(
 	struct polluxdesk_server *server =
 		wl_container_of(listener, server, cursor_motion_absolute);
 	struct wlr_pointer_motion_absolute_event *event = data;
+	power_note_activity(server);
 	wlr_cursor_warp_absolute(server->cursor, &event->pointer->base, event->x,
 		event->y);
 	process_cursor_motion(server, event->time_msec);
@@ -4510,6 +4639,7 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 	struct polluxdesk_server *server =
 		wl_container_of(listener, server, cursor_button);
 	struct wlr_pointer_button_event *event = data;
+	power_note_activity(server);
 
 	if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
 		/* The window menu swallows the release that belongs to a press it
@@ -4674,6 +4804,7 @@ static void server_cursor_axis(struct wl_listener *listener, void *data) {
 	struct polluxdesk_server *server =
 		wl_container_of(listener, server, cursor_axis);
 	struct wlr_pointer_axis_event *event = data;
+	power_note_activity(server);
 	/* Notify the client with pointer focus of the axis event. */
 	wlr_seat_pointer_notify_axis(server->seat,
 			event->time_msec, event->orientation, event->delta,
@@ -4708,15 +4839,40 @@ static void reload_user_settings(struct polluxdesk_server *server) {
 	char wallpaper[32] = "";
 	int wanted_width = 0;
 	int wanted_height = 0;
+	int display_battery = server->display_sleep_battery_min;
+	int display_ac = server->display_sleep_ac_min;
+	int sleep_battery = server->sleep_battery_min;
+	int sleep_ac = server->sleep_ac_min;
 	char line[128];
 	while (fgets(line, sizeof(line), file) != NULL) {
+		int value = 0;
 		if (strncmp(line, "wallpaper=", 10) == 0) {
 			sscanf(line + 10, "%31s", wallpaper);
 		} else if (strncmp(line, "resolution=", 11) == 0) {
 			sscanf(line + 11, "%dx%d", &wanted_width, &wanted_height);
+		} else if (strncmp(line, "display_sleep_battery=", 22) == 0 &&
+				sscanf(line + 22, "%d", &value) == 1 && value >= 0) {
+			display_battery = value;
+		} else if (strncmp(line, "display_sleep_ac=", 17) == 0 &&
+				sscanf(line + 17, "%d", &value) == 1 && value >= 0) {
+			display_ac = value;
+		} else if (strncmp(line, "sleep_battery=", 14) == 0 &&
+				sscanf(line + 14, "%d", &value) == 1 && value >= 0) {
+			sleep_battery = value;
+		} else if (strncmp(line, "sleep_ac=", 9) == 0 &&
+				sscanf(line + 9, "%d", &value) == 1 && value >= 0) {
+			sleep_ac = value;
 		}
 	}
 	fclose(file);
+
+	/* One day is longer than any sensible timeout; the cap keeps a typo from
+	 * scheduling the next sleep in 2087. */
+	server->display_sleep_battery_min =
+		display_battery > 1440 ? 1440 : display_battery;
+	server->display_sleep_ac_min = display_ac > 1440 ? 1440 : display_ac;
+	server->sleep_battery_min = sleep_battery > 1440 ? 1440 : sleep_battery;
+	server->sleep_ac_min = sleep_ac > 1440 ? 1440 : sleep_ac;
 
 	if (strcmp(wallpaper, "purple") == 0) {
 		gBackgroundTop[0] = 0.48f; gBackgroundTop[1] = 0.35f; gBackgroundTop[2] = 0.78f;
@@ -4751,6 +4907,95 @@ static void reload_user_settings(struct polluxdesk_server *server) {
 			break;
 		}
 	}
+}
+
+/* Settings writes the file atomically; a signal normally tells us sooner, but
+ * a hand-edited file has no sender, so the idle timer also checks the mtime.
+ * Reloading only when it changed keeps the once-a-second tick cheap. */
+static void maybe_reload_power_settings(struct polluxdesk_server *server) {
+	const char *home = getenv("HOME");
+	if (home == NULL) {
+		return;
+	}
+	char path[1024];
+	struct stat st;
+	snprintf(path, sizeof(path), "%s/.config/polluxdesk/settings.conf", home);
+	if (stat(path, &st) != 0 || st.st_mtime == server->power_settings_mtime) {
+		return;
+	}
+	server->power_settings_mtime = st.st_mtime;
+	reload_user_settings(server);
+}
+
+/* One-second idle clock.  Blanking is driven from here rather than from
+ * client-visible idle notifications so it works even when nothing is on screen
+ * to receive them. */
+static int power_timer_cb(void *data) {
+	struct polluxdesk_server *server = data;
+	maybe_reload_power_settings(server);
+
+	const double now = power_now_seconds();
+	if (server->sleep_requested) {
+		/* If the timer runs again after five seconds, the suspend call has
+		 * either returned (resumed) or failed.  Wake the display and start a
+		 * fresh idle period; otherwise the old, pre-suspend activity stamp
+		 * would ask to sleep again immediately. */
+		if (now - server->sleep_requested_at >= 5.0) {
+			server->sleep_requested = false;
+			server->last_activity = now;
+			server->sleep_retry_at = now + 300.0;
+			if (server->display_off) {
+				power_set_display(server, true);
+			}
+			wlr_log(WLR_INFO, "power: resumed or suspend failed; idle clock reset");
+		}
+	} else if (server->idle_inhibitors > 0) {
+		/* A video player or presentation asked to inhibit idle.  Keep the
+		 * clock at zero so leaving the inhibitor does not blank instantly. */
+		server->last_activity = now;
+		if (server->display_off) {
+			power_set_display(server, true);
+		}
+	} else {
+		int ac = pollux_acpi_acline();
+		if (ac < 0) {
+			// No acline node: a machine that still reports a battery is
+			// treated as portable (battery policy), a desktop as on mains.
+			ac = pollux_acpi_battery_life() >= 0 ? 0 : 1;
+		}
+		const int display_min = ac ? server->display_sleep_ac_min
+					   : server->display_sleep_battery_min;
+		const int sleep_min = ac ? server->sleep_ac_min
+					 : server->sleep_battery_min;
+		const double idle = now - server->last_activity;
+
+		if (display_min > 0 && idle >= (double)display_min * 60.0) {
+			if (!server->display_off) {
+				power_set_display(server, false);
+			}
+		} else if (server->display_off) {
+			power_set_display(server, true);
+		}
+
+		if (sleep_min > 0 && idle >= (double)sleep_min * 60.0 &&
+				now >= server->sleep_retry_at) {
+			char token[64];
+			if (pollux_power_send("suspend", "", token, sizeof(token))) {
+				server->sleep_requested = true;
+				server->sleep_requested_at = now;
+				wlr_log(WLR_INFO,
+					"power: idle %d min, requested suspend",
+					sleep_min);
+			} else {
+				server->sleep_retry_at = now + 60.0;
+				wlr_log(WLR_ERROR,
+					"power: pollux-powerd is not running; sleep deferred");
+			}
+		}
+	}
+
+	wl_event_source_timer_update(server->power_timer, 1000);
+	return 0;
 }
 
 static void output_frame(struct wl_listener *listener, void *data) {
@@ -5484,6 +5729,11 @@ int main(int argc, char *argv[]) {
 
 	struct polluxdesk_server server = {0};
 	server.hovered_titlebar_button = -1;
+	server.last_activity = power_now_seconds();
+	server.display_sleep_battery_min = 5;
+	server.display_sleep_ac_min = 10;
+	server.sleep_battery_min = 15;
+	server.sleep_ac_min = 0;
 	/* The Wayland display is managed by libwayland. It handles accepting
 	 * clients from the Unix socket, managing Wayland globals, and so on. */
 	server.wl_display = wl_display_create();
@@ -5650,6 +5900,18 @@ int main(int argc, char *argv[]) {
 	wl_signal_add(&server.backend->events.new_input, &server.new_input);
 	server.seat = wlr_seat_create(server.wl_display, "seat0");
 
+	/* Idle management: understand ext-idle-notify-v1 (so clients can observe
+	 * idleness, e.g. a screen locker) and idle-inhibit-v1 (so a video player
+	 * can keep the display awake).  The compositor's own one-second timer is
+	 * what actually blanks the panel and requests suspend. */
+	server.idle_notifier = wlr_idle_notifier_v1_create(server.wl_display);
+	server.idle_inhibit = wlr_idle_inhibit_v1_create(server.wl_display);
+	if (server.idle_inhibit != NULL) {
+		server.new_idle_inhibitor.notify = idle_inhibitor_new;
+		wl_signal_add(&server.idle_inhibit->events.new_inhibitor,
+			&server.new_idle_inhibitor);
+	}
+
 	/*
 	 * Test hook: expose the wlroots virtual-pointer protocol so an automated
 	 * harness (wlrctl) can drive the cursor for UI verification on a headless
@@ -5700,6 +5962,16 @@ int main(int argc, char *argv[]) {
 		return 1;
 	}
 
+	/* Start the idle clock once the backend is running: outputs and inputs
+	 * exist, and the first tick should not race device enumeration. */
+	server.last_activity = power_now_seconds();
+	server.power_timer = wl_event_loop_add_timer(
+		wl_display_get_event_loop(server.wl_display),
+		power_timer_cb, &server);
+	if (server.power_timer != NULL) {
+		wl_event_source_timer_update(server.power_timer, 1000);
+	}
+
 
 	/* Set the WAYLAND_DISPLAY environment variable to our socket and run the
 	 * startup command if requested. */
@@ -5746,6 +6018,13 @@ int main(int argc, char *argv[]) {
 
 	/* Once wl_display_run returns, we destroy all clients then shut down the
 	 * server. */
+	if (server.power_timer != NULL) {
+		wl_event_source_remove(server.power_timer);
+		server.power_timer = NULL;
+	}
+	if (server.idle_inhibit != NULL) {
+		wl_list_remove(&server.new_idle_inhibitor.link);
+	}
 	wl_display_destroy_clients(server.wl_display);
 
 	wl_list_remove(&server.new_xdg_toplevel.link);

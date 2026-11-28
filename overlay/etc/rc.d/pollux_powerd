@@ -1,0 +1,61 @@
+#!/bin/sh
+#
+# PROVIDE: pollux_powerd
+# REQUIRE: DAEMON
+# KEYWORD: shutdown
+#
+# pollux_powerd is the root half of the desktop's battery and automatic-sleep
+# policy.  The shell and the compositor run as the logged-in user and ask for a
+# suspend, hibernate or shutdown over the FIFO in /var/run/pollux-powerd; this
+# service owns those requests because they need root, and a Wayland window has
+# no terminal on which to ask for a password.
+#
+# Enable it in /etc/rc.conf with:
+#
+#     pollux_powerd_enable="YES"
+#
+# config/rc.conf already does that for the image.
+
+. /etc/rc.subr
+
+name="pollux_powerd"
+rcvar="${name}_enable"
+
+command="/usr/local/sbin/pollux-powerd"
+pidfile="/var/run/${name}.pid"
+logfile="/var/log/${name}.log"
+
+# The daemon is a shell script, so its process table entry is
+# "/bin/sh /usr/local/sbin/pollux-powerd".  rc.subr's default name matching
+# uses the basename and would never find that; giving it the full path plus
+# the interpreter makes check_pidfile() match the real command line.
+procname="${command}"
+command_interpreter="/bin/sh"
+
+load_rc_config "$name"
+: ${pollux_powerd_enable:="NO"}
+
+start_cmd="${name}_start"
+stop_postcmd="${name}_cleanup"
+
+# The script does not fork on its own, so daemon(8) detaches it, writes the
+# pidfile and redirects its log.
+pollux_powerd_start()
+{
+    if [ -n "$rc_pid" ]; then
+        echo "${name} is already running as pid $rc_pid."
+        return 0
+    fi
+    echo "Starting ${name}."
+    /usr/sbin/daemon -f -p "${pidfile}" -o "${logfile}" "${command}"
+}
+
+# Clients treat the FIFO's existence as "the service is up"; leaving it behind
+# after a stop would advertise a service that cannot answer.
+pollux_powerd_cleanup()
+{
+    rm -f "$pidfile"
+    rm -f /var/run/pollux-powerd/request
+}
+
+run_rc_command "$1"

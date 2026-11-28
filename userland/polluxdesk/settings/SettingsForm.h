@@ -5,6 +5,7 @@
 
 #include "PolluxI18n.h"
 #include "PolluxIme.h"
+#include "PolluxPower.h"
 #include "PolluxSettings.h"
 
 #include <ctime>
@@ -46,6 +47,7 @@ private:
         kLanguage,
         kKeyboard,
         kDateTime,
+        kBattery,
         kAbout,
         kSectionCount
     };
@@ -92,7 +94,21 @@ private:
     void BuildLanguagePanel(ui::VBox* panel);
     void BuildKeyboardPanel(ui::VBox* panel);
     void BuildDateTimePanel(ui::VBox* panel);
+    void BuildBatteryPanel(ui::VBox* panel);
     void BuildAboutPanel(ui::VBox* panel);
+
+    // Power section ---------------------------------------------------------
+    void AddPowerChoice(ui::VBox* card, const char* label, const char* key,
+                        int current, const int* values,
+                        const char* const* names, int count);
+    void AddPowerActionChoice(ui::VBox* card, const char* label,
+                              const std::string& current,
+                              const char* const* values,
+                              const char* const* names, int count);
+    void StartPowerTimer();
+    void StopPowerTimer();
+    void RefreshBatteryStatus();
+    void SetPowerStatus(const U8String& text, bool error);
 
     void SetAppearance(const char* value);
     void SetAccent(const char* value);
@@ -166,6 +182,19 @@ private:
     std::string m_pendingToken;
     int         m_pendingKind = 0;
     unsigned long long m_pendingDeadlineMs = 0;
+
+    // Battery section.  The health report is read once when the panel opens
+    // (acpiconf is not cheap); the dynamic labels are refreshed by the power
+    // timer while the section stays visible.
+    size_t     m_powerTimerId = 0;
+    pollux::BatteryHealth m_batteryHealth;
+    ui::Label* m_pBatteryPercent = nullptr;
+    ui::Label* m_pBatteryState = nullptr;
+    ui::Label* m_pBatteryRemaining = nullptr;
+    ui::Label* m_pBatteryHealthLine = nullptr;
+    ui::Label* m_pBatteryCapacityLine = nullptr;
+    ui::Label* m_pPowerService = nullptr;
+    ui::Label* m_pPowerStatus = nullptr;
 };
 
 #endif // EXAMPLES_POLLUXDESK_SETTINGS_FORM_H_

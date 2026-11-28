@@ -1,5 +1,6 @@
 #include "PolluxOSForm.h"
 #include "PolluxPaths.h"
+#include "PolluxPower.h"
 #include "WifiData.h"
 
 #include <algorithm>
@@ -1847,10 +1848,12 @@ static std::string ShellQuote(const std::string& text)
     return out;
 }
 
-static bool AcOnline()
+// The verb shown in the critical-battery countdown and toast button.
+static const char* BatteryActionWord(const std::string& action)
 {
-    return pollux::Run("sysctl -n hw.acpi.acline 2>/dev/null").find('1') !=
-        std::string::npos;
+    if (action == "hibernate") return "休眠";
+    if (action == "shutdown")  return "关机";
+    return "睡眠";
 }
 
 void PolluxOSForm::ShowPopover(int x, int y, int width,
@@ -2171,32 +2174,68 @@ void PolluxOSForm::ShowBatteryPanel(int x, int y)
         AddPopoverText(this, pPanel, "电池", g_pal.textDark, "system_15");
         h += kPopoverRowH;
 
-        std::string life = pollux::Trim(pollux::Run("sysctl -n hw.acpi.battery.life 2>/dev/null"));
-        std::string time = pollux::Trim(pollux::Run("sysctl -n hw.acpi.battery.time 2>/dev/null"));
-        const bool online = AcOnline();
-
-        if (life.empty()) {
+        const pollux::BatteryStatus battery = pollux::ReadBatteryStatus();
+        if (!battery.present) {
             AddPopoverText(this, pPanel, "这台机器没有电池", g_pal.textHint,
                            "system_13");
-            return h + kPopoverRowH;
-        }
-
-        AddPopoverText(this, pPanel, U8String(life.c_str()) + "%",
-                       g_pal.textDark, "system_20");
-        h += kPopoverRowH + 6;
-
-        const int minutes = std::atoi(time.c_str());
-        if (minutes > 0) {
-            AddPopoverText(this, pPanel,
-                           online ? U8String("充满还需 ") + Num(minutes) + " 分钟"
-                                  : U8String("剩余 ") + Num(minutes) + " 分钟",
-                           g_pal.textBody, "system_13");
             h += kPopoverRowH;
+        } else {
+            AddPopoverText(this, pPanel,
+                           U8String(std::to_string(battery.life).c_str()) + "%",
+                           g_pal.textDark, "system_20");
+            h += kPopoverRowH + 6;
+
+            if (battery.timeMinutes > 0) {
+                AddPopoverText(this, pPanel,
+                               U8String(battery.acOnline ? "充满还需 " : "剩余 ") +
+                                   U8String(pollux::FormatBatteryMinutes(
+                                       battery.timeMinutes).c_str()),
+                               g_pal.textBody, "system_13");
+                h += kPopoverRowH;
+            }
+
+            std::string state;
+            if (battery.acOnline) {
+                state = battery.Charging() ? "已接通电源，正在充电"
+                                           : "已接通电源";
+            } else {
+                state = "使用电池供电";
+            }
+            AddPopoverText(this, pPanel, U8String(state.c_str()),
+                           g_pal.textHint, "system_13");
+            h += kPopoverRowH;
+
+            const pollux::BatteryHealth health = pollux::ReadBatteryHealth();
+            if (health.valid) {
+                std::string detail = "健康度 " + std::to_string(health.Percent()) + "%";
+                if (health.cycles >= 0) {
+                    detail += " · 循环 " + std::to_string(health.cycles) + " 次";
+                }
+                AddPopoverText(this, pPanel, U8String(detail.c_str()),
+                               g_pal.textHint, "system_12");
+                h += kPopoverRowH;
+            }
         }
-        AddPopoverText(this, pPanel,
-                       online ? "已接通电源" : "使用电池供电",
-                       g_pal.textHint, "system_13");
-        return h + kPopoverRowH;
+
+        ui::Button* pOpen = new ui::Button(this);
+        pOpen->SetText(U8String("电池设置…"));
+        pOpen->SetAttribute("font", "system_13");
+        pOpen->SetAttribute("width", "stretch");
+        pOpen->SetAttribute("height", "30");
+        pOpen->SetAttribute("margin", "0,8,0,0");
+        pOpen->SetAttribute("text_align", "hcenter,vcenter");
+        pOpen->SetAttribute("cursor_type", "hand");
+        pOpen->SetStateColor(ui::kControlStateNormal, g_pal.accent);
+        pOpen->SetStateColor(ui::kControlStateHot, g_pal.accent);
+        pOpen->SetStateTextColor(ui::kControlStateNormal, "#FFFFFFFF");
+        SetRadius(pOpen, 7, true);
+        pOpen->AttachClick([this](const ui::EventArgs&) {
+            HideMenuPanel();
+            LaunchApp("\"" POLLUX_BIN "/polluxdesk_settings\" battery");
+            return true;
+        });
+        pPanel->AddItem(pOpen);
+        return h + 40;
     });
 }
 
@@ -2690,7 +2729,14 @@ void PolluxOSForm::ShowToast(const std::string& text,
             pAction->AttachClick([this, actionCmd](const ui::EventArgs&) {
                 HideMenuPanel();
                 if (!actionCmd.empty()) {
-                    LaunchApp(actionCmd.c_str());
+                    // "--..." is a shell-implemented action (battery settings,
+                    // immediate sleep, ...), not a program to launch.
+                    if (actionCmd.size() > 2 &&
+                        actionCmd.compare(0, 2, "--") == 0) {
+                        RunMenuCommand(actionCmd.c_str());
+                    } else {
+                        LaunchApp(actionCmd.c_str());
+                    }
                 }
                 return true;
             });
@@ -2850,6 +2896,18 @@ void PolluxOSForm::RunMenuCommand(const char* cmd)
         LaunchApp("\"" POLLUX_BIN "/polluxdesk_spotlight\"");
         return;
     }
+    if (std::strcmp(cmd, "--battery-settings") == 0) {
+        LaunchApp("\"" POLLUX_BIN "/polluxdesk_settings\" battery");
+        return;
+    }
+    if (std::strcmp(cmd, "--power-now") == 0) {
+        // The toast button is an explicit request, so it bypasses the
+        // "already acted" latch and sends the configured action again.
+        m_batteryCriticalTicks = 0;
+        m_batteryActed = false;
+        PerformBatteryAction();
+        return;
+    }
     LaunchApp(cmd);
 }
 
@@ -3001,11 +3059,16 @@ void PolluxOSForm::ShowControlCentre(int x, int y)
                            g_pal.textBody, "system_13");
             h += kPopoverRowH;
 
-            const std::string life = pollux::Trim(pollux::Run("sysctl -n hw.acpi.battery.life 2>/dev/null"));
+            const pollux::BatteryStatus battery = pollux::ReadBatteryStatus();
             AddPopoverText(this, pPanel,
                            U8String("电池  ") +
-                               (life.empty() ? U8String("无") : U8String(life.c_str()) + "%") +
-                               (AcOnline() ? "  已接通电源" : "  使用电池"),
+                               (battery.present
+                                    ? U8String(std::to_string(battery.life).c_str()) + "%"
+                                    : U8String("无")) +
+                               (battery.present
+                                    ? (battery.acOnline ? U8String("  已接通电源")
+                                                        : U8String("  使用电池"))
+                                    : U8String()),
                            g_pal.textBody, "system_13");
             h += kPopoverRowH;
         }
@@ -3497,6 +3560,12 @@ void PolluxOSForm::UpdateClock()
         pollux::FormatClock(tm_now, false);
     const char* menuTimeBuf = menuTime.c_str();
 
+    // The critical-battery grace period is counted in clock ticks rather than
+    // in the five-second battery sample, so "30 seconds" means thirty seconds.
+    if (m_batteryCriticalTicks > 0 && --m_batteryCriticalTicks == 0) {
+        PerformBatteryAction();
+    }
+
     // The clock ticks four times a second so a minimize is not left waiting
     // on it; shelling out four times a second would be silly, so the reading
     // is only taken every few seconds.
@@ -3529,14 +3598,96 @@ void PolluxOSForm::UpdateBatteryLabel()
     if (m_pBatteryLabel == nullptr) {
         return;
     }
-    std::string life = pollux::Run("sysctl -n hw.acpi.battery.life 2>/dev/null");
-    while (!life.empty() && (life.back() == '\n' || life.back() == ' ')) {
-        life.pop_back();
+    const pollux::BatteryStatus battery = pollux::ReadBatteryStatus();
+    U8String text;
+    U8String color = g_pal.textDark;
+    if (!battery.present || battery.life < 0) {
+        text = U8String("--%");
+        color = g_pal.textHint;
+    } else {
+        text = U8String(std::to_string(battery.life).c_str()) + "%";
+        if (battery.life <= m_settings.batteryCriticalPercent) {
+            color = g_pal.danger;
+        } else if (m_settings.batteryWarnPercent > 0 &&
+                   battery.life <= m_settings.batteryWarnPercent) {
+            color = U8String("#FFFF9F0A");
+        }
     }
-    const U8String text = life.empty() ? U8String("--%")
-                                      : U8String(life.c_str()) + "%";
     if (m_pBatteryLabel->GetText() != text) {
         m_pBatteryLabel->SetText(text);
+    }
+    m_pBatteryLabel->SetStateTextColor(ui::kControlStateNormal, color);
+    UpdateBatteryPolicy();
+}
+
+void PolluxOSForm::ResetBatteryPolicy()
+{
+    m_batteryWarned = false;
+    m_batteryActed = false;
+    m_batteryCriticalTicks = 0;
+}
+
+void PolluxOSForm::UpdateBatteryPolicy()
+{
+    const pollux::BatteryStatus battery = pollux::ReadBatteryStatus();
+    if (!battery.present || battery.life < 0) {
+        ResetBatteryPolicy();
+        return;
+    }
+
+    // Plugging in the charger (or a charge in progress) ends the current
+    // discharge cycle: the next warning should fire again after unplugging.
+    if (battery.acOnline || battery.Charging()) {
+        ResetBatteryPolicy();
+        return;
+    }
+
+    const int warn = m_settings.batteryWarnPercent;
+    const int critical = m_settings.batteryCriticalPercent;
+
+    // Two points of hysteresis, so a reading that wobbles around the
+    // threshold cannot re-arm the warning every sample.
+    if (battery.life > warn + 2) {
+        m_batteryWarned = false;
+    }
+    if (battery.life > critical + 2) {
+        m_batteryActed = false;
+        m_batteryCriticalTicks = 0;
+    }
+
+    if (warn > 0 && battery.life <= warn && !m_batteryWarned) {
+        m_batteryWarned = true;
+        QueueToast("电池电量低（" + std::to_string(battery.life) +
+                       "%），请接通电源。",
+                   "电池设置", "--battery-settings");
+    }
+
+    if (m_settings.batteryAction != "none" && !m_batteryActed &&
+        m_batteryCriticalTicks == 0 && battery.life <= critical) {
+        m_batteryCriticalTicks = 120;   // 30 s at the 250 ms clock tick
+        const char* word = BatteryActionWord(m_settings.batteryAction);
+        QueueToast(std::string("电池电量极低（") +
+                       std::to_string(battery.life) + "%），30 秒后自动" +
+                       word + "。",
+                   std::string("立即") + word, "--power-now");
+    }
+}
+
+void PolluxOSForm::PerformBatteryAction()
+{
+    if (m_batteryActed) {
+        return;
+    }
+    m_batteryActed = true;
+    m_batteryCriticalTicks = 0;
+    if (!pollux_power_service_running()) {
+        QueueToast("无法连接 pollux-powerd 服务", "电池设置",
+                   "--battery-settings");
+        return;
+    }
+    if (!pollux::RequestPowerAction(m_settings.batteryAction)) {
+        QueueToast("无法连接 pollux-powerd 服务", "电池设置",
+                   "--battery-settings");
     }
 }
 

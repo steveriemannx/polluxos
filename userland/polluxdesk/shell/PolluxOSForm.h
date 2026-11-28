@@ -91,6 +91,14 @@ private:
      *  reading shells out to sysctl, so it must not run on every clock tick. */
     void UpdateBatteryLabel();
 
+    /** Apply the configured low/critical battery policy after a fresh
+     *  reading: warn once, then give the user half a minute before the
+     *  configured action (sleep, hibernate, shutdown). `m_batteryCriticalTicks`
+     *  counts the 250 ms clock ticks until that action fires. */
+    void UpdateBatteryPolicy();
+    void PerformBatteryAction();
+    void ResetBatteryPolicy();
+
     /** Re-read the Wi-Fi link and, when it disagrees with the glyph already
      *  drawn, swap in the slashed or the ordinary one. The menu bar is the
      *  only window with that glyph; elsewhere this is a no-op. */
@@ -332,6 +340,12 @@ private:
     bool m_handlersAttached = false;
 
     ui::Label* m_pBatteryLabel = nullptr;   // percentage beside the battery glyph
+    // Low-battery policy state.  The warning is shown once per discharge
+    // cycle; the critical countdown gives the user time to plug the charger
+    // in before the configured action fires.
+    bool m_batteryWarned = false;
+    bool m_batteryActed = false;
+    int  m_batteryCriticalTicks = 0;
     ui::Button* m_pVolumeButton = nullptr;      // status items; each opens a panel
     ui::Button* m_pWifiButton = nullptr;
     ui::Button* m_pInputButton = nullptr;

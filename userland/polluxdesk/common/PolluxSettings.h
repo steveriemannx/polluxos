@@ -43,6 +43,17 @@ inline constexpr const char* kKeyTimezone     = "timezone";       // IANA name, 
 inline constexpr const char* kKeyLanguage     = "language";
 // Input source in use: "pinyin" (Chinese) or "en" (direct Latin input).
 inline constexpr const char* kKeyInputSource  = "input_source";
+// Power policy.  Timeouts are in minutes and 0 means "never"; thresholds are
+// percentages and battery_warn=0 turns the warning off.  The compositor reads
+// the display keys for its idle blanking and the shell reads the rest for the
+// low-battery toast and the critical action.
+inline constexpr const char* kKeyDisplaySleepBattery = "display_sleep_battery";
+inline constexpr const char* kKeyDisplaySleepAc      = "display_sleep_ac";
+inline constexpr const char* kKeySleepBattery        = "sleep_battery";
+inline constexpr const char* kKeySleepAc             = "sleep_ac";
+inline constexpr const char* kKeyBatteryWarn         = "battery_warn";
+inline constexpr const char* kKeyBatteryCritical     = "battery_critical";
+inline constexpr const char* kKeyBatteryAction       = "battery_action";
 
 // Wallpapers the compositor knows how to paint.
 inline constexpr const char* kWallpapers[] = { "blue", "purple", "dark", "green" };
@@ -62,6 +73,17 @@ struct Settings {
     std::string timezone;                      // IANA name; empty follows /etc/localtime
     std::string language;                      // "en,zh_CN"; empty follows LANG
     std::string inputSource = "pinyin";        // pinyin | en
+
+    // Power policy.  Minutes; 0 = never.  Defaults suit a laptop: blank the
+    // screen after five minutes on battery and sleep after fifteen, but never
+    // sleep automatically while on mains.
+    int displaySleepBatteryMin = 5;
+    int displaySleepAcMin      = 10;
+    int sleepBatteryMin        = 15;
+    int sleepAcMin             = 0;
+    int batteryWarnPercent     = 20;           // 0 = warning off
+    int batteryCriticalPercent = 5;
+    std::string batteryAction  = "sleep";      // none | sleep | hibernate | shutdown
 };
 
 // ---------------------------------------------------------------------------
@@ -447,6 +469,25 @@ inline std::string ValueOf(const std::vector<std::string>& lines, const char* ke
     return std::string();
 }
 
+// Keep a hand-edited settings file from disabling the machine or scheduling a
+// sleep a day out.  The upper bound is one day in minutes.
+inline int ClampPowerMinutes(int value) {
+    if (value < 0) return 0;
+    if (value > 24 * 60) return 24 * 60;
+    return value;
+}
+
+inline int ClampPercent(int value) {
+    if (value < 0) return 0;
+    if (value > 100) return 100;
+    return value;
+}
+
+inline bool IsBatteryAction(const std::string& value) {
+    return value == "none" || value == "sleep" ||
+           value == "hibernate" || value == "shutdown";
+}
+
 inline Settings Load() {
     const std::vector<std::string> lines = ReadLines(ConfigPath());
     Settings s;
@@ -467,6 +508,33 @@ inline Settings Load() {
         int px = std::atoi(v.c_str());
         if (px > 0) s.dockIconPx = px;
     }
+
+    auto loadMinutes = [&lines](const char* key, int fallback) {
+        const std::string text = ValueOf(lines, key);
+        if (text.empty()) return fallback;
+        return ClampPowerMinutes(std::atoi(text.c_str()));
+    };
+    auto loadPercent = [&lines](const char* key, int fallback) {
+        const std::string text = ValueOf(lines, key);
+        if (text.empty()) return fallback;
+        return ClampPercent(std::atoi(text.c_str()));
+    };
+    s.displaySleepBatteryMin = loadMinutes(kKeyDisplaySleepBattery,
+                                           s.displaySleepBatteryMin);
+    s.displaySleepAcMin      = loadMinutes(kKeyDisplaySleepAc,
+                                           s.displaySleepAcMin);
+    s.sleepBatteryMin        = loadMinutes(kKeySleepBattery,
+                                           s.sleepBatteryMin);
+    s.sleepAcMin             = loadMinutes(kKeySleepAc, s.sleepAcMin);
+    s.batteryWarnPercent     = loadPercent(kKeyBatteryWarn,
+                                           s.batteryWarnPercent);
+    s.batteryCriticalPercent = loadPercent(kKeyBatteryCritical,
+                                           s.batteryCriticalPercent);
+    if (!(v = ValueOf(lines, kKeyBatteryAction)).empty() &&
+        IsBatteryAction(v)) {
+        s.batteryAction = v;
+    }
+
     s.dockIconPx = DockIconPx(s);
     return s;
 }

@@ -69,7 +69,8 @@ userland/polluxdesk/  desktop shell: CMakeLists.txt, main.cpp, ui/shell.xml
 userland/wayst/     terminal: vendored upstream + PolluxOS right-click menu patch
                     (GNU make; see README.polluxos.md; flags must match the port)
 overlay/            files copied verbatim into the rootfs
-scripts/            fetch.sh, apply-patches.sh, build.sh, mkimage.sh, run-qemu.sh
+scripts/            fetch.sh, apply-patches.sh, build.sh, mkimage.sh, run-qemu.sh,
+                    enable-time-service.sh, enable-power-service.sh
 ```
 
 ## Current status / TODO
@@ -89,6 +90,18 @@ scripts/            fetch.sh, apply-patches.sh, build.sh, mkimage.sh, run-qemu.s
   (`pollux_timed_enable="YES"` in `config/rc.conf`), and is requested over a FIFO
   in `/var/run/pollux-timed`. Dev machines can install it with
   `scripts/enable-time-service.sh`.
+- power: Settings → 「电池」 shows charge/remaining time/health and writes the
+  policy keys in `settings.conf` (`battery_warn`, `battery_critical`,
+  `battery_action`, `display_sleep_battery/ac`, `sleep_battery/ac`; minutes,
+  0 = never). The compositor owns idle detection: it calls
+  `wlr_idle_notifier_v1_notify_activity()` from key/pointer events, honours
+  `ext-idle-notify-v1`/`idle-inhibit-v1`, blanks outputs after the display
+  timeout and sends `suspend` after the sleep timeout. The shell handles the
+  low-battery toast and the 30-second critical-battery grace period. Privileged
+  sleep/hibernate/shutdown runs in `overlay/usr/local/sbin/pollux-powerd`
+  (`/var/run/pollux-powerd` FIFO, fixed operation allow-list), started by
+  `overlay/etc/rc.d/pollux_powerd` (`pollux_powerd_enable="YES"`). Dev
+  machines can install it with `scripts/enable-power-service.sh`.
 - input method: 拼音 works in two layers. dui windows compose in the text
   control (`common/PolluxIme.h`, used by Settings/Spotlight/Wi-Fi); every other
   Wayland client (Chromium/Electron, GTK, Qt, Firefox) gets it from the

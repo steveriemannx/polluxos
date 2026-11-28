@@ -229,6 +229,7 @@ SettingsForm::SettingsForm(const std::string& startSection)
 SettingsForm::~SettingsForm()
 {
     StopDateTimeTimer();
+    StopPowerTimer();
 }
 
 U8String SettingsForm::GetSkinFolder() { return ""; }
@@ -373,6 +374,7 @@ void SettingsForm::BuildUi()
     m_pSidebar->AddItem(MakeSidebarItem("日期与时间", kDateTime));
 
     group("系统");
+    m_pSidebar->AddItem(MakeSidebarItem("电池", kBattery));
     m_pSidebar->AddItem(MakeSidebarItem("关于本机", kAbout));
 
     // Content ---------------------------------------------------------------
@@ -400,6 +402,7 @@ void SettingsForm::BuildUi()
     else if (section == "language" || section == "region") start = kLanguage;
     else if (section == "keyboard" || section == "input")  start = kKeyboard;
     else if (section == "wallpaper" || section == "display") start = kWallpaper;
+    else if (section == "battery" || section == "power") start = kBattery;
     else if (section == "appearance") start = kAppearance;
     if (start < 0 || start >= kSectionCount) {
         start = kAppearance;
@@ -418,6 +421,7 @@ void SettingsForm::ShowSection(int index)
     }
 
     StopDateTimeTimer();
+    StopPowerTimer();
     // Every pointer below lives in the panel that RemoveAllItems() deletes.
     m_pStatus = nullptr;
     m_pEditTime = nullptr;
@@ -429,6 +433,13 @@ void SettingsForm::ShowSection(int index)
     m_pTimeInput = nullptr;
     m_pImeTest = nullptr;
     m_pImeStatus = nullptr;
+    m_pBatteryPercent = nullptr;
+    m_pBatteryState = nullptr;
+    m_pBatteryRemaining = nullptr;
+    m_pBatteryHealthLine = nullptr;
+    m_pBatteryCapacityLine = nullptr;
+    m_pPowerService = nullptr;
+    m_pPowerStatus = nullptr;
     for (ui::Button*& button : m_calendarDays) button = nullptr;
     for (ui::Button*& button : m_pZoneButtons) button = nullptr;
     if (m_pPanel == nullptr) {
@@ -443,6 +454,7 @@ void SettingsForm::ShowSection(int index)
     case kLanguage:   BuildLanguagePanel(m_pPanel);   break;
     case kKeyboard:   BuildKeyboardPanel(m_pPanel);   break;
     case kDateTime:   BuildDateTimePanel(m_pPanel);   break;
+    case kBattery:    BuildBatteryPanel(m_pPanel);    break;
     case kAbout:      BuildAboutPanel(m_pPanel);      break;
     case kAppearance:
     default:          BuildAppearancePanel(m_pPanel); break;
@@ -467,6 +479,7 @@ void SettingsForm::RefreshSidebar()
 void SettingsForm::RebuildUi()
 {
     StopDateTimeTimer();
+    StopPowerTimer();
     m_rebuildTimerId = 0;
     // The tree is about to be replaced; nothing below may point into it.
     m_pSidebar = nullptr;
@@ -483,6 +496,13 @@ void SettingsForm::RebuildUi()
     m_pZoneLine = nullptr;
     m_pTimeStatus = nullptr;
     m_pTimeInput = nullptr;
+    m_pBatteryPercent = nullptr;
+    m_pBatteryState = nullptr;
+    m_pBatteryRemaining = nullptr;
+    m_pBatteryHealthLine = nullptr;
+    m_pBatteryCapacityLine = nullptr;
+    m_pPowerService = nullptr;
+    m_pPowerStatus = nullptr;
     for (ui::Button*& button : m_calendarDays) button = nullptr;
     for (ui::Button*& button : m_pZoneButtons) button = nullptr;
     BuildUi();
@@ -2046,6 +2066,282 @@ void SettingsForm::StopDateTimeTimer()
         ui::GlobalManager::Instance().Timer().RemoveTimer(m_timeTimerId);
         m_timeTimerId = 0;
     }
+}
+
+// ---------------------------------------------------------------------------
+// Battery & power
+// ---------------------------------------------------------------------------
+void SettingsForm::AddPowerChoice(ui::VBox* card, const char* label,
+                                  const char* key, int current,
+                                  const int* values,
+                                  const char* const* names, int count)
+{
+    ui::HBox* row = AddRow(card, label, nullptr, 44);
+    for (int i = 0; i < count; ++i) {
+        const int value = values[i];
+        ui::Button* chip = MakeChip(names[i], current == value);
+        chip->AttachClick([this, key, value](const ui::EventArgs&) {
+            pollux::SaveKey(key, std::to_string(value));
+            pollux::NotifyCompositor();
+            ScheduleRebuild();
+            return true;
+        });
+        row->AddItem(chip);
+    }
+}
+
+void SettingsForm::AddPowerActionChoice(ui::VBox* card, const char* label,
+                                        const std::string& current,
+                                        const char* const* values,
+                                        const char* const* names, int count)
+{
+    ui::HBox* row = AddRow(card, label, nullptr, 44);
+    for (int i = 0; i < count; ++i) {
+        const std::string value = values[i];
+        ui::Button* chip = MakeChip(names[i], current == value);
+        chip->AttachClick([this, value](const ui::EventArgs&) {
+            pollux::SaveKey(pollux::kKeyBatteryAction, value);
+            ScheduleRebuild();
+            return true;
+        });
+        row->AddItem(chip);
+    }
+}
+
+void SettingsForm::StartPowerTimer()
+{
+    if (m_powerTimerId != 0) {
+        return;
+    }
+    // The status card follows a charge/discharge, but the panel's choices do
+    // not depend on it; two seconds is enough to feel live without reading
+    // acpiconf every frame.
+    m_powerTimerId = ui::GlobalManager::Instance().Timer().AddTimer(
+        GetWeakFlag(), [this]() { RefreshBatteryStatus(); },
+        2000, 0x7FFFFFFF);
+}
+
+void SettingsForm::StopPowerTimer()
+{
+    if (m_powerTimerId > 0) {
+        ui::GlobalManager::Instance().Timer().RemoveTimer(m_powerTimerId);
+        m_powerTimerId = 0;
+    }
+}
+
+void SettingsForm::SetPowerStatus(const U8String& text, bool error)
+{
+    if (m_pPowerStatus == nullptr) {
+        return;
+    }
+    m_pPowerStatus->SetText(text);
+    m_pPowerStatus->SetStateTextColor(ui::kControlStateNormal,
+                                      error ? m_pal.danger : m_pal.hint);
+}
+
+void SettingsForm::BuildBatteryPanel(ui::VBox* panel)
+{
+    const pollux::Settings settings = pollux::Load();
+    m_batteryHealth = pollux::ReadBatteryHealth();
+
+    AddTitle(panel, "电池");
+
+    ui::VBox* status = AddCard(panel);
+    ui::HBox* body = new ui::HBox(this);
+    body->SetAttribute("height", "auto");
+    body->SetAttribute("width", "stretch");
+    body->SetAttribute("padding", "0,6,0,6");
+    status->AddItem(body);
+
+    ui::VBox* left = new ui::VBox(this);
+    left->SetAttribute("width", "260");
+    left->SetAttribute("height", "auto");
+    body->AddItem(left);
+
+    m_pBatteryPercent = MakeLabel("--%", "system_bold_22", m_pal.text.c_str());
+    m_pBatteryPercent->SetAttribute("height", "48");
+    left->AddItem(m_pBatteryPercent);
+
+    m_pBatteryState = MakeLabel("", "system_14", m_pal.text.c_str());
+    m_pBatteryState->SetAttribute("height", "24");
+    left->AddItem(m_pBatteryState);
+
+    m_pBatteryRemaining = MakeLabel("", "system_12", m_pal.hint.c_str());
+    m_pBatteryRemaining->SetAttribute("height", "22");
+    left->AddItem(m_pBatteryRemaining);
+
+    ui::VBox* right = new ui::VBox(this);
+    right->SetAttribute("width", "stretch");
+    right->SetAttribute("height", "auto");
+    right->SetAttribute("margin", "18,0,0,0");
+    body->AddItem(right);
+
+    m_pBatteryHealthLine = MakeLabel("", "system_13", m_pal.text.c_str());
+    m_pBatteryHealthLine->SetAttribute("height", "24");
+    right->AddItem(m_pBatteryHealthLine);
+
+    m_pBatteryCapacityLine = MakeLabel("", "system_12", m_pal.hint.c_str());
+    m_pBatteryCapacityLine->SetAttribute("height", "22");
+    right->AddItem(m_pBatteryCapacityLine);
+
+    m_pPowerService = MakeLabel("", "system_12", m_pal.hint.c_str());
+    m_pPowerService->SetAttribute("height", "22");
+    right->AddItem(m_pPowerService);
+
+    ui::VBox* policy = AddCard(panel);
+    const int warnValues[] = { 0, 10, 20, 30 };
+    const char* warnNames[] = { "关闭", "10%", "20%", "30%" };
+    AddPowerChoice(policy, "低电量提醒", pollux::kKeyBatteryWarn,
+                   settings.batteryWarnPercent, warnValues, warnNames, 4);
+    AddDivider(policy);
+
+    const int criticalValues[] = { 3, 5, 10 };
+    const char* criticalNames[] = { "3%", "5%", "10%" };
+    AddPowerChoice(policy, "紧急电量", pollux::kKeyBatteryCritical,
+                   settings.batteryCriticalPercent, criticalValues,
+                   criticalNames, 3);
+    AddDivider(policy);
+
+    const char* actionValues[] = { "sleep", "hibernate", "shutdown", "none" };
+    const char* actionNames[] = { "睡眠", "休眠", "关机", "不操作" };
+    AddPowerActionChoice(policy, "紧急电量操作", settings.batteryAction,
+                         actionValues, actionNames, 4);
+
+    ui::VBox* display = AddCard(panel);
+    const int displayValues[] = { 0, 1, 2, 5, 10, 15, 30 };
+    const char* displayNames[] = {
+        "从不", "1 分钟", "2 分钟", "5 分钟", "10 分钟", "15 分钟", "30 分钟"
+    };
+    AddPowerChoice(display, "使用电池时关闭显示器",
+                   pollux::kKeyDisplaySleepBattery,
+                   settings.displaySleepBatteryMin, displayValues,
+                   displayNames, 7);
+    AddDivider(display);
+    AddPowerChoice(display, "接通电源时关闭显示器",
+                   pollux::kKeyDisplaySleepAc, settings.displaySleepAcMin,
+                   displayValues, displayNames, 7);
+
+    ui::VBox* sleep = AddCard(panel);
+    const int sleepBatteryValues[] = { 0, 5, 10, 15, 30, 60 };
+    const char* sleepBatteryNames[] = {
+        "从不", "5 分钟", "10 分钟", "15 分钟", "30 分钟", "60 分钟"
+    };
+    AddPowerChoice(sleep, "使用电池时自动睡眠", pollux::kKeySleepBattery,
+                   settings.sleepBatteryMin, sleepBatteryValues,
+                   sleepBatteryNames, 6);
+    AddDivider(sleep);
+    const int sleepAcValues[] = { 0, 15, 30, 60, 120 };
+    const char* sleepAcNames[] = {
+        "从不", "15 分钟", "30 分钟", "60 分钟", "120 分钟"
+    };
+    AddPowerChoice(sleep, "接通电源时自动睡眠", pollux::kKeySleepAc,
+                   settings.sleepAcMin, sleepAcValues, sleepAcNames, 5);
+
+    ui::HBox* actions = new ui::HBox(this);
+    actions->SetAttribute("height", "42");
+    actions->SetAttribute("margin", "2,12,0,0");
+    panel->AddItem(actions);
+
+    auto sendAction = [this](const char* operation, const char* okText,
+                             const char* failText) {
+        if (!pollux_power_service_running()) {
+            SetPowerStatus("电源服务未运行：需要以 root 启动一次 pollux-powerd",
+                           true);
+            return;
+        }
+        const bool ok = pollux_power_request(operation) != 0;
+        SetPowerStatus(U8String(ok ? okText : failText), !ok);
+    };
+
+    ui::Button* sleepNow = MakeAction("立即睡眠", true);
+    sleepNow->AttachClick([sendAction](const ui::EventArgs&) {
+        sendAction("suspend", "已发送睡眠请求", "无法连接 pollux-powerd 服务");
+        return true;
+    });
+    actions->AddItem(sleepNow);
+
+    ui::Button* hibernateNow = MakeAction("立即休眠");
+    hibernateNow->AttachClick([sendAction](const ui::EventArgs&) {
+        sendAction("hibernate", "已发送休眠请求", "无法连接 pollux-powerd 服务");
+        return true;
+    });
+    actions->AddItem(hibernateNow);
+
+    m_pPowerStatus = new ui::Label(this);
+    m_pPowerStatus->SetAttribute("font", "system_12");
+    m_pPowerStatus->SetAttribute("text_align", "left,vcenter");
+    m_pPowerStatus->SetStateTextColor(ui::kControlStateNormal, m_pal.hint);
+    m_pPowerStatus->SetAttribute("height", "24");
+    m_pPowerStatus->SetMouseEnabled(false);
+    panel->AddItem(m_pPowerStatus);
+
+    AddNote(panel,
+            "自动睡眠和面板上的睡眠/休眠按钮需要 pollux-powerd 服务；"
+            "更改会立即保存，选择「从不」可关闭对应的自动操作。");
+
+    StartPowerTimer();
+    RefreshBatteryStatus();
+}
+
+void SettingsForm::RefreshBatteryStatus()
+{
+    if (m_pBatteryPercent == nullptr) {
+        return;
+    }
+    const pollux::BatteryStatus battery = pollux::ReadBatteryStatus();
+
+    if (!battery.present || battery.life < 0) {
+        m_pBatteryPercent->SetText(U8String("—"));
+        m_pBatteryPercent->SetStateTextColor(ui::kControlStateNormal, m_pal.hint);
+        m_pBatteryState->SetText(U8String(pollux::T("这台机器没有电池")));
+        m_pBatteryRemaining->SetText(U8String());
+    } else {
+        m_pBatteryPercent->SetText(
+            U8String(std::to_string(battery.life).c_str()) + "%");
+        const bool critical =
+            battery.life <= pollux::Load().batteryCriticalPercent;
+        m_pBatteryPercent->SetStateTextColor(
+            ui::kControlStateNormal, critical ? m_pal.danger : m_pal.text);
+
+        if (battery.acOnline) {
+            m_pBatteryState->SetText(U8String(pollux::T(
+                battery.Charging() ? "已接通电源，正在充电" : "已接通电源")));
+        } else {
+            m_pBatteryState->SetText(U8String(pollux::T("使用电池供电")));
+        }
+
+        if (battery.timeMinutes > 0) {
+            const std::string text =
+                pollux::T(battery.acOnline ? "充满还需 " : "剩余 ") +
+                pollux::FormatBatteryMinutes(battery.timeMinutes);
+            m_pBatteryRemaining->SetText(U8String(text.c_str()));
+        } else if (battery.acOnline && !battery.Charging() && battery.life >= 99) {
+            m_pBatteryRemaining->SetText(U8String(pollux::T("电池已充满")));
+        } else {
+            m_pBatteryRemaining->SetText(U8String(pollux::T("正在估算剩余时间")));
+        }
+    }
+
+    if (m_batteryHealth.valid) {
+        const std::string health =
+            "健康度 " + std::to_string(m_batteryHealth.Percent()) + "%";
+        m_pBatteryHealthLine->SetText(U8String(health.c_str()));
+
+        std::string capacity =
+            "设计 " + pollux::FormatWattHours(m_batteryHealth.designMWh) +
+            " · 当前 " + pollux::FormatWattHours(m_batteryHealth.fullMWh);
+        if (m_batteryHealth.cycles >= 0) {
+            capacity += " · " + std::to_string(m_batteryHealth.cycles) + " 次循环";
+        }
+        m_pBatteryCapacityLine->SetText(U8String(capacity.c_str()));
+    } else {
+        m_pBatteryHealthLine->SetText(U8String(pollux::T("健康度不可用")));
+        m_pBatteryCapacityLine->SetText(U8String());
+    }
+
+    m_pPowerService->SetText(U8String(pollux::T(
+        pollux_power_service_running() ? "电源服务：运行中"
+                                       : "电源服务：未运行")));
 }
 
 // ---------------------------------------------------------------------------

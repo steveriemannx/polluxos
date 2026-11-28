@@ -43,6 +43,7 @@ target_compile_definitions(polluxdesk-compositor PRIVATE
 
 target_include_directories(polluxdesk-compositor PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/protocol"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../common"
     "${WLROOTS_INCLUDE_DIR}"
     ${WAYLAND_SERVER_INCLUDE_DIRS}
     ${PIXMAN_INCLUDE_DIRS}
