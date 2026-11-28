@@ -1,5 +1,6 @@
 #include "WifiForm.h"
 
+#include "PolluxIme.h"
 #include "PolluxPaths.h"
 
 #include <cstdio>
@@ -77,6 +78,7 @@ void WifiForm::GetCreateWindowAttributes(ui::WindowCreateAttributes& attrs)
 void WifiForm::OnInitWindow()
 {
     SetShadowAttached(false);
+    pollux::ApplySavedTimezone();
 
     m_settings = pollux::Load();
     m_settingsMtime = pollux::MtimeNs(pollux::ConfigPath());
@@ -457,7 +459,7 @@ void WifiForm::FillConnectBar()
 
         // The password goes into a real text field, which is the whole reason
         // this window exists: the desktop shell never receives the keyboard.
-        m_pPassword = new ui::RichEdit(this);
+        m_pPassword = new pollux::ImeRichEdit(this);
         m_pPassword->SetAttribute("width", "stretch");
         m_pPassword->SetAttribute("height", "32");
         m_pPassword->SetAttribute("margin", "0,0,10,0");

@@ -15,7 +15,7 @@ IMG       ?= $(BUILD)/polluxos.img
 JOBS      != sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 8
 MWORLDS   != expr $(JOBS) \* 2
 
-.PHONY: all fetch world kernel dui userland image qemu clean
+.PHONY: all fetch world kernel dui userland wayst image qemu clean
 
 all: image
 
@@ -65,12 +65,25 @@ dui:
 	$(CMAKE) --build $(BUILD)/dui -j$(JOBS)
 	$(CMAKE) --install $(BUILD)/dui --prefix $(PREFIX)
 
-userland: dui
+userland: dui wayst
 	$(CMAKE) -S userland/polluxdesk -G "$(GENERATOR)" -B $(BUILD)/polluxdesk -DCMAKE_BUILD_TYPE=Release \
 	    -DCMAKE_PREFIX_PATH=$(PREFIX) -DDUI_ROOT=$(PREFIX) \
 	    -DDUI_ENABLE_WAYLAND=ON $(BACKEND)
 	$(CMAKE) --build $(BUILD)/polluxdesk -j$(JOBS)
 	$(CMAKE) --install $(BUILD)/polluxdesk --prefix $(PREFIX)
+
+# ---- wayst (patched terminal, GNU make) --------------------------------
+# PolluxOS carries a small patch set on top of wayst: a right-click context
+# menu (Copy / Paste / Select All) and a primary-selection fallback.  Build
+# the vendored source and install it over the package binary, which mkimage.sh
+# copies from $(PREFIX).  Flags mirror the FreeBSD port: upstream's
+# -fshort-enums/-flto break the fontconfig ABI (segfault in FcFontSetAdd).
+GMAKE ?= gmake
+
+wayst:
+	$(GMAKE) -C userland/wayst window_protocol="wayland x11" -j$(JOBS)
+	mkdir -p $(PREFIX)/bin
+	cp userland/wayst/wayst $(PREFIX)/bin/wayst
 
 # ---- 镜像 ---------------------------------------------------------------
 image: kernel userland

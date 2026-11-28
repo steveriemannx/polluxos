@@ -37,6 +37,12 @@ inline constexpr const char* kKeyAppearance   = "appearance";     // light|dark|
 inline constexpr const char* kKeyAccent       = "accent";
 inline constexpr const char* kKeyDockIconPx   = "dock_icon_px";
 inline constexpr const char* kKeyDockPosition = "dock_position";  // bottom|left|right
+inline constexpr const char* kKeyTimezone     = "timezone";       // IANA name, empty = system
+// Comma-separated language preference list, most preferred first ("en,zh_CN").
+// Absent means "follow LANG"; see PolluxI18n.h.
+inline constexpr const char* kKeyLanguage     = "language";
+// Input source in use: "pinyin" (Chinese) or "en" (direct Latin input).
+inline constexpr const char* kKeyInputSource  = "input_source";
 
 // Wallpapers the compositor knows how to paint.
 inline constexpr const char* kWallpapers[] = { "blue", "purple", "dark", "green" };
@@ -53,7 +59,43 @@ struct Settings {
     std::string accent       = "blue";
     int         dockIconPx   = 36;
     std::string dockPosition = "bottom";       // bottom | left | right
+    std::string timezone;                      // IANA name; empty follows /etc/localtime
+    std::string language;                      // "en,zh_CN"; empty follows LANG
+    std::string inputSource = "pinyin";        // pinyin | en
 };
+
+// ---------------------------------------------------------------------------
+// Time zones
+// ---------------------------------------------------------------------------
+// The zones the settings panel offers as buttons.  A button cannot show the
+// whole tz database, so this is the short list of places a desktop user is
+// likely to be; any other zone still works by writing `timezone=Area/City`
+// into the settings file, and `跟随系统` (the empty value) means "whatever
+// /etc/localtime says", which is what the installer picked.
+struct TimezoneOption {
+    const char* zone;    // argument to TZ; empty = system default
+    const char* label;   // what the button says
+};
+
+inline constexpr TimezoneOption kTimezones[] = {
+    { "",                  "跟随系统" },
+    { "Asia/Shanghai",     "北京" },
+    { "Asia/Hong_Kong",    "香港" },
+    { "Asia/Taipei",       "台北" },
+    { "Asia/Tokyo",        "东京" },
+    { "Asia/Seoul",        "首尔" },
+    { "Asia/Singapore",    "新加坡" },
+    { "Asia/Dubai",        "迪拜" },
+    { "Australia/Sydney",  "悉尼" },
+    { "Europe/Moscow",     "莫斯科" },
+    { "Europe/London",     "伦敦" },
+    { "Europe/Paris",      "巴黎" },
+    { "America/New_York",  "纽约" },
+    { "America/Los_Angeles", "洛杉矶" },
+    { "UTC",               "UTC" },
+};
+inline constexpr int kTimezoneCount =
+    static_cast<int>(sizeof(kTimezones) / sizeof(kTimezones[0]));
 
 // ---------------------------------------------------------------------------
 // Paths
@@ -95,6 +137,144 @@ inline bool FileExists(const std::string& path) {
     struct stat st;
     return ::stat(path.c_str(), &st) == 0;
 }
+
+// Defined with the other small helpers below; the time-zone helpers below
+// need it before that definition.
+inline std::string Trim(const std::string& s);
+
+// ---------------------------------------------------------------------------
+// Time zone helpers
+// ---------------------------------------------------------------------------
+// tzsetup records the name it installed in /var/db/zoneinfo; that is the
+// authoritative answer.  A symlink into /usr/share/zoneinfo is the other way
+// a machine can be set up, so it is read as a fallback, and a rootfs with a
+// plain copied /etc/localtime and no /var/db/zoneinfo is reported as UTC --
+// which is exactly how such a machine behaves.
+inline std::string SystemTimezoneName() {
+    std::string name = Trim(ReadFileText("/var/db/zoneinfo"));
+    if (!name.empty()) {
+        return name;
+    }
+    char buf[256];
+    const ssize_t n = ::readlink("/etc/localtime", buf, sizeof(buf) - 1);
+    if (n > 0) {
+        buf[n] = '\0';
+        const std::string path(buf);
+        const std::string prefix = "/usr/share/zoneinfo/";
+        if (path.compare(0, prefix.size(), prefix) == 0) {
+            return path.substr(prefix.size());
+        }
+    }
+    return "UTC";
+}
+
+// The zone a settings value asks for: the user's choice, or the system zone
+// when the key is absent.
+inline std::string EffectiveTimezone(const Settings& s) {
+    return s.timezone.empty() ? SystemTimezoneName() : s.timezone;
+}
+
+inline bool TimezoneExists(const std::string& zone) {
+    if (zone.empty()) {
+        return true;
+    }
+    if (zone[0] == '/' || zone.find("..") != std::string::npos) {
+        return false;
+    }
+    struct stat st;
+    return ::stat(("/usr/share/zoneinfo/" + zone).c_str(), &st) == 0 &&
+           S_ISREG(st.st_mode);
+}
+
+// Put the chosen zone in this process's environment.  TZ takes precedence
+// over /etc/localtime, so the desktop follows the user's choice without root
+// and without touching the machine's own configuration.  Every app calls this
+// before it formats a time.
+inline void ApplyTimezone(const std::string& zone) {
+    if (zone.empty()) {
+        ::unsetenv("TZ");
+    } else {
+        ::setenv("TZ", zone.c_str(), 1);
+    }
+    ::tzset();
+}
+
+// ---------------------------------------------------------------------------
+// The pollux-timed service
+// ---------------------------------------------------------------------------
+// Changing the clock and /etc/localtime needs root, and a Wayland window has
+// no terminal to ask for a password on.  The image therefore runs a small
+// root daemon (overlay/usr/local/sbin/pollux-timed) that accepts one-line
+// requests on a world-writable FIFO and answers into a status file.  These
+// helpers are the client half: no paths come from the caller, so a request
+// can never steer the daemon's file writes.
+inline std::string TimedDir() {
+    const char* dir = std::getenv("POLLUX_TIMED_DIR");
+    return dir != nullptr && dir[0] != '\0' ? std::string(dir)
+                                            : std::string("/var/run/pollux-timed");
+}
+inline std::string TimedRequestPath() { return TimedDir() + "/request"; }
+inline std::string TimedStatusPath()  { return TimedDir() + "/status"; }
+
+inline bool TimedServiceRunning() {
+    struct stat st;
+    return ::stat(TimedRequestPath().c_str(), &st) == 0 && S_ISFIFO(st.st_mode);
+}
+
+// Send one request; returns the token to poll TimedAnswer() with, or an empty
+// string when the service is not running.  The reply is deliberately not
+// waited for here: the caller is the UI thread, and an NTP sync takes seconds.
+inline std::string TimedSend(const std::string& op, const std::string& arg) {
+    char token[64];
+    std::snprintf(token, sizeof(token), "%ld.%lld.%u",
+                  static_cast<long>(::getpid()),
+                  static_cast<long long>(std::time(nullptr)),
+                  static_cast<unsigned>(::arc4random()));
+
+    const std::string line = std::string(token) + "|" + op + "|" + arg + "\n";
+    int fd = -1;
+    // The daemon holds the FIFO open read-write, so a reader is normally
+    // present and the first attempt succeeds; the retries cover the instant
+    // while it is being restarted.
+    for (int attempt = 0; attempt < 20 && fd < 0; ++attempt) {
+        fd = ::open(TimedRequestPath().c_str(), O_WRONLY | O_NONBLOCK);
+        if (fd < 0) {
+            ::usleep(10000);
+        }
+    }
+    if (fd < 0) {
+        return std::string();
+    }
+    const ssize_t written = ::write(fd, line.data(), line.size());
+    ::close(fd);
+    if (written != static_cast<ssize_t>(line.size())) {
+        return std::string();
+    }
+    return token;
+}
+
+// True once the daemon has answered this token; fills ok/message.
+inline bool TimedAnswer(const std::string& token, bool* ok, std::string* message) {
+    const std::string line = Trim(ReadFileText(TimedStatusPath()));
+    if (line.empty()) {
+        return false;
+    }
+    const size_t first = line.find('|');
+    if (first == std::string::npos || line.substr(0, first) != token) {
+        return false;
+    }
+    const size_t second = line.find('|', first + 1);
+    const std::string state = line.substr(
+        first + 1, second == std::string::npos ? std::string::npos : second - first - 1);
+    if (ok != nullptr) {
+        *ok = state == "ok";
+    }
+    if (message != nullptr) {
+        *message = second == std::string::npos ? std::string() : line.substr(second + 1);
+    }
+    return true;
+}
+
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -277,6 +457,12 @@ inline Settings Load() {
     if (!(v = ValueOf(lines, kKeyAppearance)).empty())   s.appearance = v;
     if (!(v = ValueOf(lines, kKeyAccent)).empty())       s.accent = v;
     if (!(v = ValueOf(lines, kKeyDockPosition)).empty()) s.dockPosition = v;
+    if (!(v = ValueOf(lines, kKeyLanguage)).empty())     s.language = v;
+    if (!(v = ValueOf(lines, kKeyInputSource)).empty())  s.inputSource = v;
+    if (!(v = ValueOf(lines, kKeyTimezone)).empty() &&
+        TimezoneExists(v)) {
+        s.timezone = v;
+    }
     if (!(v = ValueOf(lines, kKeyDockIconPx)).empty()) {
         int px = std::atoi(v.c_str());
         if (px > 0) s.dockIconPx = px;
@@ -315,6 +501,13 @@ inline bool SaveKey(const char* key, const std::string& value) {
         out += '\n';
     }
     return WriteFileAtomic(path, out);
+}
+
+// Load the saved zone into this process.  Called once at startup by every app
+// that displays a time; the shell also re-applies it when the settings file
+// changes, which is what makes a new zone show up within a second.
+inline void ApplySavedTimezone() {
+    ApplyTimezone(Load().timezone);
 }
 
 }  // namespace pollux

@@ -1,0 +1,164 @@
+#!/bin/sh
+# pollux-timed -- the root half of Settings > 日期与时间.
+#
+# The desktop runs as an ordinary user, and the three things the panel wants
+# to do -- set the system clock, change /etc/localtime, sync with NTP -- all
+# need root.  A Wayland window has no terminal, so there is nowhere to ask for
+# a password.  This daemon instead accepts one-line requests on a FIFO and
+# performs only those three operations:
+#
+#     <token>|<op>|<arg>
+#
+# with op one of
+#
+#     set  <unix seconds>   set the clock (validated to 2000..2100)
+#     zone <Area/City>      install /usr/share/zoneinfo/<zone>
+#     ntp                   sntp -S against pool.ntp.org
+#     ping                  no-op, answers "ok"
+#
+# and writes exactly one answer into <dir>/status:
+#
+#     <token>|ok|<message>
+#     <token>|err|<message>
+#
+# The token is echoed back so a client can tell its answer from another one.
+# No filesystem path ever comes from the client: a request cannot make this
+# daemon write outside /etc/localtime, /var/db/zoneinfo and its own directory.
+# Setting the clock is deliberately available to every local user -- that is
+# what a desktop clock panel is for -- and the range check is the guard rail
+# against a typo landing the machine in 1901.
+#
+# This script is meant to be run by rc.d (see overlay/etc/rc.d/pollux_timed).
+# The POLLUX_TIMED_* overrides exist for tests and for alternative roots; the
+# defaults are the real system paths.
+
+set -u
+
+DIR=${POLLUX_TIMED_DIR:-/var/run/pollux-timed}
+FIFO="$DIR/request"
+STATUS="$DIR/status"
+
+ZONE_ROOT=${POLLUX_TIMED_ZONEINFO:-/usr/share/zoneinfo}
+LOCALTIME=${POLLUX_TIMED_LOCALTIME:-/etc/localtime}
+ZONEINFO_DB=${POLLUX_TIMED_ZONEINFO_DB:-/var/db/zoneinfo}
+
+MIN_EPOCH=946684800       # 2000-01-01T00:00:00Z
+MAX_EPOCH=4102444800      # 2100-01-01T00:00:00Z
+
+mkdir -p "$DIR" 2>/dev/null || exit 1
+chmod 755 "$DIR" 2>/dev/null || true
+if [ ! -p "$FIFO" ]; then
+    rm -f "$FIFO"
+    mkfifo "$FIFO" || exit 1
+fi
+# Any local user may submit a request; the operations, not the caller, are the
+# security boundary here.
+chmod 666 "$FIFO"
+: > "$STATUS" 2>/dev/null || true
+chmod 644 "$STATUS" 2>/dev/null || true
+
+say() {
+    # $1 token, $2 ok|err, $3 message
+    printf '%s|%s|%s\n' "$1" "$2" "$3" > "$STATUS.$$" 2>/dev/null || return 0
+    chmod 644 "$STATUS.$$" 2>/dev/null || true
+    mv -f "$STATUS.$$" "$STATUS" 2>/dev/null || rm -f "$STATUS.$$"
+}
+
+do_set() {
+    case $1 in
+    ''|*[!0-9]*)
+        say "$TOKEN" err "时间参数无效"
+        return
+        ;;
+    esac
+    if [ "$1" -lt "$MIN_EPOCH" ] || [ "$1" -gt "$MAX_EPOCH" ]; then
+        say "$TOKEN" err "时间超出合理范围"
+        return
+    fi
+    # date(1) takes UTC as [[[[[cc]yy]mm]dd]HH]MM[.ss]; formatting the epoch
+    # with TZ=UTC first keeps the conversion unambiguous.
+    utc=$(TZ=UTC date -r "$1" '+%Y%m%d%H%M.%S' 2>/dev/null)
+    if [ -z "$utc" ]; then
+        say "$TOKEN" err "无法换算时间"
+        return
+    fi
+    if date -u "$utc" >/dev/null 2>&1; then
+        say "$TOKEN" ok "系统时间已更新"
+    else
+        say "$TOKEN" err "设置系统时间失败"
+    fi
+}
+
+do_zone() {
+    zone=$1
+    case $zone in
+    ''|/*|*..*)
+        say "$TOKEN" err "时区无效"
+        return
+        ;;
+    esac
+    case $zone in
+    *[!A-Za-z0-9_/+-]*)
+        say "$TOKEN" err "时区无效"
+        return
+        ;;
+    esac
+    if [ ! -f "$ZONE_ROOT/$zone" ]; then
+        say "$TOKEN" err "未知时区"
+        return
+    fi
+    tmp="$LOCALTIME.pollux.$$"
+    if cp "$ZONE_ROOT/$zone" "$tmp" 2>/dev/null && mv -f "$tmp" "$LOCALTIME" 2>/dev/null; then
+        # tzsetup(8) keeps the chosen name here; writing it keeps `tzsetup -s`
+        # and this panel from disagreeing about what the machine is set to.
+        mkdir -p "$(dirname "$ZONEINFO_DB")" 2>/dev/null || true
+        printf '%s\n' "$zone" > "$ZONEINFO_DB" 2>/dev/null || true
+        say "$TOKEN" ok "时区已更新"
+    else
+        rm -f "$tmp"
+        say "$TOKEN" err "写入 $LOCALTIME 失败"
+    fi
+}
+
+do_ntp() {
+    # -S steps the clock (slowing down a clock that is a year off would take
+    # forever); -t bounds the wait so a dead network does not queue requests.
+    if sntp -S -t 8 0.pool.ntp.org 1.pool.ntp.org >/dev/null 2>&1; then
+        say "$TOKEN" ok "网络时间已同步"
+    else
+        say "$TOKEN" err "网络时间同步失败"
+    fi
+}
+
+# Keep the read end open ourselves: with only clients opening the FIFO, the
+# daemon would sit in open() and a client's non-blocking open could fail in
+# the gap between requests.  Holding it read-write means a reader is always
+# present and the read below simply blocks when idle.
+exec 3<> "$FIFO" || exit 1
+
+while IFS= read -r line <&3; do
+    case $line in
+    '') continue ;;
+    esac
+
+    TOKEN=${line%%|*}
+    rest=${line#*|}
+    if [ "$rest" = "$line" ]; then
+        continue                    # no separator: not a request
+    fi
+    op=${rest%%|*}
+    arg=${rest#*|}
+
+    case $TOKEN in
+    ''|*[!A-Za-z0-9._-]*) continue ;;
+    esac
+    [ "${#TOKEN}" -le 64 ] || continue
+
+    case $op in
+    set)  do_set "$arg" ;;
+    zone) do_zone "$arg" ;;
+    ntp)  do_ntp ;;
+    ping) say "$TOKEN" ok "pollux-timed" ;;
+    *)    say "$TOKEN" err "未知操作" ;;
+    esac
+done

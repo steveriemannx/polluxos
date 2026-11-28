@@ -4,6 +4,7 @@
 // dui
 #include "dui/dui.h"
 
+#include "PolluxI18n.h"
 #include "PolluxSettings.h"
 
 #include <functional>
@@ -145,6 +146,46 @@ private:
     void ShowVolumePanel(int x, int y);
     void ShowWifiPanel(int x, int y);
     void ShowBatteryPanel(int x, int y);
+    /** The input-source menu in the menu bar: the two sources the keyboard
+     *  panel offers, and which one is live. */
+    void ShowInputPanel(int x, int y);
+    void UpdateInputButton();
+
+    /** The clock opens the macOS Notification Centre: the selected date, a
+     *  real month grid with working month arrows, and the (currently empty)
+     *  notification list. Drawn once per opening; the arrows and day cells
+     *  only re-apply text and colours, because deleting the control that is
+     *  handling its own click would be a use-after-free. */
+    void ShowClockPanel(int x, int y);
+    void UpdateCalendarGrid();
+    void SelectCalendarSlot(int slot);
+    void StepCalendarMonth(int delta);
+
+    /** A macOS-style system alert / information panel. Both are opened from
+     *  the clock timer because their trigger is a click on a menu item that
+     *  lives in the panel they replace. */
+    void ShowShortcutsPanel(int x, int y);
+    void ShowAboutPanel(int x, int y);
+
+    /** A small notification in the top-right corner, macOS style. */
+    void ShowToast(const std::string& text, const std::string& actionLabel,
+                   const std::string& actionCmd);
+    void QueueToast(const std::string& text, const std::string& actionLabel,
+                    const std::string& actionCmd);
+
+    /** grim reads the composited output; slurp picks the rectangle. Both save
+     *  to ~/Desktop with a Finder-style name. */
+    void TakeScreenshot(bool region);
+
+    /** Right-click on the Dock's trash: open it, or empty it behind a
+     *  confirmation (the menu item cannot open the confirmation itself --
+     *  RemoveAllItems() would delete the item that is handling the click). */
+    void ShowTrashMenu(int x, int y);
+    void ShowEmptyTrashPanel(int x, int y);
+
+    /** Menu commands are shell strings, with a few sentinels for actions
+     *  that are implemented by the shell rather than by a program. */
+    void RunMenuCommand(const char* cmd);
 
     // Launchpad: a separate always-on-top overlay window (see LaunchPadForm)
     // so the app grid is never buried under other app windows.
@@ -171,6 +212,35 @@ private:
     // Desktop right-click quick actions.
     static const MenuItem kQuickMenu[];
     static const int kQuickMenuCount;
+
+    /** One live dock tile, kept so the launch bounce can move it without
+     *  rebuilding the dock. */
+    struct DockItem
+    {
+        ui::Control* wrapper = nullptr;   // pItem / the chip itself
+        ui::Control* anchor = nullptr;    // what the dot is centred under
+        ui::Control* dot = nullptr;
+        // Bounce only on the first launch: once the app is running its black
+        // indicator dot is visible, and clicking it focuses instead. `exe` is
+        // the same "|"-separated list the dock uses for the dot.
+        bool bounce = false;
+        const char* exe = nullptr;
+    };
+
+    // macOS Dock launch animation: the clicked icon bounces up and down, the
+    // same size it always had. Nothing grows on hover.
+    void StartDockBounce(int index);
+    void StartDockAnimation();
+    void UpdateDockAnimation();
+    void StopDockAnimationTimer();
+
+    std::vector<DockItem> m_dockItems;
+    int  m_dockBounceIndex = -1;
+    int  m_dockBounceTicks = 0;
+    int  m_dockBounceTotal = 0;
+    ui::UiRect m_dockBounceBase;
+    bool m_dockAnimating = false;
+    size_t m_dockAnimTimerId = 0;
 
     // Dock launcher commands (client-side launchers for the wlroots
     // compositor desktop).
@@ -251,14 +321,45 @@ private:
     // them once per rebuild would stack duplicates and close menus instantly.
     bool m_handlersAttached = false;
 
-    ui::Label* m_pClockLabel = nullptr;
     ui::Label* m_pBatteryLabel = nullptr;   // percentage beside the battery glyph
     ui::Button* m_pVolumeButton = nullptr;      // status items; each opens a panel
     ui::Button* m_pWifiButton = nullptr;
+    ui::Button* m_pInputButton = nullptr;
     ui::Button* m_pBatteryButton = nullptr;
     ui::Label* m_pDesktopClockLabel = nullptr;
     ui::Label* m_pDesktopDateLabel = nullptr;
     size_t     m_clockTimerId = 0;
+
+    // The menu-bar clock is a button so clicking it opens Notification
+    // Centre, exactly as it does on macOS.
+    ui::Button* m_pClockButton = nullptr;
+
+    // Calendar panel state. `m_calendarMonthOffset` is relative to the month
+    // containing today; the selection starts at today and only moves when a
+    // day cell is clicked. The day cells are created once per opening and
+    // then relabelled in place, so navigation never deletes the button whose
+    // click is still on the stack.
+    int m_calendarMonthOffset = 0;
+    int m_calendarSelYear = 0;
+    int m_calendarSelMonth = 0;
+    int m_calendarSelDay = 0;
+    ui::Label* m_pCalendarHeading = nullptr;
+    ui::Label* m_pCalendarMonth = nullptr;
+    std::vector<ui::Button*> m_calendarDays;
+
+    // One deferred panel at a time: a menu item cannot build the panel that
+    // replaces its own menu synchronously. UpdateClock() opens it on the next
+    // half-second tick, which is imperceptible for a menu command.
+    enum class PendingPanel { None, Toast, TrashConfirm, Shortcuts, About };
+    PendingPanel m_pendingPanel = PendingPanel::None;
+    std::string m_toastText;
+    std::string m_toastActionLabel;
+    std::string m_toastActionCmd;
+    // 250 ms timer ticks left before the toast closes itself; 0 means none is
+    // showing. A menu opened over it cancels the countdown in HideMenuPanel().
+    int m_toastTicks = 0;
+    int m_trashX = 0;
+    int m_trashY = 0;
 };
 
 #endif // EXAMPLES_POLLUXDESK_POLLUXDESK_FORM_H_

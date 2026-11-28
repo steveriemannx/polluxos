@@ -35,6 +35,8 @@
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_pointer.h>
+#include <wlr/types/wlr_primary_selection.h>
+#include <wlr/types/wlr_primary_selection_v1.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_screencopy_v1.h>
 #include <wlr/types/wlr_seat.h>
@@ -56,6 +58,11 @@
 #define POLLUXDESK_TITLE_TEXT_LEFT_RESERVED 82
 #define POLLUXDESK_BUTTON_SIZE 16
 #define POLLUXDESK_WINDOW_RADIUS 14     /* rounded window corner radius */
+#define POLLUXDESK_MENU_WIDTH 224
+#define POLLUXDESK_MENU_ITEM_HEIGHT 30
+#define POLLUXDESK_MENU_PADDING 6
+#define POLLUXDESK_MENU_ITEMS 6
+#define POLLUXDESK_MENU_SHADOW 8
 #define POLLUXDESK_BACKGROUND_STRIPES 128
 #define POLLUXDESK_SHADOW_BLUR 32
 #define POLLUXDESK_SHADOW_MAX_ALPHA 96   /* 96/255 at the window edge */
@@ -83,9 +90,11 @@
  * band reaches only a few pixels into the window: whatever a client draws
  * flush against its own edge -- a scrollbar above all -- lives there, and a
  * deeper inward band put it under the compositor instead of under the app,
- * so the pointer showed a resize cursor and the bar could not be clicked. */
+ * so the pointer showed a resize cursor and the bar could not be clicked.
+ * The outward reach is kept small too, so the pointer does not turn into a
+ * resize arrow while it is still a noticeable distance from the border. */
 #define POLLUXDESK_RESIZE_BORDER_IN 3    /* how far inside the edge it grabs */
-#define POLLUXDESK_RESIZE_BORDER_OUT 9   /* and how far outside */
+#define POLLUXDESK_RESIZE_BORDER_OUT 3   /* and how far outside */
 
 enum polluxdesk_cursor_mode {
 	POLLUXDESK_CURSOR_PASSTHROUGH,
@@ -103,6 +112,20 @@ struct polluxdesk_server {
 	struct wlr_scene_buffer *maximize_preview;
 	int maximize_preview_width;
 	int maximize_preview_height;
+
+	/* Compositor-drawn title-bar menu (right-click on a window title bar).
+	 * The tree lives at the top of the scene graph and is enabled only while
+	 * the menu is open. */
+	struct wlr_scene_tree *window_menu_tree;
+	struct wlr_scene_buffer *window_menu_panel;
+	struct wlr_scene_rect *window_menu_highlight;
+	struct wlr_scene_rect *window_menu_separator;
+	struct wlr_scene_buffer *window_menu_labels[POLLUXDESK_MENU_ITEMS];
+	struct polluxdesk_toplevel *window_menu_owner;
+	bool window_menu_open;
+	int window_menu_x;
+	int window_menu_y;
+	int window_menu_hover;
 
 	struct wlr_xdg_shell *xdg_shell;
 	struct wlr_xdg_decoration_manager_v1 *xdg_decoration_manager;
@@ -136,6 +159,7 @@ struct polluxdesk_server {
 	struct wl_listener request_cursor;
 	struct wl_listener pointer_focus_change;
 	struct wl_listener request_set_selection;
+	struct wl_listener request_set_primary_selection;
 	struct wl_list keyboards;
 	enum polluxdesk_cursor_mode cursor_mode;
 	struct polluxdesk_toplevel *grabbed_toplevel;
@@ -283,6 +307,9 @@ struct polluxdesk_keyboard {
 
 #ifndef BTN_LEFT
 #define BTN_LEFT 0x110
+#endif
+#ifndef BTN_RIGHT
+#define BTN_RIGHT 0x111
 #endif
 
 /* macOS traffic-light colors (red / yellow / green). */
@@ -593,6 +620,200 @@ static struct wlr_buffer *shadow_buffer_create(int width, int height,
 
 	wlr_buffer_init(&shadow->base, &shadow_buffer_impl, bw, bh);
 	return &shadow->base;
+}
+
+/* ---------------------------------------------------------------------------
+ * Title-bar menu
+ *
+ * A small compositor-drawn menu: right-click a window title bar and it offers
+ * minimize / zoom / fullscreen / half-screen / close. It is rendered with the
+ * same FreeType path as the window titles, lives in its own top-most scene
+ * tree, and is modal until the next click, Escape, or a focus change.
+ * -------------------------------------------------------------------------*/
+static const int kMenuRowY[POLLUXDESK_MENU_ITEMS] = {
+	6, 36, 66, 96, 126, 163
+};
+static const char *kMenuLabels[POLLUXDESK_MENU_ITEMS] = {
+	"最小化", "缩放", "全屏", "左半屏", "右半屏", "关闭"
+};
+#define POLLUXDESK_MENU_HEIGHT (163 + POLLUXDESK_MENU_ITEM_HEIGHT + 6)
+
+static struct wlr_buffer *menu_panel_buffer_create(void) {
+	const int width = POLLUXDESK_MENU_WIDTH;
+	const int height = POLLUXDESK_MENU_HEIGHT;
+	const int margin = POLLUXDESK_MENU_SHADOW;
+	const int bw = width + margin * 2;
+	const int bh = height + margin * 2;
+	const float radius = 10.0f;
+
+	struct polluxdesk_shadow_buffer *panel = calloc(1, sizeof(*panel));
+	if (panel == NULL) {
+		return NULL;
+	}
+	panel->pixels = calloc((size_t)bw * bh, sizeof(uint32_t));
+	if (panel->pixels == NULL) {
+		free(panel);
+		return NULL;
+	}
+
+	const float cx = margin + width * 0.5f;
+	const float cy = margin + height * 0.5f;
+	for (int y = 0; y < bh; ++y) {
+		for (int x = 0; x < bw; ++x) {
+			const float d = rounded_rect_distance((float)x + 0.5f,
+				(float)y + 0.5f, cx, cy, width * 0.5f, height * 0.5f,
+				radius);
+			uint32_t pixel = 0;
+			if (d <= 0.5f) {
+				float coverage = 0.5f - d;
+				if (coverage < 0.0f) coverage = 0.0f;
+				if (coverage > 1.0f) coverage = 1.0f;
+				const uint8_t alpha = (uint8_t)(250.0f * coverage + 0.5f);
+				uint8_t r = 247, g = 247, b = 250;
+				if (d > -1.0f) {
+					r = 214; g = 214; b = 220;   /* hairline border */
+				}
+				pixel = (uint32_t)alpha << 24 | (uint32_t)r << 16 |
+					(uint32_t)g << 8 | b;
+			} else if (d < (float)margin) {
+				const float t = d / (float)margin;
+				const uint8_t alpha = (uint8_t)(70.0f * (1.0f - t) *
+					(1.0f - t) + 0.5f);
+				pixel = (uint32_t)alpha << 24;
+			}
+			panel->pixels[y * bw + x] = pixel;
+		}
+	}
+	wlr_buffer_init(&panel->base, &shadow_buffer_impl, bw, bh);
+	return &panel->base;
+}
+
+static void window_menu_ensure(struct polluxdesk_server *server) {
+	if (server->window_menu_tree != NULL) {
+		return;
+	}
+	struct wlr_scene_tree *tree = wlr_scene_tree_create(&server->scene->tree);
+	if (tree == NULL) {
+		return;
+	}
+	server->window_menu_tree = tree;
+	server->window_menu_panel = wlr_scene_buffer_create(tree, NULL);
+	const float highlight[4] = { 0.10f, 0.46f, 0.98f, 0.16f };
+	server->window_menu_highlight = wlr_scene_rect_create(tree, 1, 1, highlight);
+	const float separator[4] = { 0.0f, 0.0f, 0.0f, 0.14f };
+	server->window_menu_separator = wlr_scene_rect_create(tree, 1, 1, separator);
+	for (int i = 0; i < POLLUXDESK_MENU_ITEMS; ++i) {
+		server->window_menu_labels[i] = wlr_scene_buffer_create(tree, NULL);
+	}
+	wlr_scene_node_set_enabled(&tree->node, false);
+}
+
+static void window_menu_close(struct polluxdesk_server *server) {
+	if (server == NULL) {
+		return;
+	}
+	server->window_menu_open = false;
+	server->window_menu_owner = NULL;
+	server->window_menu_hover = -1;
+	if (server->window_menu_tree != NULL) {
+		wlr_scene_node_set_enabled(&server->window_menu_tree->node, false);
+	}
+}
+
+static void window_menu_update_hover(struct polluxdesk_server *server,
+		double lx, double ly) {
+	if (!server->window_menu_open) {
+		return;
+	}
+	int hover = -1;
+	if (lx >= server->window_menu_x &&
+			lx < server->window_menu_x + POLLUXDESK_MENU_WIDTH &&
+			ly >= server->window_menu_y &&
+			ly < server->window_menu_y + POLLUXDESK_MENU_HEIGHT) {
+		for (int i = 0; i < POLLUXDESK_MENU_ITEMS; ++i) {
+			const int top = server->window_menu_y + kMenuRowY[i];
+			if (ly >= top && ly < top + POLLUXDESK_MENU_ITEM_HEIGHT) {
+				hover = i;
+				break;
+			}
+		}
+	}
+	if (hover == server->window_menu_hover) {
+		return;
+	}
+	server->window_menu_hover = hover;
+	if (server->window_menu_highlight == NULL) {
+		return;
+	}
+	if (hover < 0) {
+		wlr_scene_node_set_enabled(
+			&server->window_menu_highlight->node, false);
+		return;
+	}
+	wlr_scene_rect_set_size(server->window_menu_highlight,
+		POLLUXDESK_MENU_WIDTH - 12, POLLUXDESK_MENU_ITEM_HEIGHT - 2);
+	wlr_scene_node_set_position(&server->window_menu_highlight->node,
+		6, kMenuRowY[hover] + 1);
+	wlr_scene_node_set_enabled(&server->window_menu_highlight->node, true);
+}
+
+static void window_menu_show(struct polluxdesk_server *server,
+		struct polluxdesk_toplevel *owner, int x, int y) {
+	window_menu_ensure(server);
+	if (server->window_menu_tree == NULL) {
+		return;
+	}
+	server->window_menu_owner = owner;
+	server->window_menu_open = true;
+	server->window_menu_x = x;
+	server->window_menu_y = y;
+	server->window_menu_hover = -1;
+
+	if (server->window_menu_panel != NULL) {
+		struct wlr_buffer *panel = menu_panel_buffer_create();
+		if (panel != NULL) {
+			wlr_scene_buffer_set_buffer(server->window_menu_panel, panel);
+			wlr_scene_node_set_position(&server->window_menu_panel->node,
+				-POLLUXDESK_MENU_SHADOW, -POLLUXDESK_MENU_SHADOW);
+			wlr_buffer_drop(panel);
+		}
+	}
+
+	for (int i = 0; i < POLLUXDESK_MENU_ITEMS; ++i) {
+		struct wlr_scene_buffer *label = server->window_menu_labels[i];
+		if (label == NULL) {
+			continue;
+		}
+		struct wlr_buffer *buffer = title_text_buffer_create(kMenuLabels[i],
+			true, POLLUXDESK_MENU_WIDTH - 24);
+		if (buffer == NULL) {
+			wlr_scene_node_set_enabled(&label->node, false);
+			continue;
+		}
+		wlr_scene_buffer_set_buffer(label, buffer);
+		wlr_buffer_drop(buffer);
+		wlr_scene_node_set_position(&label->node, 14,
+			kMenuRowY[i] + (POLLUXDESK_MENU_ITEM_HEIGHT - 18) / 2);
+		wlr_scene_node_set_enabled(&label->node, true);
+	}
+
+	if (server->window_menu_separator != NULL) {
+		wlr_scene_rect_set_size(server->window_menu_separator,
+			POLLUXDESK_MENU_WIDTH - 24, 1);
+		wlr_scene_node_set_position(&server->window_menu_separator->node,
+			12, kMenuRowY[5] - 4);
+		wlr_scene_node_set_enabled(
+			&server->window_menu_separator->node, true);
+	}
+	if (server->window_menu_highlight != NULL) {
+		wlr_scene_node_set_enabled(
+			&server->window_menu_highlight->node, false);
+	}
+
+	wlr_scene_node_set_position(&server->window_menu_tree->node, x, y);
+	wlr_scene_node_set_enabled(&server->window_menu_tree->node, true);
+	wlr_scene_node_raise_to_top(&server->window_menu_tree->node);
+	window_menu_update_hover(server, server->cursor->x, server->cursor->y);
 }
 
 /* Wallpaper gradient color at absolute output coordinate `y` (the Big Sur
@@ -1128,14 +1349,17 @@ static bool toplevel_is_login_shell(struct polluxdesk_toplevel *toplevel) {
 	return title != NULL && strcmp(title, "PolluxOS") == 0;
 }
 
-/* The Launchpad app grid: a borderless overlay window that is kept centered
- * and pinned above all regular app windows (like a real macOS overlay). */
+/* The Launchpad app grid and Spotlight are borderless overlay windows that are
+ * kept centered and pinned above all regular app windows (like real macOS
+ * overlays). */
 static bool toplevel_is_overlay(struct polluxdesk_toplevel *toplevel) {
 	const char *title = toplevel->xdg_toplevel->title;
-	return title != NULL && strcmp(title, "PolluxOS Launchpad") == 0;
+	return title != NULL &&
+		(strcmp(title, "PolluxOS Launchpad") == 0 ||
+		 strcmp(title, "PolluxOS Spotlight") == 0);
 }
 
-/* Currently-mapped Launchpad overlay in this server, if any. */
+/* Currently-mapped Launchpad/Spotlight overlay in this server, if any. */
 static struct polluxdesk_toplevel *server_get_overlay(
 		struct polluxdesk_server *server) {
 	struct polluxdesk_toplevel *toplevel;
@@ -1145,6 +1369,67 @@ static struct polluxdesk_toplevel *server_get_overlay(
 		}
 	}
 	return NULL;
+}
+
+/* Alt+Space toggles Spotlight, the way Cmd+Space does on macOS. It is spawned
+ * by the compositor because the shell never receives the keyboard: the same
+ * reason Spotlight itself is a separate window. The binary lives either in a
+ * development build tree (POLLUXDESK_BINDIR, or the session's usual checkout)
+ * or next to the compositor in /usr/local/bin. */
+/* Directory the running compositor was started from. The session script
+ * starts it by absolute path, so the sibling desktop binaries are there; this
+ * lets Alt+Space find Spotlight in a development tree without hard-coding
+ * $HOME or requiring POLLUXDESK_BINDIR. Filled in from argv[0] in main(). */
+static char g_bindir[1024];
+
+static void spawn_spotlight(struct polluxdesk_server *server) {
+	struct polluxdesk_toplevel *overlay = server_get_overlay(server);
+	if (overlay != NULL) {
+		const char *title = overlay->xdg_toplevel->title;
+		const bool is_spotlight = title != NULL &&
+			strcmp(title, "PolluxOS Spotlight") == 0;
+		wlr_xdg_toplevel_send_close(overlay->xdg_toplevel);
+		if (is_spotlight) {
+			return;   /* Alt+Space closes an open Spotlight */
+		}
+		/* Another overlay (the Launchpad) is closing; open Spotlight in its
+		 * place instead of just dismissing it. */
+	}
+
+	const char *home = getenv("HOME");
+	const char *bindir = getenv("POLLUXDESK_BINDIR");
+	char path[1024] = { 0 };
+
+	/* Next to the compositor first -- that is both the /usr/local/bin install
+	 * and a development build tree. */
+	if (g_bindir[0] != '\0') {
+		snprintf(path, sizeof(path), "%s/polluxdesk_spotlight", g_bindir);
+	}
+	if ((path[0] == '\0' || access(path, X_OK) != 0) &&
+			bindir != NULL && bindir[0] != '\0') {
+		snprintf(path, sizeof(path), "%s/polluxdesk_spotlight", bindir);
+	}
+	if (path[0] == '\0' || access(path, X_OK) != 0) {
+		snprintf(path, sizeof(path), "/usr/local/bin/polluxdesk_spotlight");
+	}
+	if (access(path, X_OK) != 0 && home != NULL) {
+		snprintf(path, sizeof(path),
+			"%s/projects-main/polluxos/build/polluxdesk/bin/polluxdesk_spotlight",
+			home);
+	}
+	if (access(path, X_OK) != 0) {
+		wlr_log(WLR_ERROR, "Alt+Space: polluxdesk_spotlight not found "
+			"(looked beside the compositor, in POLLUXDESK_BINDIR, "
+			"/usr/local/bin, and the source tree)");
+		return;
+	}
+
+	pid_t pid = fork();
+	if (pid == 0) {
+		setsid();
+		execl(path, path, (char *)NULL);
+		_exit(127);
+	}
 }
 
 static struct polluxdesk_toplevel *server_get_dock(
@@ -1543,10 +1828,20 @@ static uint32_t toplevel_resize_edges_at(struct polluxdesk_toplevel *toplevel,
 	const int in = POLLUXDESK_RESIZE_BORDER_IN;
 	const int out = POLLUXDESK_RESIZE_BORDER_OUT;
 
-	bool left = lx >= box.x - out && lx < box.x + in;
-	bool right = lx > box.x + box.width - in && lx <= box.x + box.width + out;
-	bool top = ly >= box.y - out && ly < box.y + in;
-	bool bottom = ly > box.y + box.height - in && ly <= box.y + box.height + out;
+	/* Every band has to be limited to the window's own extent along the other
+	 * axis (plus the same small overhang, so corners stay grabbable). Without
+	 * that, a left/right strip ran the full height of the output and a
+	 * top/bottom strip the full width, and the resize cursor appeared far away
+	 * from the window wherever one of those lines crossed the pointer. */
+	bool near_x = lx >= box.x - out && lx <= box.x + box.width + out;
+	bool near_y = ly >= box.y - out && ly <= box.y + box.height + out;
+
+	bool left = near_y && lx >= box.x - out && lx < box.x + in;
+	bool right = near_y && lx > box.x + box.width - in &&
+		lx <= box.x + box.width + out;
+	bool top = near_x && ly >= box.y - out && ly < box.y + in;
+	bool bottom = near_x && ly > box.y + box.height - in &&
+		ly <= box.y + box.height + out;
 
 	uint32_t edges = 0;
 	if (left) {
@@ -1650,6 +1945,9 @@ static void server_raise_shell_layers(struct polluxdesk_server *server) {
 	}
 	if (login_ready && login_shell != NULL) {
 		wlr_scene_node_raise_to_top(&login_shell->scene_tree->node);
+	}
+	if (server->window_menu_open && server->window_menu_tree != NULL) {
+		wlr_scene_node_raise_to_top(&server->window_menu_tree->node);
 	}
 }
 
@@ -2000,6 +2298,112 @@ static void update_background(struct polluxdesk_output *output) {
 static void begin_interactive(struct polluxdesk_toplevel *toplevel,
 		enum polluxdesk_cursor_mode mode, uint32_t edges);
 
+static void focus_toplevel(struct polluxdesk_toplevel *toplevel);
+
+/* Put the menu's owner on the left or right half of the output. macOS calls
+ * these "Move Window to Left/Right Side of Screen"; the title bar stays on top
+ * and the client gets the remaining content height. */
+static void tile_toplevel(struct polluxdesk_toplevel *toplevel, bool right) {
+	if (toplevel == NULL || toplevel->is_borderless ||
+			toplevel->is_overlay || toplevel->is_desktop ||
+			toplevel->is_dock || toplevel->is_menu_bar) {
+		return;
+	}
+	/* Use the work area, not the raw output: a tiled window must start below
+	 * the menu bar (its title bar would otherwise be hidden under it) and end
+	 * above the dock. */
+	struct wlr_box output;
+	server_get_workarea_box(toplevel->server, &output);
+	const int titlebar = toplevel_titlebar_height(toplevel);
+	const int width = output.width / 2;
+	const int content_height = output.height - titlebar;
+	if (width <= 0 || content_height <= 0) {
+		return;
+	}
+	if (toplevel->fullscreen) {
+		toplevel->fullscreen = false;
+		wlr_xdg_toplevel_set_fullscreen(toplevel->xdg_toplevel, false);
+	}
+	if (toplevel->maximized) {
+		toplevel->maximized = false;
+		wlr_xdg_toplevel_set_maximized(toplevel->xdg_toplevel, false);
+	}
+	toplevel->restore_geometry_pending = false;
+	wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel,
+		(uint32_t)width, (uint32_t)content_height);
+	wlr_scene_node_set_position(&toplevel->scene_tree->node,
+		output.x + (right ? width : 0), output.y);
+	focus_toplevel(toplevel);
+	write_window_state(toplevel->server);
+}
+
+/* Right-click on a title bar. Returns true when the menu was opened (and the
+ * click must not reach the client). */
+static bool window_menu_open_at(struct polluxdesk_server *server,
+		struct polluxdesk_toplevel *toplevel, double lx, double ly) {
+	if (toplevel == NULL || toplevel->is_borderless ||
+			toplevel->is_overlay || toplevel->is_desktop ||
+			toplevel->is_dock || toplevel->is_menu_bar) {
+		return false;
+	}
+	struct wlr_box box;
+	toplevel_visible_box(toplevel, &box);
+	const int titlebar = toplevel_titlebar_height(toplevel);
+	if (titlebar <= 0 || lx < box.x || lx >= box.x + box.width ||
+			ly < box.y || ly >= box.y + titlebar) {
+		return false;
+	}
+	struct wlr_box output;
+	server_get_output_box(server, &output);
+	int x = (int)lx - 24;
+	if (x + POLLUXDESK_MENU_WIDTH > output.x + output.width - 8) {
+		x = output.x + output.width - POLLUXDESK_MENU_WIDTH - 8;
+	}
+	if (x < output.x + 8) {
+		x = output.x + 8;
+	}
+	int y = box.y + titlebar + 2;
+	if (y + POLLUXDESK_MENU_HEIGHT > output.y + output.height - 8) {
+		y = box.y - POLLUXDESK_MENU_HEIGHT - 2;
+	}
+	if (y < output.y + 2) {
+		y = output.y + 2;
+	}
+	focus_toplevel(toplevel);
+	window_menu_show(server, toplevel, x, y);
+	return true;
+}
+
+static void window_menu_activate(struct polluxdesk_server *server, int item) {
+	struct polluxdesk_toplevel *owner = server->window_menu_owner;
+	window_menu_close(server);
+	if (owner == NULL) {
+		return;
+	}
+	switch (item) {
+	case 0:
+		minimize_toplevel(owner);
+		break;
+	case 1:
+		toggle_maximize(owner);
+		break;
+	case 2:
+		toggle_fullscreen(owner);
+		break;
+	case 3:
+		tile_toplevel(owner, false);
+		break;
+	case 4:
+		tile_toplevel(owner, true);
+		break;
+	case 5:
+		wlr_xdg_toplevel_send_close(owner->xdg_toplevel);
+		break;
+	default:
+		break;
+	}
+}
+
 static void focus_toplevel(struct polluxdesk_toplevel *toplevel) {
 	/* Note: this function only deals with keyboard focus. */
 	if (toplevel == NULL || toplevel->is_desktop || toplevel->is_dock ||
@@ -2016,6 +2420,9 @@ static void focus_toplevel(struct polluxdesk_toplevel *toplevel) {
 		wlr_scene_node_set_enabled(&toplevel->scene_tree->node, true);
 	}
 	struct polluxdesk_server *server = toplevel->server;
+	if (server->window_menu_open && server->window_menu_owner != toplevel) {
+		window_menu_close(server);
+	}
 	struct wlr_seat *seat = server->seat;
 	struct wlr_surface *prev_surface = seat->keyboard_state.focused_surface;
 	struct wlr_surface *surface = toplevel->xdg_toplevel->base->surface;
@@ -2159,6 +2566,10 @@ static bool handle_keybinding(struct polluxdesk_server *server, xkb_keysym_t sym
 		}
 		break;
 	}
+	case XKB_KEY_space:
+		/* Alt+Space is this desktop's Cmd+Space: open/close Spotlight. */
+		spawn_spotlight(server);
+		break;
 	default:
 		return false;
 	}
@@ -2194,30 +2605,32 @@ static void keyboard_handle_key(
 		}
 	}
 
-	/* Launchpad overlay dismissal: Escape closes it while it has keyboard
-	 * focus (no Alt needed). */
-	if (!handled && event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-		struct wlr_surface *focused = seat->keyboard_state.focused_surface;
-		if (focused != NULL) {
-			struct wlr_xdg_toplevel *focused_toplevel =
-				wlr_xdg_toplevel_try_from_wlr_surface(focused);
-			if (focused_toplevel != NULL &&
-					focused_toplevel->base != NULL &&
-					focused_toplevel->base->data != NULL) {
-				struct wlr_scene_tree *content =
-					(struct wlr_scene_tree *)focused_toplevel->base->data;
-				struct polluxdesk_toplevel *toplevel =
-					(struct polluxdesk_toplevel *)content->node.data;
-				if (toplevel != NULL && toplevel->is_overlay) {
-					for (int i = 0; i < nsyms; i++) {
-						if (syms[i] == XKB_KEY_Escape) {
-							wlr_xdg_toplevel_send_close(focused_toplevel);
-							handled = true;
-							break;
-						}
-					}
-				}
+	if (!handled && event->state == WL_KEYBOARD_KEY_STATE_PRESSED &&
+			server->window_menu_open) {
+		for (int i = 0; i < nsyms; i++) {
+			if (syms[i] == XKB_KEY_Escape) {
+				window_menu_close(server);
+				handled = true;
+				break;
 			}
+		}
+	}
+
+	/* Overlay dismissal: Escape closes the Launchpad or Spotlight whether or
+	 * not the keyboard focus happened to land on it (a keyboard that arrived
+	 * after the overlay mapped is exactly the case where it did not). No Alt
+	 * is needed. */
+	if (!handled && event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+		for (int i = 0; i < nsyms; i++) {
+			if (syms[i] != XKB_KEY_Escape) {
+				continue;
+			}
+			struct polluxdesk_toplevel *overlay = server_get_overlay(server);
+			if (overlay != NULL) {
+				wlr_xdg_toplevel_send_close(overlay->xdg_toplevel);
+				handled = true;
+			}
+			break;
 		}
 	}
 
@@ -2233,7 +2646,13 @@ static void keyboard_handle_key(
  * be recomputed when a keyboard goes away as well as when one arrives. */
 static void update_seat_capabilities(struct polluxdesk_server *server) {
 	uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
-	if (!wl_list_empty(&server->keyboards)) {
+	/* In the headless verification mode there is no physical keyboard, and
+	 * wlrctl's virtual one only exists for the instant a command runs. Advertise
+	 * the keyboard from the start so clients create their wl_keyboard before the
+	 * input arrives; a device with no keyboard would otherwise leave every
+	 * client deaf to it. */
+	if (!wl_list_empty(&server->keyboards) ||
+			getenv("POLLUX_VIRTUAL_INPUT") != NULL) {
 		caps |= WL_SEAT_CAPABILITY_KEYBOARD;
 	}
 	wlr_seat_set_capabilities(server->seat, caps);
@@ -2319,6 +2738,38 @@ static void server_new_keyboard(struct polluxdesk_server *server,
 
 	/* And add the keyboard to our list of keyboards */
 	wl_list_insert(&server->keyboards, &keyboard->link);
+
+	/* A keyboard can arrive after the focused window was mapped (a USB
+	 * keyboard, or wlrctl/wtype's short-lived virtual one). focus_toplevel()
+	 * could not send a keyboard-enter event when the window mapped because the
+	 * seat had no keyboard at all, so the window would never receive a single
+	 * key. Give the keyboard to the window that is actually active now -- an
+	 * overlay first, then the last activated window -- rather than trusting
+	 * the stale focused surface, and wlroots sends this keyboard's keymap
+	 * along with the enter event. */
+	struct polluxdesk_toplevel *target = server_get_overlay(server);
+	if (target == NULL) {
+		struct polluxdesk_toplevel *candidate;
+		wl_list_for_each(candidate, &server->toplevels, link) {
+			if (candidate->activated && !candidate->minimized &&
+					!candidate->is_desktop && !candidate->is_dock &&
+					!candidate->is_menu_bar) {
+				target = candidate;
+				break;
+			}
+		}
+	}
+	if (target != NULL) {
+		struct wlr_surface *surface = target->xdg_toplevel->base->surface;
+		if (server->seat->keyboard_state.focused_surface == surface) {
+			wlr_seat_keyboard_notify_enter(server->seat, surface,
+				keyboard->wlr_keyboard->keycodes,
+				keyboard->wlr_keyboard->num_keycodes,
+				&keyboard->wlr_keyboard->modifiers);
+		} else {
+			focus_toplevel(target);
+		}
+	}
 }
 
 static void server_new_pointer(struct polluxdesk_server *server,
@@ -2337,6 +2788,13 @@ static void server_new_pointer(struct polluxdesk_server *server,
 	 *
 	 * A device with no tap support -- a mouse, a trackpoint -- reports zero
 	 * fingers and is left exactly as it was. */
+	if (!wlr_input_device_is_libinput(device)) {
+		/* Nested backend pointers and virtual pointers are not libinput
+		 * devices; asking for the libinput handle would abort inside
+		 * wlroots (assert on the device impl). Just attach them. */
+		wlr_cursor_attach_input_device(server->cursor, device);
+		return;
+	}
 	struct libinput_device *libinput_device = wlr_libinput_get_device_handle(device);
 	if (libinput_device == NULL) {
 		wlr_cursor_attach_input_device(server->cursor, device);
@@ -2379,6 +2837,10 @@ static void server_new_virtual_pointer(struct wl_listener *listener,
 	struct wlr_virtual_pointer_v1_new_pointer_event *event = data;
 	wlr_cursor_attach_input_device(server->cursor,
 		&event->new_pointer->pointer.base);
+	/* A headless backend has no real input, so without this the seat keeps
+	 * advertising zero capabilities and clients never create a wl_pointer
+	 * at all -- wlrctl would move a cursor that no client can see. */
+	update_seat_capabilities(server);
 }
 
 static void server_new_virtual_keyboard(struct wl_listener *listener,
@@ -2392,6 +2854,9 @@ static void server_new_virtual_keyboard(struct wl_listener *listener,
 		wl_container_of(listener, server, new_virtual_keyboard);
 	struct wlr_virtual_keyboard_v1 *virtual_keyboard = data;
 	server_new_keyboard(server, &virtual_keyboard->keyboard.base);
+	/* Same reason as for the virtual pointer: the headless seat has no real
+	 * keyboard, so the new one has to be announced in the capabilities. */
+	update_seat_capabilities(server);
 }
 
 static void server_new_input(struct wl_listener *listener, void *data) {
@@ -2456,6 +2921,18 @@ static void seat_request_set_selection(struct wl_listener *listener, void *data)
 			listener, server, request_set_selection);
 	struct wlr_seat_request_set_selection_event *event = data;
 	wlr_seat_set_selection(server->seat, event->source, event->serial);
+}
+
+static void seat_request_set_primary_selection(struct wl_listener *listener,
+		void *data) {
+	/* Same deal for the PRIMARY selection, the one Unix text selection
+	 * and middle-click paste use. Without a handler here the request is
+	 * dropped and every middle-click paste (wayst, GTK, Qt, ...) does
+	 * nothing, because the compositor never owns a primary selection. */
+	struct polluxdesk_server *server = wl_container_of(
+			listener, server, request_set_primary_selection);
+	struct wlr_seat_request_set_primary_selection_event *event = data;
+	wlr_seat_set_primary_selection(server->seat, event->source, event->serial);
 }
 
 static struct polluxdesk_toplevel *scene_node_get_toplevel(struct wlr_scene_node *node) {
@@ -2968,6 +3445,13 @@ static void process_cursor_motion(struct polluxdesk_server *server, uint32_t tim
 		return;
 	}
 
+	/* The window menu is modal: motion only moves its highlight, it is not
+	 * forwarded to the window underneath. */
+	if (server->window_menu_open) {
+		window_menu_update_hover(server, server->cursor->x, server->cursor->y);
+		return;
+	}
+
 	/* Otherwise, find the toplevel under the pointer and send the event along. */
 	double sx, sy;
 	struct wlr_seat *seat = server->seat;
@@ -3076,6 +3560,11 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 	struct wlr_pointer_button_event *event = data;
 
 	if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
+		/* The window menu swallows the release that belongs to a press it
+		 * already handled, so the client never sees a half-click. */
+		if (server->window_menu_open) {
+			return;
+		}
 		struct polluxdesk_toplevel *maximize_target =
 			server->cursor_mode == POLLUXDESK_CURSOR_MOVE &&
 			server->maximize_preview_active
@@ -3086,6 +3575,60 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 		if (maximize_target != NULL) {
 			toggle_maximize(maximize_target);
 		}
+		return;
+	}
+
+	/* An open window menu is modal: a left click chooses an item (or closes
+	 * it when it lands in the padding), and anything else dismisses it. The
+	 * click is not forwarded. */
+	if (server->window_menu_open) {
+		if (event->button == BTN_LEFT) {
+			window_menu_update_hover(server,
+				server->cursor->x, server->cursor->y);
+			const int item = server->window_menu_hover;
+			if (item >= 0) {
+				window_menu_activate(server, item);
+			} else {
+				window_menu_close(server);
+			}
+		} else {
+			window_menu_close(server);
+		}
+		return;
+	}
+
+	/* A press outside an open overlay (Launchpad / Spotlight) dismisses it,
+	 * then the press continues to whatever it landed on. Clicking an app
+	 * already closes it through focus_toplevel(), but the desktop wallpaper
+	 * and the dock never take focus -- without this, an overlay opened over
+	 * them would stay up until Escape. */
+	struct polluxdesk_toplevel *open_overlay = server_get_overlay(server);
+	if (open_overlay != NULL) {
+		struct wlr_box overlay_box;
+		toplevel_visible_box(open_overlay, &overlay_box);
+		const bool inside_overlay =
+			server->cursor->x >= overlay_box.x &&
+			server->cursor->x < overlay_box.x + overlay_box.width &&
+			server->cursor->y >= overlay_box.y &&
+			server->cursor->y < overlay_box.y + overlay_box.height;
+		if (!inside_overlay) {
+			wlr_xdg_toplevel_send_close(open_overlay->xdg_toplevel);
+		}
+	}
+
+	if (event->button == BTN_RIGHT) {
+		double sx, sy;
+		struct wlr_scene_node *node = NULL;
+		struct polluxdesk_toplevel *toplevel = desktop_toplevel_at(server,
+			server->cursor->x, server->cursor->y, NULL, &sx, &sy, &node);
+		if (window_menu_open_at(server, toplevel,
+				server->cursor->x, server->cursor->y)) {
+			return;
+		}
+		/* Not a title bar: the right-click belongs to the client (or the
+		 * desktop/dock shell's own context menu). */
+		wlr_seat_pointer_notify_button(server->seat,
+			event->time_msec, event->button, event->state);
 		return;
 	}
 
@@ -3540,6 +4083,10 @@ static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
 static void xdg_toplevel_unmap(struct wl_listener *listener, void *data) {
 	/* Called when the surface is unmapped, and should no longer be shown. */
 	struct polluxdesk_toplevel *toplevel = wl_container_of(listener, toplevel, unmap);
+	if (toplevel->server->window_menu_open &&
+			toplevel->server->window_menu_owner == toplevel) {
+		window_menu_close(toplevel->server);
+	}
 	if (toplevel->server->hovered_titlebar_toplevel == toplevel) {
 		server_set_titlebar_button_hover(toplevel->server, NULL, -1);
 	}
@@ -3658,6 +4205,10 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 static void xdg_toplevel_destroy(struct wl_listener *listener, void *data) {
 	/* Called when the xdg_toplevel is destroyed. */
 	struct polluxdesk_toplevel *toplevel = wl_container_of(listener, toplevel, destroy);
+	if (toplevel->server->window_menu_open &&
+			toplevel->server->window_menu_owner == toplevel) {
+		window_menu_close(toplevel->server);
+	}
 	if (toplevel->server->hovered_titlebar_toplevel == toplevel) {
 		server_set_titlebar_button_hover(toplevel->server, NULL, -1);
 	}
@@ -3944,7 +4495,24 @@ int main(int argc, char *argv[]) {
 	wlr_log_init(WLR_DEBUG, NULL);
 	desktop_ready_marker_set(false);
 	signal(SIGUSR1, settings_signal_handler);
+	/* Alt+Space spawns Spotlight and the startup command is forked too; no
+	 * child is ever waited on, so without this every invocation leaves a
+	 * zombie behind. */
+	signal(SIGCHLD, SIG_IGN);
 	char *startup_cmd = NULL;
+
+	/* The session scripts start the compositor by absolute path; remember its
+	 * directory so Alt+Space can find polluxdesk_spotlight beside it. */
+	{
+		char resolved[1024];
+		if (realpath(argv[0], resolved) != NULL) {
+			char *slash = strrchr(resolved, '/');
+			if (slash != NULL) {
+				*slash = '\0';
+				snprintf(g_bindir, sizeof(g_bindir), "%s", resolved);
+			}
+		}
+	}
 
 	int c;
 	while ((c = getopt(argc, argv, "s:h")) != -1) {
@@ -4010,6 +4578,10 @@ int main(int argc, char *argv[]) {
 	wlr_compositor_create(server.wl_display, 5, server.renderer);
 	wlr_subcompositor_create(server.wl_display);
 	wlr_data_device_manager_create(server.wl_display);
+	/* PRIMARY selection is a separate protocol: exposing it is what makes
+	 * select-then-middle-click paste work, and what lets terminals such as
+	 * wayst publish the mouse selection when the window loses focus. */
+	wlr_primary_selection_v1_device_manager_create(server.wl_display);
 
 	/* Creates an output layout, which a wlroots utility for working with an
 	 * arrangement of screens in a physical layout. */
@@ -4125,6 +4697,7 @@ int main(int argc, char *argv[]) {
 	 * any connected client could move the pointer and click on its own.
 	 */
 	if (getenv("POLLUX_VIRTUAL_INPUT") != NULL) {
+		update_seat_capabilities(&server);
 		server.virtual_pointer_mgr =
 			wlr_virtual_pointer_manager_v1_create(server.wl_display);
 		server.new_virtual_pointer.notify = server_new_virtual_pointer;
@@ -4147,6 +4720,10 @@ int main(int argc, char *argv[]) {
 	server.request_set_selection.notify = seat_request_set_selection;
 	wl_signal_add(&server.seat->events.request_set_selection,
 			&server.request_set_selection);
+	server.request_set_primary_selection.notify =
+		seat_request_set_primary_selection;
+	wl_signal_add(&server.seat->events.request_set_primary_selection,
+			&server.request_set_primary_selection);
 
 	/* Add a Unix socket to the Wayland display. */
 	const char *socket = wl_display_add_socket_auto(server.wl_display);
@@ -4162,6 +4739,7 @@ int main(int argc, char *argv[]) {
 		wl_display_destroy(server.wl_display);
 		return 1;
 	}
+
 
 	/* Set the WAYLAND_DISPLAY environment variable to our socket and run the
 	 * startup command if requested. */
@@ -4224,6 +4802,7 @@ int main(int argc, char *argv[]) {
 	wl_list_remove(&server.request_cursor.link);
 	wl_list_remove(&server.pointer_focus_change.link);
 	wl_list_remove(&server.request_set_selection.link);
+	wl_list_remove(&server.request_set_primary_selection.link);
 
 	wl_list_remove(&server.new_output.link);
 

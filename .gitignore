@@ -3,3 +3,6 @@ build/
 *.iso
 .DS_Store
 tmp/
+
+# wayst build artifact
+userland/wayst/wayst

@@ -1,5 +1,6 @@
 #include "LaunchPadForm.h"
 #include "PolluxPaths.h"
+#include "PolluxSettings.h"
 
 #include <cstdio>
 #include <cstring>
@@ -222,6 +223,7 @@ void LaunchPadForm::GetCreateWindowAttributes(ui::WindowCreateAttributes& attrs)
 void LaunchPadForm::OnInitWindow()
 {
     SetShadowAttached(false);
+    pollux::ApplySavedTimezone();
     BuildUi();
     BaseClass::OnInitWindow();
 
@@ -334,20 +336,25 @@ void LaunchPadForm::ScanDesktopApps(std::vector<DesktopApp>& apps)
     // Keep the native settings application and the activity monitor visible in
     // the launcher on a fresh system.
     if (home != nullptr) {
-        U8String settingsExec = U8String("\"") + home +
-            "\"" POLLUX_BIN "/polluxdesk_settings\"";
+        U8String settingsExec = U8String("\"") + POLLUX_BIN +
+            "/polluxdesk_settings\"";
         apps.push_back({ "屏幕与外观", settingsExec,
                          "polluxdesk/icons/settings.svg" });
 
-        U8String activityExec = U8String("\"") + home +
-            "\"" POLLUX_BIN "/polluxdesk_activity\"";
+        U8String activityExec = U8String("\"") + POLLUX_BIN +
+            "/polluxdesk_activity\"";
         apps.push_back({ "活动监视器", activityExec,
                          "polluxdesk/icons/activity.svg" });
 
-        U8String wifiExec = U8String("\"") + home +
-            "\"" POLLUX_BIN "/polluxdesk_wifi\"";
+        U8String wifiExec = U8String("\"") + POLLUX_BIN +
+            "/polluxdesk_wifi\"";
         apps.push_back({ "Wi-Fi", wifiExec,
                          "polluxdesk/icons/wifi.svg" });
+
+        U8String disksExec = U8String("\"") + POLLUX_BIN +
+                             "/polluxdesk_disks\"";
+        apps.push_back({ "磁盘管理器", disksExec,
+                         "public/filesystem/drive-harddisk.svg" });
     }
     std::sort(apps.begin(), apps.end(),
               [](const DesktopApp& a, const DesktopApp& b) {

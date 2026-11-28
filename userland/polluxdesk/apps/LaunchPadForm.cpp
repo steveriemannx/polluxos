@@ -1,5 +1,6 @@
 #include "LaunchPadForm.h"
 #include "PolluxPaths.h"
+#include "PolluxSettings.h"
 
 #include <cstdio>
 #include <cstring>
@@ -221,6 +222,7 @@ void LaunchPadForm::GetCreateWindowAttributes(ui::WindowCreateAttributes& attrs)
 void LaunchPadForm::OnInitWindow()
 {
     SetShadowAttached(false);
+    pollux::ApplySavedTimezone();
     BuildUi();
     BaseClass::OnInitWindow();
 
@@ -344,6 +346,11 @@ void LaunchPadForm::ScanDesktopApps(std::vector<DesktopApp>& apps)
         U8String wifiExec = U8String("\"") + POLLUX_BIN +
             "/polluxdesk_wifi\"";
         apps.push_back({ "Wi-Fi", wifiExec, "polluxdesk/icons/wifi.svg" });
+
+        U8String disksExec = U8String("\"") + POLLUX_BIN +
+                             "/polluxdesk_disks\"";
+        apps.push_back({ "磁盘管理器", disksExec,
+                         "public/filesystem/drive-harddisk.svg" });
     }
     std::sort(apps.begin(), apps.end(),
               [](const DesktopApp& a, const DesktopApp& b) {

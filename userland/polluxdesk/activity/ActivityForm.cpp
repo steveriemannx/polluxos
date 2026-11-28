@@ -100,6 +100,7 @@ void ActivityForm::GetCreateWindowAttributes(ui::WindowCreateAttributes& attrs)
 void ActivityForm::OnInitWindow()
 {
     SetShadowAttached(false);
+    pollux::ApplySavedTimezone();
 
     m_settings = pollux::Load();
     m_settingsMtime = pollux::MtimeNs(pollux::ConfigPath());

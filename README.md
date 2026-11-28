@@ -9,6 +9,41 @@ The goal is a dd-able UEFI image: write `build/polluxos.img` to a USB stick or
 disk and boot straight into the polluxdesk desktop shell (taskbar, launcher,
 dui + Skia rendering).
 
+## Desktop features
+
+The desktop session is the small wlroots compositor in
+`userland/polluxdesk/compositor` plus dui clients (`polluxdesk` shell,
+`polluxdesk_spotlight`, files, settings, activity, Wi-Fi). It deliberately
+follows macOS:
+
+- **Menu bar** with working app menus (文件 / 编辑 / 显示 / 前往 / 窗口 / 帮助),
+  status items, Control Centre, and a live clock.
+- **Notification Centre / calendar**: clicking the clock opens the selected
+  date, a month grid with working month arrows and a *today* button, and the
+  (currently empty) notification list.
+- **Spotlight**: `Alt+Space` or the menu-bar magnifier opens a search overlay
+  for installed applications, system actions, and files under `$HOME`.
+  Up/Down selects, `Enter` opens, `Esc` or a click outside dismisses it.
+- **Control Centre** (top-right): light/dark/auto appearance, wallpaper,
+  volume, screenshot and Spotlight shortcuts, Wi-Fi and battery status.
+- **Screenshots**: *文件 → 截屏* or the Control Centre button; full-screen via
+  `grim`, region via `grim -g "$(slurp)"`. Files are saved to `~/Desktop` with
+  a Finder-style name, followed by a notification toast.
+- **Dock**: pinned apps, running-app indicators, minimized-window thumbnails,
+  and a trash can whose right-click menu offers *open* and a confirmed
+  *empty trash*. The clicked icon gives one short bounce when an app is first
+  launched, and not at all once its black running dot is showing -- just like
+  the macOS Dock. The icons keep their size.
+- **Window menu**: right-click any compositor-drawn title bar for minimize,
+  zoom, fullscreen, left/right half-screen and close. The menu is drawn by the
+  compositor, so it also works over client content.
+- **About PolluxOS** (Apple-menu slot) and a keyboard-shortcuts panel, both
+  drawn by the shell instead of a terminal.
+- **Disk manager**: a Disk Utility-shaped window listing every disk and
+  partition, a to-scale capacity map with the free space included, per-volume
+  usage, and mount/unmount of the selected partition (`磁盘管理器` in the menu
+  and Launchpad).
+
 ## Layout
 
 | Path | Purpose | Build system |
@@ -17,9 +52,9 @@ dui + Skia rendering).
 | `config/` | KERNCONF / src.conf / make.conf / rc.conf (build & runtime config) | — |
 | `patches/` | Patches against base (git format-patch) | — |
 | `userland/dui/` | dui library (submodule, Wayland backend) | CMake |
-| `userland/polluxdesk/` | Desktop shell (taskbar/launcher, drawn by dui) | CMake |
+| `userland/polluxdesk/` | Desktop session: wlroots compositor, dui shell, Spotlight, and apps | CMake |
 | `overlay/` | Files copied verbatim into the rootfs | — |
-| `scripts/` | fetch / apply-patches / build / mkimage / run-qemu / setup-build-host | — |
+| `scripts/` | fetch / apply-patches / build / mkimage / run-qemu / setup-build-host / enable-time-service | — |
 
 ## Development loop
 

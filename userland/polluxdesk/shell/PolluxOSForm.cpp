@@ -3,6 +3,7 @@
 #include "WifiData.h"
 
 #include <algorithm>
+#include <cmath>
 #include <ctime>
 #include <cstdio>
 #include <cstring>
@@ -144,9 +145,9 @@ static U8String MarginH(int px)
 // rendered grayed-out like their macOS counterparts; separators are hairlines.
 // ---------------------------------------------------------------------------
 const PolluxOSForm::MenuItem PolluxOSForm::kAppMenu[] = {
-    { "关于 PolluxOS",  "wayst -e sh -c 'echo \"PolluxOS (dui shell + wlroots compositor)\"; echo \"FreeBSD / Wayland / macOS style\"; read _'", false, true },
+    { "关于 PolluxOS",  "--about", false, true },
     { "系统设置",       "\"$HOME/projects-main/polluxos/build/polluxdesk/bin/polluxdesk_settings\"", false, true },
-    { "键盘快捷键",     nullptr, false, false },
+    { "键盘快捷键",     "--shortcuts", false, true },
     { nullptr,          nullptr, true, false },
     { "锁定屏幕",       nullptr, false, false },
     { "退出登录",       "--logout", false, true },
@@ -158,8 +159,12 @@ const PolluxOSForm::MenuItem PolluxOSForm::kFileMenu[] = {
     { "新建终端",       "wayst", false, true },
     { "新建编辑器",     "wayst -e vim", false, true },
     { "文件管理器",     "\"$HOME/projects-main/polluxos/build/polluxdesk/bin/polluxdesk_files\" 2>/dev/null || wayst -e sh -c 'echo 未安装 polluxdesk_files; read _'", false, true },
+    { "磁盘管理器",       "\"" POLLUX_BIN "/polluxdesk_disks\" 2>/dev/null || wayst -e sh -c 'echo 未安装 polluxdesk_disks; read _'", false, true },
     { "主目录",         "wayst -e sh -c 'cd \"$HOME\" && exec bash'", false, true },
     { "项目目录",       "wayst -e sh -c 'cd \"$HOME/projects-main/polluxos\" && exec bash'", false, true },
+    { nullptr,          nullptr, true, false },
+    { "截屏（全屏）",   "--screenshot-full", false, true },
+    { "截屏（区域）",   "--screenshot-region", false, true },
     { nullptr,          nullptr, true, false },
     { "关闭窗口",       nullptr, false, false },
 };
@@ -212,9 +217,13 @@ const int PolluxOSForm::kMenuBarMenuCounts[] = {
 };
 
 const PolluxOSForm::MenuItem PolluxOSForm::kQuickMenu[] = {
+    { "聚焦搜索",       "--spotlight", false, true },
+    { nullptr,          nullptr, true, false },
     { "新建终端",       "wayst", false, true },
     { "应用菜单",       "wayst -e sh -c 'ls /usr/local/share/applications \"$HOME/.local/share/applications\" 2>/dev/null | sed s/.desktop// | head -40; read _'", false, true },
     { "系统设置",       "\"$HOME/projects-main/polluxos/build/polluxdesk/bin/polluxdesk_settings\"", false, true },
+    { nullptr,          nullptr, true, false },
+    { "截屏（区域）",   "--screenshot-region", false, true },
     { nullptr,          nullptr, true, false },
     { "退出登录",       "--logout", false, true },
 };
@@ -250,6 +259,7 @@ const RunningIcon kRunningIcons[] = {
     { "polluxdesk_activity", "polluxdesk/icons/activity.svg", "#FF8E7CC3", "#FF5F4B8B" },
     { "polluxdesk_settings", "polluxdesk/icons/settings.svg", "#FF9AA4B0", "#FF6B7580" },
     { "polluxdesk_files",    "polluxdesk/icons/files.svg",    "#FFF0A35C", "#FFC97A2B" },
+    { "polluxdesk_disks",    "public/filesystem/drive-harddisk.svg", "#FF5AA9E6", "#FF2F6FAB" },
     { "polluxdesk_apps",     "polluxdesk/icons/apps.svg",     "#FF8E7CC3", "#FF5F4B8B" },
     { "wayst",               "polluxdesk/icons/terminal.svg", "#FF4C9FDB", "#FF2E6FA3" },
     { "vim",                 "polluxdesk/icons/editor.svg",   "#FF7FB069", "#FF4E7A3F" },
@@ -273,6 +283,7 @@ PolluxOSForm::~PolluxOSForm()
         ui::GlobalManager::Instance().Timer().RemoveTimer(m_clockTimerId);
         m_clockTimerId = 0;
     }
+    StopDockAnimationTimer();
 }
 
 U8String PolluxOSForm::GetSkinFolder()
@@ -332,14 +343,21 @@ void PolluxOSForm::UpdateDockHitArea()
     }
     const int iconPx = pollux::DockIconPx(m_settings);
     const int cornerRadius = iconPx * 18 / 56;
-    if (m_dockHitAreaValid && rc.left == m_dockHitArea.left &&
-            rc.top == m_dockHitArea.top && rc.right == m_dockHitArea.right &&
-            rc.bottom == m_dockHitArea.bottom &&
+    // The client box carries transparent bounce headroom above the bar; the
+    // compositor's glass plate and input region cover only the bottom band.
+    ui::UiRect bar = rc;
+    bar.top = rc.bottom - (iconPx + 12);
+    if (bar.top < rc.top) {
+        bar.top = rc.top;
+    }
+    if (m_dockHitAreaValid && bar.left == m_dockHitArea.left &&
+            bar.top == m_dockHitArea.top && bar.right == m_dockHitArea.right &&
+            bar.bottom == m_dockHitArea.bottom &&
             cornerRadius == m_dockHitRadius) {
         // The layout may have repositioned floating run indicators without
         // changing the dock's outer rectangle; align them below each icon too.
     } else {
-        m_dockHitArea = rc;
+        m_dockHitArea = bar;
         m_dockHitRadius = cornerRadius;
         m_dockHitAreaValid = true;
         SetDockCompositorTitle();
@@ -361,6 +379,121 @@ void PolluxOSForm::UpdateDockHitArea()
             dot->SetPos(ui::UiRect(x, y, x + dotSize, y + dotSize));
         }
     }
+}
+
+// Defined with the rest of the drawing helpers further down; the dock
+// animation below runs before that definition and needs it.
+static void SetRadius(ui::Control* pControl, int radius, bool interactive);
+
+// ---------------------------------------------------------------------------
+// Dock launch bounce
+//
+// macOS bounces the icon that was just clicked. The dock reserves a strip of
+// transparent headroom above its glass plate so the icon can hop above the
+// bar without being clipped; the bar, the icons and the layout never change
+// size. A short 60 Hz timer moves only the clicked tile's wrapper and stops
+// as soon as the hop is over.
+// ---------------------------------------------------------------------------
+void PolluxOSForm::StopDockAnimationTimer()
+{
+    if (m_dockAnimTimerId > 0) {
+        ui::GlobalManager::Instance().Timer().RemoveTimer(m_dockAnimTimerId);
+        m_dockAnimTimerId = 0;
+    }
+    m_dockAnimating = false;
+}
+
+void PolluxOSForm::StartDockAnimation()
+{
+    if (m_dockAnimating) {
+        return;
+    }
+    m_dockAnimating = true;
+    if (m_dockAnimTimerId == 0) {
+        constexpr int32_t kRepeatForSession = 0x7FFFFFFF;
+        m_dockAnimTimerId = ui::GlobalManager::Instance().Timer().AddTimer(
+            GetWeakFlag(), [this]() { UpdateDockAnimation(); }, 16,
+            kRepeatForSession);
+    }
+}
+
+void PolluxOSForm::StartDockBounce(int index)
+{
+    if (!m_dockOverlay || index < 0 ||
+            index >= static_cast<int>(m_dockItems.size())) {
+        return;
+    }
+    DockItem& requested = m_dockItems[index];
+    const bool running = requested.exe != nullptr &&
+                         requested.exe[0] != '\0' &&
+                         IsAppRunning(requested.exe);
+    if (!requested.bounce || running) {
+        // Already running: its black indicator dot is showing, so focus the
+        // app instead of bouncing it again.
+        return;
+    }
+    ui::Control* wrapper = m_dockItems[index].wrapper;
+    if (wrapper == nullptr) {
+        return;
+    }
+
+    // A second click retargets the bounce. Put the previously bouncing tile
+    // back before forgetting its base rect, or it would stay stuck in the air.
+    if (m_dockBounceIndex >= 0 &&
+            m_dockBounceIndex < static_cast<int>(m_dockItems.size()) &&
+            !m_dockBounceBase.IsEmpty()) {
+        ui::Control* previous = m_dockItems[m_dockBounceIndex].wrapper;
+        if (previous != nullptr) {
+            previous->SetPos(m_dockBounceBase);
+        }
+    }
+    StopDockAnimationTimer();
+    m_dockBounceIndex = index;
+    m_dockBounceTicks = 0;
+    m_dockBounceTotal = 50;          // ~0.8 s at 16 ms per frame -- one quick hop
+    m_dockBounceBase = wrapper->GetRect();
+    if (m_dockBounceBase.IsEmpty()) {
+        m_dockBounceIndex = -1;
+        return;
+    }
+    StartDockAnimation();
+}
+
+void PolluxOSForm::UpdateDockAnimation()
+{
+    if (!m_dockAnimating) {
+        return;
+    }
+    if (m_dockBounceIndex < 0 ||
+            m_dockBounceIndex >= static_cast<int>(m_dockItems.size())) {
+        m_dockAnimating = false;
+        return;
+    }
+
+    DockItem& item = m_dockItems[m_dockBounceIndex];
+    if (item.wrapper == nullptr) {
+        m_dockAnimating = false;
+        return;
+    }
+
+    if (m_dockBounceTicks >= m_dockBounceTotal) {
+        // Put the tile back exactly where the layout put it.
+        item.wrapper->SetPos(m_dockBounceBase);
+        m_dockBounceIndex = -1;
+        m_dockAnimating = false;
+        return;
+    }
+
+    const float progress = static_cast<float>(m_dockBounceTicks) /
+                           static_cast<float>(m_dockBounceTotal);
+    // One short hop up and back down: just enough for the icon to clear the
+    // glass plate by a few pixels, not a full-height jump.
+    const float lift = std::sin(progress * 3.14159265f) * 12.0f;
+    ui::UiRect rc = m_dockBounceBase;
+    rc.top -= static_cast<int>(lift);
+    rc.bottom -= static_cast<int>(lift);
+    item.wrapper->SetPos(rc);
+    ++m_dockBounceTicks;
 }
 
 void PolluxOSForm::RequestRestoreWindow(unsigned long id)
@@ -405,6 +538,7 @@ void PolluxOSForm::OnInitWindow()
         pollux::Run(thumbClean.c_str());
     }
     m_settings = pollux::Load();
+    pollux::ApplyTimezone(m_settings.timezone);
     m_settingsMtime = pollux::MtimeNs(pollux::ConfigPath());
     ApplyAppearance();
     BuildUi();
@@ -504,6 +638,7 @@ void PolluxOSForm::HideMenuPanel()
 {
     // Any menu interaction replaces the Launchpad overlay as well.
     HideAppPanel();
+    m_toastTicks = 0;   // a toast that is being replaced stops its countdown
     if (m_pMenuPanel != nullptr) {
         // Capture the panel rect before hiding it. On the Wayland backend,
         // simply SetVisible(false) may not damage the previously painted
@@ -576,7 +711,7 @@ void PolluxOSForm::ShowMenuPanel(const MenuItem* items, int count, int x, int y)
 
         panelHeight += kItemHeight;
         ui::Button* pItem = new ui::Button(this);
-        pItem->SetText(U8String(entry.text));
+        pItem->SetText(U8String(pollux::T(entry.text)));
         pItem->SetAttribute("font", "system_14");
         pItem->SetAttribute("text_align", "left,vcenter");
         pItem->SetAttribute("text_padding", "10,0,10,0");
@@ -605,7 +740,7 @@ void PolluxOSForm::ShowMenuPanel(const MenuItem* items, int count, int x, int y)
         pItem->AttachClick([this, cmd](const ui::EventArgs& /*args*/) {
             HideMenuPanel();
             if (cmd != nullptr && cmd[0] != '\0') {
-                LaunchApp(cmd);
+                RunMenuCommand(cmd);
             }
             return true;
         });
@@ -836,11 +971,36 @@ void PolluxOSForm::PollSettings()
         return;
     }
     m_settingsMtime = mtime;
+    const pollux::Settings before = m_settings;
     m_settings = pollux::Load();
+    // A new zone applies to the clock immediately: this process is the one
+    // that draws both the menu-bar clock and the desktop date.
+    pollux::ApplyTimezone(m_settings.timezone);
     ApplyAppearance();
-    // Appearance is baked into the controls as they are built, so there is
-    // nothing to restyle -- the tree has to be built again.
-    m_uiDirty = true;
+    // Appearance is baked into the controls as they are built, so a change to
+    // one of those keys has to rebuild the tree.  A zone change does not:
+    // the clock labels pick it up on their own tick, and rebuilding the whole
+    // shell for it would flash the desktop every time a timezone button is
+    // pressed in Settings.
+    if (before.inputSource != m_settings.inputSource) {
+        // Ctrl+Space in any window writes the same key; pick it up here
+        // without rebuilding the menu bar for it.
+        UpdateInputButton();
+    }
+    if (before.language != m_settings.language) {
+        // The labels were translated when the tree was built, so a language
+        // change is one of the things that needs a rebuild.
+        pollux::ApplyLanguage();
+        m_uiDirty = true;
+    }
+    if (before.appearance   != m_settings.appearance ||
+        before.accent       != m_settings.accent ||
+        before.dockPosition != m_settings.dockPosition ||
+        before.dockIconPx   != m_settings.dockIconPx ||
+        m_settings.appearance == "auto") {
+        // "auto" also depends on the local hour, which a zone change moves.
+        m_uiDirty = true;
+    }
 }
 
 void PolluxOSForm::RebuildUi()
@@ -852,14 +1012,24 @@ void PolluxOSForm::RebuildUi()
     // ones BuildUi() and BuildDock() recreate are reassigned there.
     m_pMenuPanel = nullptr;
     m_pDockBar = nullptr;
+    StopDockAnimationTimer();
+    m_dockItems.clear();
+    m_dockBounceIndex = -1;
+    m_dockBounceBase = ui::UiRect();
+    m_dockBounceTicks = 0;
+    m_dockAnimating = false;
     m_dockHitAreaValid = false;
     m_pAppButton = nullptr;
     for (int i = 0; i < kMenuButtonCount; ++i) {
         m_menuButtons[i] = nullptr;
     }
-    m_pClockLabel = nullptr;
+    m_pClockButton = nullptr;
+    m_pInputButton = nullptr;
     m_pDesktopClockLabel = nullptr;
     m_pDesktopDateLabel = nullptr;
+    m_pCalendarHeading = nullptr;
+    m_pCalendarMonth = nullptr;
+    m_calendarDays.clear();
     m_dockDots.clear();
     m_dockDotAnchors.clear();
     m_minimizedSlots.clear();
@@ -923,7 +1093,7 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
     // 文件 / 编辑 / 显示 / 前往 / 窗口 / 帮助.
     for (int mi = 0; mi < kMenuButtonCount; ++mi) {
         ui::Button* pBtn = new ui::Button(this);
-        pBtn->SetText(kMenuButtonText[mi]);
+        pBtn->SetText(U8String(pollux::T(kMenuButtonText[mi].c_str())));
         pBtn->SetAttribute("font", "system_14");
         pBtn->SetStateTextColor(ui::kControlStateNormal, g_pal.textDark);
         pBtn->SetAttribute("text_align", "hcenter,vcenter");
@@ -967,6 +1137,10 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
         ui::Button* pButton = new ui::Button(this);
         pButton->SetAttribute("width", Num(buttonWidth));
         pButton->SetAttribute("height", "24");
+        // 24px tall in a 30px bar: without the 3px top/bottom margin the
+        // HBox top-aligns the glyph and the whole status cluster sits three
+        // pixels above the text items next to it.
+        pButton->SetAttribute("margin", "0,3,0,3");
         pButton->SetAttribute("cursor_type", "hand");
         pButton->SetBkImage(U8String("file='polluxdesk/icons/status_") + glyph +
                             "_" + g_pal.glyphVariant +
@@ -1016,21 +1190,48 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
     m_pBatteryLabel->SetAttribute("text_align", "hcenter,vcenter");
     m_pBatteryLabel->SetAttribute("width", "42");
     m_pBatteryLabel->SetAttribute("height", "24");
+    m_pBatteryLabel->SetAttribute("margin", "0,3,0,3");
     m_pBatteryLabel->SetText("--%");
     m_pBatteryLabel->SetMouseEnabled(false);
     pTopBar->AddItem(m_pBatteryLabel);
 
-    // Not a Spotlight field: the desktop shell never takes keyboard focus --
-    // the compositor skips it deliberately so that clicking the wallpaper
-    // does not steal the keyboard from the window in front -- so there is
-    // nothing here that could receive typing. It opens the app grid instead.
+    // The magnifier is Spotlight, not the Launchpad: macOS keeps the two
+    // separate, and the app grid already has its own Dock tile. Spotlight is
+    // its own window because the shell never receives the keyboard.
     ui::Button* pSearch = AddStatusGlyph("search", 38, 30);
-    pSearch->SetToolTipText("打开启动台");
+    pSearch->SetToolTipText("聚焦搜索（Alt+Space）");
     pSearch->AttachClick([this](const ui::EventArgs&) {
         HideMenuPanel();
-        ShowLaunchPad();
+        LaunchApp("\"" POLLUX_BIN "/polluxdesk_spotlight\"");
         return true;
     });
+
+    // Input source, where macOS keeps it: a small 拼 / A indicator that opens
+    // the list of input sources.  Ctrl+Space switches from inside any
+    // PolluxOS text field; this button writes the same settings.conf key, so
+    // the two always agree.
+    ui::Button* pInput = new ui::Button(this);
+    m_pInputButton = pInput;
+    pInput->SetAttribute("font", "system_bold_14");
+    pInput->SetAttribute("text_align", "hcenter,vcenter");
+    pInput->SetAttribute("height", "24");
+    pInput->SetAttribute("width", "34");
+    pInput->SetAttribute("margin", "2,3,2,3");
+    pInput->SetStateColor(ui::kControlStateNormal, g_pal.transparent);
+    pInput->SetStateColor(ui::kControlStateHot, g_pal.barHot);
+    pInput->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(5, 5), false);
+    pInput->SetStateColorRound(ui::kControlStateHot, ui::UiSize(5, 5), false);
+    pInput->SetAttribute("border_round", "5,5");
+    pInput->SetAttribute("cursor_type", "hand");
+    pInput->SetToolTipText("输入源");
+    pInput->AttachClick([this, pInput](const ui::EventArgs&) {
+        const ui::UiRect rc = pInput->GetRect();
+        HideMenuPanel();
+        ShowInputPanel(rc.right - 230, rc.bottom + 4);
+        return true;
+    });
+    pTopBar->AddItem(pInput);
+    UpdateInputButton();
 
     ui::Button* controlCenter = new ui::Button(this);
     controlCenter->SetAttribute("height", "24");
@@ -1055,17 +1256,30 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
     });
     pTopBar->AddItem(controlCenter);
 
-    // The clock is last, at the very right edge, as on macOS.
-    m_pClockLabel = new ui::Label(this);
-    m_pClockLabel->SetAttribute("font", "system_14");
-    m_pClockLabel->SetStateTextColor(ui::kControlStateNormal, g_pal.textDark);
-    m_pClockLabel->SetAttribute("text_align", "hcenter,vcenter");
-    m_pClockLabel->SetAttribute("width", "200");
-    m_pClockLabel->SetAttribute("height", "24");
-    m_pClockLabel->SetAttribute("margin", "0,3,0,3");
-    m_pClockLabel->SetText("--月--日 周- --:--");
-    m_pClockLabel->SetMouseEnabled(false);
-    pTopBar->AddItem(m_pClockLabel);
+    // The clock is last, at the very right edge, as on macOS -- and it is a
+    // button, because clicking it opens Notification Centre there too.
+    ui::Button* pClock = new ui::Button(this);
+    m_pClockButton = pClock;
+    pClock->SetAttribute("font", "system_14");
+    pClock->SetStateTextColor(ui::kControlStateNormal, g_pal.textDark);
+    pClock->SetStateTextColor(ui::kControlStateHot, g_pal.textDark);
+    pClock->SetAttribute("text_align", "hcenter,vcenter");
+    pClock->SetAttribute("width", "200");
+    pClock->SetAttribute("height", "24");
+    pClock->SetAttribute("margin", "0,3,0,3");
+    pClock->SetText("--月--日 周- --:--");
+    pClock->SetAttribute("cursor_type", "hand");
+    pClock->SetStateColor(ui::kControlStateNormal, g_pal.transparent);
+    pClock->SetStateColor(ui::kControlStateHot, g_pal.barHot);
+    pClock->SetStateColor(ui::kControlStatePushed, g_pal.barHot);
+    pClock->SetAttribute("border_round", "5,5");
+    pClock->AttachClick([this, pClock](const ui::EventArgs&) {
+        const ui::UiRect rc = pClock->GetRect();
+        HideMenuPanel();
+        ShowClockPanel(rc.right - 340, rc.bottom + 4);
+        return true;
+    });
+    pTopBar->AddItem(pClock);
 }
 
 void PolluxOSForm::BuildDesktopArea(ui::VBox* pRoot)
@@ -1472,7 +1686,7 @@ static ui::Label* AddPopoverText(ui::Window* pWindow, ui::VBox* pPanel,
                                  const U8String& font)
 {
     ui::Label* pLabel = new ui::Label(pWindow);
-    pLabel->SetText(text);
+    pLabel->SetText(U8String(pollux::T(text.c_str())));
     pLabel->SetAttribute("font", font);
     pLabel->SetStateTextColor(ui::kControlStateNormal, colour);
     pLabel->SetAttribute("text_align", "left,vcenter");
@@ -1679,6 +1893,67 @@ void PolluxOSForm::ShowVolumePanel(int x, int y)
     });
 }
 
+void PolluxOSForm::UpdateInputButton()
+{
+    if (m_pInputButton == nullptr) {
+        return;
+    }
+    const bool pinyin = pollux::EffectiveInputSource() == "pinyin";
+    const U8String label = pinyin ? U8String("拼") : U8String("A");
+    if (m_pInputButton->GetText() != label) {
+        m_pInputButton->SetText(label);
+        m_pInputButton->SetStateTextColor(ui::kControlStateNormal,
+                                          g_pal.textDark);
+        m_pInputButton->SetStateTextColor(ui::kControlStateHot,
+                                          g_pal.textDark);
+    }
+}
+
+void PolluxOSForm::ShowInputPanel(int x, int y)
+{
+    ShowPopover(x, y, 230, [this](ui::VBox* pPanel) -> int {
+        int h = kPopoverPad * 2;
+        AddPopoverText(this, pPanel, "输入源", g_pal.textHint, "system_12");
+        h += kPopoverRowH;
+
+        const std::string current = pollux::EffectiveInputSource();
+        struct SourceRow { const char* label; const char* code; };
+        const SourceRow rows[] = {
+            { "English (ABC)", "en" },
+            { "简体中文 · 拼音", "pinyin" },
+        };
+        for (const SourceRow& row : rows) {
+            const std::string code = row.code;
+            const bool selected = current == code;
+            ui::Button* pItem = new ui::Button(this);
+            pItem->SetText(U8String(selected ? "\xE2\x9C\x93  " : "     ") +
+                           U8String(row.label));
+            pItem->SetAttribute("font", "system_14");
+            pItem->SetAttribute("text_align", "left,vcenter");
+            pItem->SetAttribute("text_padding", "8,0,8,0");
+            pItem->SetAttribute("height", Num(kPopoverRowH));
+            pItem->SetAttribute("width", "stretch");
+            pItem->SetStateColor(ui::kControlStateNormal, g_pal.transparent);
+            pItem->SetStateColor(ui::kControlStateHot, g_pal.menuItemHot);
+            pItem->SetStateTextColor(ui::kControlStateNormal, g_pal.textBody);
+            pItem->SetAttribute("cursor_type", "hand");
+            pItem->AttachClick([this, code](const ui::EventArgs&) {
+                pollux::SetImeInputEnabled(code != "en");
+                UpdateInputButton();
+                HideMenuPanel();
+                return true;
+            });
+            pPanel->AddItem(pItem);
+            h += kPopoverRowH;
+        }
+
+        ui::Label* pHint = AddPopoverText(this, pPanel, "Control + Space 切换",
+                                          g_pal.textHint, "system_12");
+        pHint->SetAttribute("height", "20");
+        return h + 20;
+    });
+}
+
 void PolluxOSForm::ShowWifiPanel(int x, int y)
 {
     ShowPopover(x, y, kPopoverWidth, [this](ui::VBox* pPanel) -> int {
@@ -1866,6 +2141,660 @@ void PolluxOSForm::ShowBatteryPanel(int x, int y)
     });
 }
 
+// ---------------------------------------------------------------------------
+// Notification Centre / calendar
+// ---------------------------------------------------------------------------
+namespace {
+
+int DaysInMonth(int year, int month)
+{
+    static const int kDays[12] = {
+        31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
+    };
+    if (month == 2) {
+        const bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+        return leap ? 29 : 28;
+    }
+    return kDays[month - 1];
+}
+
+// The month being drawn, normalised out of `monthOffset` months relative to
+// today. Sunday-first weekday index and length are returned with it.
+struct MonthContext
+{
+    int year = 0;
+    int month = 0;      // 1-12
+    int lead = 0;       // weekday of the 1st, 0 = Sunday
+    int days = 0;
+};
+
+MonthContext ContextForOffset(int monthOffset)
+{
+    time_t now = std::time(nullptr);
+    struct tm today;
+    ::localtime_r(&now, &today);
+
+    MonthContext ctx;
+    ctx.year = today.tm_year + 1900;
+    ctx.month = today.tm_mon + 1 + monthOffset;
+    while (ctx.month > 12) {
+        ctx.month -= 12;
+        ++ctx.year;
+    }
+    while (ctx.month < 1) {
+        ctx.month += 12;
+        --ctx.year;
+    }
+
+    struct tm first;
+    std::memset(&first, 0, sizeof(first));
+    first.tm_year = ctx.year - 1900;
+    first.tm_mon = ctx.month - 1;
+    first.tm_mday = 1;
+    first.tm_isdst = -1;
+    ::mktime(&first);          // normalises tm_wday for this locale/timezone
+    ctx.lead = first.tm_wday;
+    ctx.days = DaysInMonth(ctx.year, ctx.month);
+    return ctx;
+}
+
+} // namespace
+
+void PolluxOSForm::ShowClockPanel(int x, int y)
+{
+    // Opening from the clock always starts at today's month, with today
+    // selected -- the month arrows and day clicks change it from there.
+    time_t now = std::time(nullptr);
+    struct tm local;
+    ::localtime_r(&now, &local);
+    m_calendarMonthOffset = 0;
+    m_calendarSelYear = local.tm_year + 1900;
+    m_calendarSelMonth = local.tm_mon + 1;
+    m_calendarSelDay = local.tm_mday;
+    m_pCalendarHeading = nullptr;
+    m_pCalendarMonth = nullptr;
+    m_calendarDays.clear();
+
+    ShowPopover(x, y, 330, [this](ui::VBox* pPanel) -> int {
+        int h = kPopoverPad * 2;
+
+        ui::HBox* pHeader = new ui::HBox(this);
+        pHeader->SetAttribute("width", "stretch");
+        pHeader->SetAttribute("height", "30");
+        ui::Label* pTitle = new ui::Label(this);
+        pTitle->SetAttribute("font", "system_20");
+        pTitle->SetStateTextColor(ui::kControlStateNormal, g_pal.textDark);
+        pTitle->SetAttribute("text_align", "left,vcenter");
+        pTitle->SetAttribute("width", "stretch");
+        pTitle->SetMouseEnabled(false);
+        pHeader->AddItem(pTitle);
+        m_pCalendarHeading = pTitle;
+        pPanel->AddItem(pHeader);
+        h += 34;
+
+        // Month switcher: arrows and a "今天" escape hatch, as in the real
+        // Notification Centre calendar.
+        ui::HBox* pNav = new ui::HBox(this);
+        pNav->SetAttribute("width", "stretch");
+        pNav->SetAttribute("height", "30");
+        auto MakeNavButton = [this](const U8String& text, int width) {
+            ui::Button* pButton = new ui::Button(this);
+            pButton->SetText(text);
+            pButton->SetAttribute("font", "system_14");
+            pButton->SetAttribute("text_align", "hcenter,vcenter");
+            pButton->SetAttribute("width", Num(width));
+            pButton->SetAttribute("height", "28");
+            pButton->SetAttribute("margin", "0,0,4,0");
+            pButton->SetStateColor(ui::kControlStateNormal, g_pal.transparent);
+            pButton->SetStateColor(ui::kControlStateHot, g_pal.chipHot);
+            pButton->SetStateTextColor(ui::kControlStateNormal, g_pal.textBody);
+            pButton->SetAttribute("cursor_type", "hand");
+            SetRadius(pButton, 6, true);
+            return pButton;
+        };
+        ui::Button* pPrev = MakeNavButton("<", 30);
+        pPrev->AttachClick([this](const ui::EventArgs&) {
+            StepCalendarMonth(-1);
+            return true;
+        });
+        pNav->AddItem(pPrev);
+
+        m_pCalendarMonth = new ui::Label(this);
+        m_pCalendarMonth->SetAttribute("font", "system_13");
+        m_pCalendarMonth->SetStateTextColor(ui::kControlStateNormal, g_pal.textBody);
+        m_pCalendarMonth->SetAttribute("text_align", "hcenter,vcenter");
+        m_pCalendarMonth->SetAttribute("width", "stretch");
+        m_pCalendarMonth->SetMouseEnabled(false);
+        pNav->AddItem(m_pCalendarMonth);
+
+        ui::Button* pNext = MakeNavButton(">", 30);
+        pNext->AttachClick([this](const ui::EventArgs&) {
+            StepCalendarMonth(1);
+            return true;
+        });
+        pNav->AddItem(pNext);
+
+        ui::Button* pToday = MakeNavButton("今天", 48);
+        pToday->SetAttribute("margin", "0,0,0,0");
+        pToday->SetAttribute("font", "system_12");
+        pToday->AttachClick([this](const ui::EventArgs&) {
+            time_t now = std::time(nullptr);
+            struct tm local;
+            ::localtime_r(&now, &local);
+            m_calendarMonthOffset = 0;
+            m_calendarSelYear = local.tm_year + 1900;
+            m_calendarSelMonth = local.tm_mon + 1;
+            m_calendarSelDay = local.tm_mday;
+            UpdateCalendarGrid();
+            return true;
+        });
+        pNav->AddItem(pToday);
+        pPanel->AddItem(pNav);
+        h += 30;
+
+        ui::HBox* pWeekdays = new ui::HBox(this);
+        pWeekdays->SetAttribute("width", "stretch");
+        pWeekdays->SetAttribute("height", "22");
+        pWeekdays->SetAttribute("margin", "0,2,0,2");
+        for (int i = 0; i < 7; ++i) {
+            ui::Label* pName = new ui::Label(this);
+            pName->SetText(U8String(pollux::WeekdayNarrow(i)));
+            pName->SetAttribute("font", "system_12");
+            pName->SetStateTextColor(ui::kControlStateNormal, g_pal.textHint);
+            pName->SetAttribute("text_align", "hcenter,vcenter");
+            pName->SetAttribute("width", "40");
+            pName->SetAttribute("height", "20");
+            pName->SetAttribute("margin", "2,0,2,0");
+            pName->SetMouseEnabled(false);
+            pWeekdays->AddItem(pName);
+        }
+        pPanel->AddItem(pWeekdays);
+        h += 22;
+
+        for (int row = 0; row < 6; ++row) {
+            ui::HBox* pRow = new ui::HBox(this);
+            pRow->SetAttribute("width", "stretch");
+            pRow->SetAttribute("height", "32");
+            for (int col = 0; col < 7; ++col) {
+                ui::Button* pDay = new ui::Button(this);
+                pDay->SetAttribute("font", "system_13");
+                pDay->SetAttribute("text_align", "hcenter,vcenter");
+                pDay->SetAttribute("width", "40");
+                pDay->SetAttribute("height", "30");
+                pDay->SetAttribute("margin", "2,1,2,1");
+                pDay->SetAttribute("cursor_type", "hand");
+                pDay->SetStateColor(ui::kControlStateNormal, g_pal.transparent);
+                pDay->SetStateColor(ui::kControlStateHot, g_pal.chipHot);
+                pDay->SetStateTextColor(ui::kControlStateNormal, g_pal.textBody);
+                pDay->SetStateTextColor(ui::kControlStateHot, g_pal.textDark);
+                SetRadius(pDay, 8, true);
+                const int slot = row * 7 + col;
+                pDay->AttachClick([this, slot](const ui::EventArgs&) {
+                    SelectCalendarSlot(slot);
+                    return true;
+                });
+                pRow->AddItem(pDay);
+                m_calendarDays.push_back(pDay);
+            }
+            pPanel->AddItem(pRow);
+            h += 32;
+        }
+
+        AddPopoverSection(this, pPanel, "通知中心");
+        h += 1 + 8 + 4 + 20;
+        AddPopoverText(this, pPanel, "没有新通知", g_pal.textHint, "system_13");
+        h += kPopoverRowH;
+
+        // The calendar knows the date but has no way to correct it.  The
+        // cheap-looking thing here is the honest one: hand the correction to
+        // the settings panel, which owns the time service conversation.
+        ui::Button* pTimeSettings = new ui::Button(this);
+        pTimeSettings->SetText("日期与时间…");
+        pTimeSettings->SetAttribute("font", "system_13");
+        pTimeSettings->SetAttribute("text_align", "hcenter,vcenter");
+        pTimeSettings->SetAttribute("width", "stretch");
+        pTimeSettings->SetAttribute("height", "26");
+        pTimeSettings->SetAttribute("margin", "0,6,0,0");
+        pTimeSettings->SetStateColor(ui::kControlStateNormal, g_pal.chipBg);
+        pTimeSettings->SetStateColor(ui::kControlStateHot, g_pal.chipHot);
+        pTimeSettings->SetStateTextColor(ui::kControlStateNormal, g_pal.textBody);
+        pTimeSettings->SetStateTextColor(ui::kControlStateHot, g_pal.textDark);
+        pTimeSettings->SetAttribute("cursor_type", "hand");
+        SetRadius(pTimeSettings, 6, true);
+        pTimeSettings->AttachClick([this](const ui::EventArgs&) {
+            HideMenuPanel();
+            LaunchApp("\"" POLLUX_BIN "/polluxdesk_settings\" time");
+            return true;
+        });
+        pPanel->AddItem(pTimeSettings);
+        h += 32;
+
+        UpdateCalendarGrid();
+        return h;
+    });
+}
+
+void PolluxOSForm::UpdateCalendarGrid()
+{
+    if (m_calendarDays.size() < 42) {
+        return;
+    }
+    const MonthContext ctx = ContextForOffset(m_calendarMonthOffset);
+
+    if (m_pCalendarMonth != nullptr) {
+        m_pCalendarMonth->SetText(U8String(pollux::FormatMonthLine(ctx.year, ctx.month)));
+    }
+
+    time_t now = std::time(nullptr);
+    struct tm today;
+    ::localtime_r(&now, &today);
+    const int todayYear = today.tm_year + 1900;
+    const int todayMonth = today.tm_mon + 1;
+    const int todayDay = today.tm_mday;
+
+    for (int slot = 0; slot < 42; ++slot) {
+        ui::Button* pDay = m_calendarDays[slot];
+        const int day = slot - ctx.lead + 1;
+        if (day < 1 || day > ctx.days) {
+            pDay->SetText("");
+            pDay->SetEnabled(false);
+            pDay->SetStateColor(ui::kControlStateNormal, g_pal.transparent);
+            pDay->SetStateColor(ui::kControlStateHot, g_pal.transparent);
+            pDay->SetAttribute("cursor_type", "arrow");
+            continue;
+        }
+
+        pDay->SetEnabled(true);
+        pDay->SetText(Num(day));
+        pDay->SetAttribute("cursor_type", "hand");
+
+        const bool isToday = ctx.year == todayYear && ctx.month == todayMonth &&
+                             day == todayDay;
+        const bool isSelected = ctx.year == m_calendarSelYear &&
+                                ctx.month == m_calendarSelMonth &&
+                                day == m_calendarSelDay;
+        // The selection is the accent-filled cell; today keeps accent text
+        // when another day is selected, which is how the macOS widget reads.
+        pDay->SetStateColor(ui::kControlStateNormal,
+                            isSelected ? g_pal.accent : g_pal.transparent);
+        pDay->SetStateColor(ui::kControlStateHot,
+                            isSelected ? g_pal.accent : g_pal.chipHot);
+        pDay->SetStateTextColor(ui::kControlStateNormal,
+                                isSelected ? "#FFFFFFFF"
+                                           : (isToday ? g_pal.accent : g_pal.textBody));
+        pDay->SetStateTextColor(ui::kControlStateHot,
+                                isSelected ? "#FFFFFFFF" : g_pal.textDark);
+    }
+
+    if (m_pCalendarHeading != nullptr) {
+        struct tm selected;
+        std::memset(&selected, 0, sizeof(selected));
+        selected.tm_year = m_calendarSelYear - 1900;
+        selected.tm_mon = m_calendarSelMonth - 1;
+        selected.tm_mday = m_calendarSelDay;
+        selected.tm_isdst = -1;
+        ::mktime(&selected);
+        m_pCalendarHeading->SetText(U8String(pollux::FormatDateLine(selected)));
+    }
+}
+
+void PolluxOSForm::SelectCalendarSlot(int slot)
+{
+    const MonthContext ctx = ContextForOffset(m_calendarMonthOffset);
+    const int day = slot - ctx.lead + 1;
+    if (day < 1 || day > ctx.days) {
+        return;
+    }
+    m_calendarSelYear = ctx.year;
+    m_calendarSelMonth = ctx.month;
+    m_calendarSelDay = day;
+    UpdateCalendarGrid();
+}
+
+void PolluxOSForm::StepCalendarMonth(int delta)
+{
+    m_calendarMonthOffset += delta;
+    const MonthContext ctx = ContextForOffset(m_calendarMonthOffset);
+    m_calendarSelYear = ctx.year;
+    m_calendarSelMonth = ctx.month;
+    // Keep the day of month where the new month has it; otherwise land on its
+    // last day (31 -> 30, 31 -> 28/29) rather than spilling into the next.
+    if (m_calendarSelDay > ctx.days) {
+        m_calendarSelDay = ctx.days;
+    }
+    UpdateCalendarGrid();
+}
+
+// ---------------------------------------------------------------------------
+// Keyboard shortcuts / About
+// ---------------------------------------------------------------------------
+void PolluxOSForm::ShowShortcutsPanel(int x, int y)
+{
+    ShowPopover(x, y, 340, [this](ui::VBox* pPanel) -> int {
+        int h = kPopoverPad * 2;
+        AddPopoverText(this, pPanel, "键盘快捷键", g_pal.textDark, "system_15");
+        h += kPopoverRowH + 4;
+
+        struct Shortcut { const char* keys; const char* action; };
+        const Shortcut kShortcuts[] = {
+            { "Alt+Tab",   "切换窗口 / 恢复最小化的窗口" },
+            { "Alt+Space", "打开聚焦搜索" },
+            { "F11",       "切换全屏" },
+            { "Alt+F10",   "最大化 / 还原窗口" },
+            { "Esc",       "关闭聚焦搜索、启动台和菜单" },
+            { "右键",       "桌面菜单 / 程序坞菜单" },
+        };
+
+        for (const Shortcut& shortcut : kShortcuts) {
+            ui::HBox* pRow = new ui::HBox(this);
+            pRow->SetAttribute("width", "stretch");
+            pRow->SetAttribute("height", "26");
+            pRow->SetAttribute("child_align", "vcenter");
+
+            ui::Label* pKeys = new ui::Label(this);
+            pKeys->SetText(U8String(shortcut.keys));
+            pKeys->SetAttribute("font", "system_bold_12");
+            pKeys->SetStateTextColor(ui::kControlStateNormal, g_pal.textBody);
+            pKeys->SetAttribute("text_align", "left,vcenter");
+            pKeys->SetAttribute("width", "96");
+            pKeys->SetMouseEnabled(false);
+            pRow->AddItem(pKeys);
+
+            ui::Label* pAction = new ui::Label(this);
+            pAction->SetText(U8String(shortcut.action));
+            pAction->SetAttribute("font", "system_12");
+            pAction->SetStateTextColor(ui::kControlStateNormal, g_pal.textHint);
+            pAction->SetAttribute("text_align", "left,vcenter");
+            pAction->SetAttribute("width", "stretch");
+            pAction->SetMouseEnabled(false);
+            pRow->AddItem(pAction);
+
+            pPanel->AddItem(pRow);
+            h += 26;
+        }
+        return h;
+    });
+}
+
+void PolluxOSForm::ShowAboutPanel(int x, int y)
+{
+    ShowPopover(x, y, 340, [this](ui::VBox* pPanel) -> int {
+        int h = kPopoverPad * 2;
+
+        ui::HBox* pHeader = new ui::HBox(this);
+        pHeader->SetAttribute("width", "stretch");
+        pHeader->SetAttribute("height", "46");
+        pHeader->SetAttribute("child_align", "vcenter");
+
+        // A small accent square stands in for the Apple logo.
+        ui::Control* pMark = new ui::Control(this);
+        pMark->SetAttribute("width", "38");
+        pMark->SetAttribute("height", "38");
+        pMark->SetAttribute("margin", "0,0,12,0");
+        pMark->SetBkColor(g_pal.accent);
+        pMark->SetMouseEnabled(false);
+        SetRadius(pMark, 9, false);
+        pHeader->AddItem(pMark);
+
+        ui::VBox* pNames = new ui::VBox(this);
+        pNames->SetAttribute("width", "stretch");
+        pNames->SetAttribute("height", "46");
+        pNames->SetAttribute("child_align", "vcenter");
+        ui::Label* pName = new ui::Label(this);
+        pName->SetText("PolluxOS");
+        pName->SetAttribute("font", "system_bold_18");
+        pName->SetStateTextColor(ui::kControlStateNormal, g_pal.textDark);
+        pName->SetAttribute("width", "stretch");
+        pName->SetMouseEnabled(false);
+        pNames->AddItem(pName);
+
+        const std::string kernel = pollux::Trim(pollux::Run("uname -r 2>/dev/null"));
+        ui::Label* pVersion = new ui::Label(this);
+        pVersion->SetText(U8String("FreeBSD ") + U8String(kernel.c_str()));
+        pVersion->SetAttribute("font", "system_12");
+        pVersion->SetStateTextColor(ui::kControlStateNormal, g_pal.textHint);
+        pVersion->SetAttribute("width", "stretch");
+        pVersion->SetMouseEnabled(false);
+        pNames->AddItem(pVersion);
+        pHeader->AddItem(pNames);
+        pPanel->AddItem(pHeader);
+        h += 50;
+
+        AddPopoverSection(this, pPanel, "硬件");
+        h += 1 + 8 + 4 + 20;
+
+        const std::string model =
+            pollux::Trim(pollux::Run("sysctl -n hw.model 2>/dev/null"));
+        AddPopoverText(this, pPanel,
+                       model.empty() ? U8String("未知机型") : U8String(model.c_str()),
+                       g_pal.textBody, "system_13");
+        h += kPopoverRowH;
+
+        const std::string physmem =
+            pollux::Trim(pollux::Run("sysctl -n hw.physmem 2>/dev/null"));
+        if (!physmem.empty()) {
+            const unsigned long long bytes = std::strtoull(physmem.c_str(), nullptr, 10);
+            char memory[64];
+            std::snprintf(memory, sizeof(memory), "内存  %.1f GB",
+                          static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0));
+            AddPopoverText(this, pPanel, U8String(memory), g_pal.textHint,
+                           "system_12");
+            h += kPopoverRowH;
+        }
+
+        AddPopoverText(this, pPanel, "dui + wlroots · 原生 Wayland",
+                       g_pal.textHint, "system_12");
+        h += kPopoverRowH;
+        return h;
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Notifications, screenshots, trash
+// ---------------------------------------------------------------------------
+void PolluxOSForm::ShowToast(const std::string& text,
+                             const std::string& actionLabel,
+                             const std::string& actionCmd)
+{
+    ui::UiRect client;
+    GetClientRect(client);
+    const int width = 320;
+    int x = client.right - width - 12;
+    if (x < 8) {
+        x = 8;
+    }
+
+    m_toastTicks = 20;   // about five seconds, macOS notification style
+    ShowPopover(x, 42, width,
+                [this, text, actionLabel, actionCmd](ui::VBox* pPanel) -> int {
+        int h = kPopoverPad * 2;
+        AddPopoverText(this, pPanel, "通知", g_pal.textHint, "system_12");
+        h += 18;
+        AddPopoverText(this, pPanel, U8String(text.c_str()), g_pal.textDark,
+                       "system_13");
+        h += kPopoverRowH;
+
+        if (!actionLabel.empty()) {
+            ui::Button* pAction = new ui::Button(this);
+            pAction->SetText(U8String(actionLabel.c_str()));
+            pAction->SetAttribute("font", "system_13");
+            pAction->SetAttribute("width", "stretch");
+            pAction->SetAttribute("height", "30");
+            pAction->SetAttribute("margin", "0,8,0,0");
+            pAction->SetAttribute("text_align", "hcenter,vcenter");
+            pAction->SetAttribute("cursor_type", "hand");
+            pAction->SetStateColor(ui::kControlStateNormal, g_pal.accent);
+            pAction->SetStateColor(ui::kControlStateHot, g_pal.accent);
+            pAction->SetStateTextColor(ui::kControlStateNormal, "#FFFFFFFF");
+            pAction->SetStateTextColor(ui::kControlStateHot, "#FFFFFFFF");
+            SetRadius(pAction, 7, true);
+            pAction->AttachClick([this, actionCmd](const ui::EventArgs&) {
+                HideMenuPanel();
+                if (!actionCmd.empty()) {
+                    LaunchApp(actionCmd.c_str());
+                }
+                return true;
+            });
+            pPanel->AddItem(pAction);
+            h += 38;
+        }
+        return h;
+    });
+}
+
+void PolluxOSForm::QueueToast(const std::string& text,
+                              const std::string& actionLabel,
+                              const std::string& actionCmd)
+{
+    m_toastText = text;
+    m_toastActionLabel = actionLabel;
+    m_toastActionCmd = actionCmd;
+    m_pendingPanel = PendingPanel::Toast;
+}
+
+void PolluxOSForm::TakeScreenshot(bool region)
+{
+    const char* home = std::getenv("HOME");
+    if (home == nullptr) {
+        return;
+    }
+    if (pollux::Trim(pollux::Run("command -v grim 2>/dev/null")).empty()) {
+        QueueToast("未安装 grim，无法截屏", "", "");
+        return;
+    }
+
+    const std::string dir = std::string(home) + "/Desktop";
+    pollux::MkdirP(dir);
+
+    time_t now = std::time(nullptr);
+    struct tm local;
+    ::localtime_r(&now, &local);
+    char stamp[64];
+    std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H.%M.%S", &local);
+
+    // Single quotes: the generated name has spaces but no quote of its own,
+    // and a name the shell cannot reopen would be the one bug nobody notices
+    // until they try it.
+    const std::string path = dir + "/截屏 " + stamp + ".png";
+    const std::string command = region
+        ? "grim -g \"$(slurp)\" '" + path + "'"
+        : "grim '" + path + "'";
+    LaunchApp(command.c_str());
+    QueueToast(region ? "区域截屏已保存到桌面" : "截屏已保存到桌面",
+               "打开文件夹",
+               std::string("mkdir -p \"$HOME/Desktop\"; exec \"") + POLLUX_BIN +
+                   "/polluxdesk_files\" \"$HOME/Desktop\"");
+}
+
+void PolluxOSForm::ShowTrashMenu(int x, int y)
+{
+    // The command strings have to outlive this call: MenuItem carries a raw
+    // pointer and the click handler runs after the menu has been built.
+    static char s_open[512];
+    std::snprintf(s_open, sizeof(s_open),
+                  "mkdir -p \"$HOME/.Trash\"; exec \"%s/polluxdesk_files\" \"$HOME/.Trash\"",
+                  POLLUX_BIN);
+
+    static MenuItem items[3];
+    items[0] = { "打开废纸篓", s_open, false, true };
+    items[1] = { nullptr, nullptr, true, false };
+    items[2] = { "清空废纸篓…", "--empty-trash", false, true };
+
+    m_trashX = x;
+    m_trashY = y;
+    HideMenuPanel();
+    ShowMenuPanel(items, 3, x, y);
+}
+
+void PolluxOSForm::ShowEmptyTrashPanel(int x, int y)
+{
+    ShowPopover(x, y, 330, [this](ui::VBox* pPanel) -> int {
+        int h = kPopoverPad * 2;
+        AddPopoverText(this, pPanel, "清空废纸篓？", g_pal.textDark, "system_16");
+        h += kPopoverRowH + 2;
+        AddPopoverText(this, pPanel, "废纸篓中的项目将被永久删除，此操作无法撤销。",
+                       g_pal.textHint, "system_12");
+        h += kPopoverRowH + 4;
+
+        ui::HBox* pRow = new ui::HBox(this);
+        pRow->SetAttribute("width", "stretch");
+        pRow->SetAttribute("height", "32");
+
+        ui::Button* pCancel = new ui::Button(this);
+        pCancel->SetText("取消");
+        pCancel->SetAttribute("font", "system_13");
+        pCancel->SetAttribute("width", "stretch");
+        pCancel->SetAttribute("height", "30");
+        pCancel->SetAttribute("margin", "0,0,8,0");
+        pCancel->SetAttribute("cursor_type", "hand");
+        pCancel->SetStateColor(ui::kControlStateNormal, g_pal.chipBg);
+        pCancel->SetStateColor(ui::kControlStateHot, g_pal.chipHot);
+        pCancel->SetStateTextColor(ui::kControlStateNormal, g_pal.textBody);
+        SetRadius(pCancel, 7, true);
+        pCancel->AttachClick([this](const ui::EventArgs&) {
+            HideMenuPanel();
+            return true;
+        });
+        pRow->AddItem(pCancel);
+
+        ui::Button* pEmpty = new ui::Button(this);
+        pEmpty->SetText("清空废纸篓");
+        pEmpty->SetAttribute("font", "system_13");
+        pEmpty->SetAttribute("width", "stretch");
+        pEmpty->SetAttribute("height", "30");
+        pEmpty->SetAttribute("cursor_type", "hand");
+        pEmpty->SetStateColor(ui::kControlStateNormal, g_pal.danger);
+        pEmpty->SetStateColor(ui::kControlStateHot, g_pal.danger);
+        pEmpty->SetStateTextColor(ui::kControlStateNormal, "#FFFFFFFF");
+        pEmpty->SetStateTextColor(ui::kControlStateHot, "#FFFFFFFF");
+        SetRadius(pEmpty, 7, true);
+        pEmpty->AttachClick([this](const ui::EventArgs&) {
+            HideMenuPanel();
+            pollux::Run("find \"$HOME/.Trash\" -mindepth 1 -delete 2>/dev/null || true");
+            QueueToast("废纸篓已清空", "", "");
+            return true;
+        });
+        pRow->AddItem(pEmpty);
+
+        pPanel->AddItem(pRow);
+        h += 40;
+        return h;
+    });
+}
+
+void PolluxOSForm::RunMenuCommand(const char* cmd)
+{
+    if (cmd == nullptr || cmd[0] == '\0') {
+        return;
+    }
+    if (std::strcmp(cmd, "--about") == 0) {
+        m_pendingPanel = PendingPanel::About;
+        return;
+    }
+    if (std::strcmp(cmd, "--shortcuts") == 0) {
+        m_pendingPanel = PendingPanel::Shortcuts;
+        return;
+    }
+    if (std::strcmp(cmd, "--empty-trash") == 0) {
+        m_pendingPanel = PendingPanel::TrashConfirm;
+        return;
+    }
+    if (std::strcmp(cmd, "--screenshot-full") == 0) {
+        TakeScreenshot(false);
+        return;
+    }
+    if (std::strcmp(cmd, "--screenshot-region") == 0) {
+        TakeScreenshot(true);
+        return;
+    }
+    if (std::strcmp(cmd, "--spotlight") == 0) {
+        LaunchApp("\"" POLLUX_BIN "/polluxdesk_spotlight\"");
+        return;
+    }
+    LaunchApp(cmd);
+}
+
+
 void PolluxOSForm::ShowControlCentre(int x, int y)
 {
     ShowPopover(x, y, kPopoverWidth, [this](ui::VBox* pPanel) -> int {
@@ -1969,6 +2898,48 @@ void PolluxOSForm::ShowControlCentre(int x, int y)
             h += 26;
         }
 
+        // --- quick actions -------------------------------------------------
+        AddPopoverSection(this, pPanel, "快捷操作");
+        h += 1 + 8 + 4 + 20;
+        {
+            auto MakeAction = [this](const U8String& text) {
+                ui::Button* pButton = new ui::Button(this);
+                pButton->SetText(text);
+                pButton->SetAttribute("font", "system_13");
+                pButton->SetAttribute("width", "stretch");
+                pButton->SetAttribute("height", "30");
+                pButton->SetAttribute("cursor_type", "hand");
+                pButton->SetStateColor(ui::kControlStateNormal, g_pal.chipBg);
+                pButton->SetStateColor(ui::kControlStateHot, g_pal.chipHot);
+                pButton->SetStateTextColor(ui::kControlStateNormal, g_pal.textBody);
+                SetRadius(pButton, 7, true);
+                return pButton;
+            };
+            ui::HBox* pRow = new ui::HBox(this);
+            pRow->SetAttribute("width", "stretch");
+            pRow->SetAttribute("height", "30");
+
+            ui::Button* pScreenshot = MakeAction("截屏");
+            pScreenshot->SetAttribute("margin", "0,0,6,0");
+            pScreenshot->AttachClick([this](const ui::EventArgs&) {
+                HideMenuPanel();
+                TakeScreenshot(false);
+                return true;
+            });
+            pRow->AddItem(pScreenshot);
+
+            ui::Button* pSpotlight = MakeAction("聚焦搜索");
+            pSpotlight->AttachClick([this](const ui::EventArgs&) {
+                HideMenuPanel();
+                LaunchApp("\"" POLLUX_BIN "/polluxdesk_spotlight\"");
+                return true;
+            });
+            pRow->AddItem(pSpotlight);
+
+            pPanel->AddItem(pRow);
+            h += 34;
+        }
+
         // --- status -------------------------------------------------------
         AddPopoverSection(this, pPanel, "状态");
         h += 1 + 8 + 4 + 20;
@@ -2024,23 +2995,28 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
     const int iconGap    = 6;
     const int iconRadius = iconPx * 14 / 56;   // 9
     const int svgSize    = std::max(1, iconPx - 12); // 24, with 6px inset
+    // A transparent strip above the glass plate gives the clicked icon room
+    // to bounce without being clipped. The plate itself stays barHeight tall.
+    const int bounceHeadroom = 16;
+    const int rowHeight = barHeight + bounceHeadroom;
 
     // macOS-style translucent icon dock (no labels), centered across the
     // bottom of the screen.
     ui::HBox* pDockRow = new ui::HBox(this);
     // Keep the existing six-pixel inset from the bottom edge.
-    pDockRow->SetAttribute("height", Num(barHeight));
+    pDockRow->SetAttribute("height", Num(rowHeight));
     pDockRow->SetAttribute("width", "stretch");
-    pDockRow->SetAttribute("child_align", "hcenter,vcenter");
+    pDockRow->SetAttribute("child_align", "hcenter,vbottom");
     pDockRow->SetAttribute("margin", "0,0,0,6");
     pRoot->AddItem(pDockRow);
 
     ui::HBox* pDock = new ui::HBox(this);
     m_pDockBar = pDock;
-    pDock->SetAttribute("height", Num(barHeight));
+    pDock->SetAttribute("height", Num(rowHeight));
     pDock->SetAttribute("width", "auto");
     pDock->SetAttribute("padding", "6,6,6,6");
-    pDock->SetAttribute("child_align", "hcenter,vcenter");
+    pDock->SetAttribute("child_align", "hcenter,vbottom");
+    pDock->SetAttribute("valign", "bottom");
     // The compositor supplies the translucent glass plate behind this client
     // surface so its alpha stays clear over every wallpaper/application.
     pDock->SetBkColor(g_pal.transparent);
@@ -2059,11 +3035,13 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
         pDivider->SetAttribute("height", Num(iconPx * 62 / 100));
         pDivider->SetAttribute("margin",
             ui::StringUtil::Printf("%d,0,%d,0", iconGap + 3, iconGap + 3));
+        pDivider->SetAttribute("valign", "bottom");
         pDivider->SetBkColor(g_pal.dockSeparator);
         pDivider->SetMouseEnabled(false);
         pDock->AddItem(pDivider);
     };
 
+    m_dockItems.clear();
     m_dockDots.clear();
     m_dockDotAnchors.clear();
     int lastGroup = -1;
@@ -2076,6 +3054,7 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
             lastGroup = kDockApps[i].group;
         }
 
+        const int dockItemIndex = static_cast<int>(m_dockItems.size());
         // One icon tile per app; the label is a tooltip, macOS style.
         ui::Button* pIcon = new ui::Button(this);
         pIcon->SetText(U8String(kDockApps[i].glyph));
@@ -2101,8 +3080,9 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
         pIcon->SetBorderColor(ui::kControlStateHot, g_pal.accent);
         pIcon->SetAttribute("cursor_type", "hand");
         pIcon->SetToolTipText(U8String(kDockApps[i].label));
-        pIcon->AttachClick([this, i](const ui::EventArgs& /*args*/) {
+        pIcon->AttachClick([this, i, dockItemIndex](const ui::EventArgs& /*args*/) {
             HideMenuPanel();
+            StartDockBounce(dockItemIndex);
             if (kDockApps[i].cmd[0] == '\0') {
                 ShowLaunchPad();   // the 启动台 tile opens the app grid
             } else {
@@ -2137,6 +3117,7 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
         pItem->SetAttribute("width", Num(iconPx));
         pItem->SetAttribute("height", Num(iconPx));
         pItem->SetAttribute("margin", MarginH(iconGap));
+        pItem->SetAttribute("valign", "bottom");
 
         pItem->AddItem(pIcon);
         pDock->AddItem(pItem);
@@ -2154,6 +3135,17 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
         pDock->AddItem(pDot);
         m_dockDots.push_back(pDot);
         m_dockDotAnchors.push_back(pIcon);
+
+        DockItem item;
+        item.wrapper = pItem;
+        item.anchor = pIcon;
+        item.dot = pDot;
+        // The Launchpad is not an app. Whether the app is already running is
+        // re-checked when the click happens, because the dot can appear after
+        // this dock was built.
+        item.bounce = kDockApps[i].cmd[0] != '\0';
+        item.exe = kDockApps[i].exe;
+        m_dockItems.push_back(item);
     }
 
     // Programs running without a launcher of their own -- the Wi-Fi window and
@@ -2171,6 +3163,7 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
             }
             ++shown;
 
+            const int dockItemIndex = static_cast<int>(m_dockItems.size());
             const RunningIcon* look = nullptr;
             for (int i = 0; i < kRunningIconCount; ++i) {
                 if (info.exe == kRunningIcons[i].exe) {
@@ -2201,8 +3194,9 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
             pIcon->SetToolTipText(U8String(info.title.c_str()));
 
             const unsigned long id = info.id;
-            pIcon->AttachClick([this, id](const ui::EventArgs& /*args*/) {
+            pIcon->AttachClick([this, id, dockItemIndex](const ui::EventArgs& /*args*/) {
                 HideMenuPanel();
+                StartDockBounce(dockItemIndex);
                 // Same channel the shelf uses to restore a minimized window:
                 // the title is the only thing the compositor listens to, and
                 // its one id-addressed command raises and focuses.
@@ -2222,6 +3216,7 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
             pItem->SetAttribute("width", Num(iconPx));
             pItem->SetAttribute("height", Num(iconPx));
             pItem->SetAttribute("margin", MarginH(iconGap));
+            pItem->SetAttribute("valign", "bottom");
             pItem->AddItem(pIcon);
             pDock->AddItem(pItem);
 
@@ -2236,6 +3231,12 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
             pDock->AddItem(pDot);
             m_dockDots.push_back(pDot);
             m_dockDotAnchors.push_back(pIcon);
+
+            DockItem item;
+            item.wrapper = pItem;
+            item.anchor = pIcon;
+            item.dot = pDot;
+            m_dockItems.push_back(item);
         }
     }
 
@@ -2268,7 +3269,7 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
         // The dock centres a child by its own valign, not by the bar's
         // child_align (that one only covers the horizontal axis in HLayout).
         // Without this the chip sits against the top edge of the dock.
-        pChip->SetAttribute("valign", "center");
+        pChip->SetAttribute("valign", "bottom");
         pChip->SetAttribute("font", "system_12");
         pChip->SetStateTextColor(ui::kControlStateNormal, g_pal.textBody);
         pChip->SetAttribute("text_align", "hcenter,vcenter");
@@ -2280,8 +3281,10 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
         SetRadius(pChip, std::max(4, iconPx / 8), true);
         pChip->SetToolTipText(U8String(info.title.c_str()));
 
+        const int dockItemIndex = static_cast<int>(m_dockItems.size());
         const std::string shot = pollux::ThumbPath(info.id);
-        if (pollux::FileExists(shot)) {
+        const bool hasShot = pollux::FileExists(shot);
+        if (hasShot) {
             // A picture of the window, taken while the compositor was still
             // holding it on screen. Scaled to the chip, which keeps the
             // window's proportions because grim grabbed its real rectangle.
@@ -2310,16 +3313,26 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
         });
         pDock->AddItem(pChip);
         m_minimizedSlots.push_back(pChip);
+
+        DockItem item;
+        item.wrapper = pChip;
+        item.anchor = pChip;
+        m_dockItems.push_back(item);
     }
 
     ui::ButtonVBox* pTrash = MakeTrashTile(this, iconPx);
     pTrash->SetAttribute("margin", MarginH(iconGap));
+    pTrash->SetAttribute("valign", "bottom");
     pTrash->AttachClick([this](const ui::EventArgs& /*args*/) {
         HideMenuPanel();
         // The trash is an ordinary directory; the browser is simply pointed
         // at it. mkdir first so the very first open works on a fresh account.
         LaunchApp("mkdir -p \"$HOME/.Trash\"; exec " POLLUX_BIN
                   "/polluxdesk_files \"$HOME/.Trash\"");
+        return true;
+    });
+    pTrash->AttachRClick([this](const ui::EventArgs& args) {
+        ShowTrashMenu(args.ptMouse.x, args.ptMouse.y);
         return true;
     });
     pDock->AddItem(pTrash);
@@ -2342,6 +3355,13 @@ void PolluxOSForm::StartClock()
 
 void PolluxOSForm::UpdateClock()
 {
+    // The dock's 60 Hz timer only exists while something is moving; once the
+    // scales have settled, retire it here rather than removing a timer from
+    // inside its own callback.
+    if (!m_dockAnimating && m_dockAnimTimerId > 0) {
+        StopDockAnimationTimer();
+    }
+
     // Runs before the clock-label guard below so the dock keeps tracking
     // running apps even if no clock label was ever built.
     if (!m_menuOverlay) {
@@ -2366,9 +3386,38 @@ void PolluxOSForm::UpdateClock()
         RebuildUi();
     }
 
+    // A menu command that opens a panel cannot do it where the click landed:
+    // ShowPopover() removes the item whose callback is still executing. Do it
+    // here instead, before the panel is used by anything else.
+    if (m_pendingPanel != PendingPanel::None && m_pMenuPanel != nullptr) {
+        const PendingPanel pending = m_pendingPanel;
+        m_pendingPanel = PendingPanel::None;
+        HideMenuPanel();
+        switch (pending) {
+        case PendingPanel::Toast:
+            ShowToast(m_toastText, m_toastActionLabel, m_toastActionCmd);
+            break;
+        case PendingPanel::TrashConfirm:
+            ShowEmptyTrashPanel(m_trashX, m_trashY);
+            break;
+        case PendingPanel::Shortcuts:
+            ShowShortcutsPanel(170, 44);
+            break;
+        case PendingPanel::About:
+            ShowAboutPanel(120, 44);
+            break;
+        case PendingPanel::None:
+            break;
+        }
+    }
+
+    if (m_toastTicks > 0 && --m_toastTicks == 0) {
+        HideMenuPanel();
+    }
+
     UpdateDockHitArea();
 
-    if (m_pClockLabel == nullptr && m_pDesktopClockLabel == nullptr &&
+    if (m_pClockButton == nullptr && m_pDesktopClockLabel == nullptr &&
         m_pDesktopDateLabel == nullptr) {
         return;
     }
@@ -2376,12 +3425,10 @@ void PolluxOSForm::UpdateClock()
     std::tm tm_now;
     localtime_r(&now, &tm_now);
 
-    const char* weekdays[] = { "周日", "周一", "周二", "周三", "周四", "周五", "周六" };
-    char menuTimeBuf[80];
-    std::snprintf(menuTimeBuf, sizeof(menuTimeBuf), "%s %d月%d日 %02d:%02d",
-                  weekdays[tm_now.tm_wday],
-                  tm_now.tm_mon + 1, tm_now.tm_mday,
-                  tm_now.tm_hour, tm_now.tm_min);
+    const std::string menuTime =
+        pollux::FormatShortDateLine(tm_now) + " " +
+        pollux::FormatClock(tm_now, false);
+    const char* menuTimeBuf = menuTime.c_str();
 
     // The clock ticks four times a second so a minimize is not left waiting
     // on it; shelling out four times a second would be silly, so the reading
@@ -2403,22 +3450,17 @@ void PolluxOSForm::UpdateClock()
     // The menu-bar clock shows minutes: skip SetText when the string did not
     // change, otherwise the timer invalidates the shell every second even
     // though the rendered text is identical.
-    if (m_pClockLabel != nullptr && m_pClockLabel->GetText() != U8String(menuTimeBuf)) {
-        m_pClockLabel->SetText(U8String(menuTimeBuf));
+    if (m_pClockButton != nullptr &&
+            m_pClockButton->GetText() != U8String(menuTimeBuf)) {
+        m_pClockButton->SetText(U8String(menuTimeBuf));
     }
 
-    char desktopTimeBuf[32];
-    std::snprintf(desktopTimeBuf, sizeof(desktopTimeBuf), "%02d:%02d:%02d",
-                  tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec);
     if (m_pDesktopClockLabel != nullptr) {
-        m_pDesktopClockLabel->SetText(U8String(desktopTimeBuf));
+        m_pDesktopClockLabel->SetText(
+            U8String(pollux::FormatClock(tm_now, true)));
     }
-
-    char desktopDateBuf[80];
-    std::snprintf(desktopDateBuf, sizeof(desktopDateBuf), "%04d年%02d月%02d日 %s",
-                  tm_now.tm_year + 1900, tm_now.tm_mon + 1, tm_now.tm_mday,
-                  weekdays[tm_now.tm_wday]);
     if (m_pDesktopDateLabel != nullptr) {
-        m_pDesktopDateLabel->SetText(U8String(desktopDateBuf));
+        m_pDesktopDateLabel->SetText(
+            U8String(pollux::FormatDateLine(tm_now)));
     }
 }

@@ -1,4 +1,5 @@
 #include "FilesForm.h"
+#include "PolluxSettings.h"
 
 #include <ctime>
 #include <cstdio>
@@ -373,6 +374,9 @@ void FilesForm::GetCreateWindowAttributes(ui::WindowCreateAttributes& attrs)
 void FilesForm::OnInitWindow()
 {
     SetShadowAttached(false);
+    // The list shows modification times, so it has to agree with the clock in
+    // the menu bar about which zone those times are in.
+    pollux::ApplySavedTimezone();
     BuildUi();
 
     BaseClass::OnInitWindow();

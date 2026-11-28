@@ -1,56 +1,235 @@
 #include "SettingsForm.h"
 
+#include "PolluxI18n.h"
+#include "PolluxIme.h"
 #include "PolluxPaths.h"
 #include "PolluxSettings.h"
 
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <sys/stat.h>
+#include <vector>
 
 namespace {
 
-const U8String kBg = "#F2FFFFFF";
-const U8String kCard = "#F8FFFFFF";
-const U8String kBorder = "#559A9AA0";
-const U8String kText = "#FF1D1D1F";
-const U8String kHint = "#FF6E6E73";
-const U8String kAccent = "#FF0A84FF";
-
-void StyleButton(ui::Button* button)
+unsigned long long NowMs()
 {
-    button->SetAttribute("font", "system_14");
-    button->SetAttribute("text_color", kText);
-    button->SetAttribute("height", "38");
-    button->SetAttribute("width", "190");
-    button->SetAttribute("margin", "4,4,4,4");
-    button->SetStateColor(ui::kControlStateNormal, "#FFFFFFFF");
-    button->SetStateColor(ui::kControlStateHot, "#220A84FF");
-    button->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(9, 9), false);
-    button->SetStateColorRound(ui::kControlStateHot, ui::UiSize(9, 9), false);
-    button->SetAttribute("border_round", "9,9");
-    button->SetAttribute("cursor_type", "hand");
+    struct timespec ts;
+    ::clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<unsigned long long>(ts.tv_sec) * 1000ULL +
+           static_cast<unsigned long long>(ts.tv_nsec) / 1000000ULL;
 }
 
-void StyleSectionButton(ui::Button* button)
+// A transparent colour: the sidebar and the rows paint their own background.
+const char* kClear = "#00000000";
+
+std::vector<std::string> SplitWords(const std::string& text)
 {
-    button->SetAttribute("font", "system_14");
-    button->SetAttribute("text_color", kText);
-    button->SetAttribute("height", "42");
-    button->SetAttribute("width", "stretch");
-    button->SetAttribute("margin", "8,2,8,2");
-    button->SetAttribute("text_padding", "14,0,0,0");
-    button->SetStateColor(ui::kControlStateNormal, "#00000000");
-    button->SetStateColor(ui::kControlStateHot, "#220A84FF");
-    button->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(8, 8), false);
-    button->SetStateColorRound(ui::kControlStateHot, ui::UiSize(8, 8), false);
-    button->SetAttribute("cursor_type", "hand");
+    std::vector<std::string> words;
+    size_t at = 0;
+    while (at < text.size()) {
+        while (at < text.size() &&
+               (text[at] == ' ' || text[at] == '\t' || text[at] == '\n')) {
+            ++at;
+        }
+        const size_t start = at;
+        while (at < text.size() &&
+               text[at] != ' ' && text[at] != '\t' && text[at] != '\n') {
+            ++at;
+        }
+        if (at > start) {
+            words.push_back(text.substr(start, at - start));
+        }
+    }
+    return words;
+}
+
+// "0xffffff00" -> "255.255.255.0"; anything else is returned untouched.
+std::string NetmaskFromHex(const std::string& value)
+{
+    if (value.size() != 10 || value.compare(0, 2, "0x") != 0) {
+        return value;
+    }
+    const unsigned long mask = std::strtoul(value.c_str() + 2, nullptr, 16);
+    char buffer[32];
+    std::snprintf(buffer, sizeof(buffer), "%lu.%lu.%lu.%lu",
+                  (mask >> 24) & 0xFF, (mask >> 16) & 0xFF,
+                  (mask >> 8) & 0xFF, mask & 0xFF);
+    return std::string(buffer);
+}
+
+int DaysInMonth(int year, int month)
+{
+    static const int kDays[] = { 31, 28, 31, 30, 31, 30,
+                                 31, 31, 30, 31, 30, 31 };
+    if (month < 1 || month > 12) {
+        return 30;
+    }
+    const bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    if (month == 2 && leap) {
+        return 29;
+    }
+    return kDays[month - 1];
+}
+
+// Column of the 1st in a Sunday-first calendar.  mktime normalises tm_wday
+// in the panel's time zone; the date has no DST ambiguity at midnight enough
+// to matter here.
+int CalendarLead(int year, int month)
+{
+    struct tm first;
+    std::memset(&first, 0, sizeof(first));
+    first.tm_year = year - 1900;
+    first.tm_mon = month - 1;
+    first.tm_mday = 1;
+    first.tm_isdst = -1;
+    if (::mktime(&first) == static_cast<time_t>(-1)) {
+        return 0;
+    }
+    return first.tm_wday;
+}
+
+// The time field is deliberately 24-hour and locale-free: "HH:MM:SS" reads
+// the same in every language, and the parser has one format to accept.
+std::string FormatTimeInput(const struct tm& t)
+{
+    char buffer[16];
+    std::snprintf(buffer, sizeof(buffer), "%02d:%02d:%02d",
+                  t.tm_hour, t.tm_min, t.tm_sec);
+    return std::string(buffer);
+}
+
+// Accepts "H:MM", "HH:MM", "H:MM:SS" or "HH:MM:SS" with optional surrounding
+// spaces.  Anything else is rejected rather than silently interpreted.
+bool ParseTimeOfDay(const std::string& raw, int* hour, int* minute, int* second)
+{
+    std::string text;
+    for (char ch : raw) {
+        if (!std::isspace(static_cast<unsigned char>(ch))) {
+            text.push_back(ch);
+        }
+    }
+    if (text.empty()) {
+        return false;
+    }
+
+    int parts[3] = { 0, 0, 0 };
+    int count = 0;
+    size_t at = 0;
+    while (at < text.size() && count < 3) {
+        const size_t start = at;
+        int value = 0;
+        while (at < text.size() &&
+               std::isdigit(static_cast<unsigned char>(text[at])) &&
+               at - start < 2) {
+            value = value * 10 + (text[at] - '0');
+            ++at;
+        }
+        if (at == start) {
+            return false;
+        }
+        parts[count++] = value;
+        if (at == text.size()) {
+            break;
+        }
+        if (text[at] != ':') {
+            return false;
+        }
+        ++at;
+        if (at == text.size()) {
+            return false;
+        }
+    }
+    if (at != text.size() || count < 2) {
+        return false;
+    }
+    if (parts[0] < 0 || parts[0] > 23 ||
+        parts[1] < 0 || parts[1] > 59 ||
+        parts[2] < 0 || parts[2] > 59) {
+        return false;
+    }
+    *hour = parts[0];
+    *minute = parts[1];
+    *second = parts[2];
+    return true;
+}
+
+struct NetworkInfo
+{
+    std::string name;
+    bool        up = false;
+    std::string address;
+    std::string netmask;
+    std::string mac;
+};
+
+NetworkInfo ReadNetwork()
+{
+    NetworkInfo info;
+    const std::vector<std::string> interfaces = SplitWords(pollux::Run("ifconfig -l"));
+    for (const std::string& name : interfaces) {
+        if (name == "lo0") {
+            continue;
+        }
+        const std::string config = pollux::Run(("ifconfig " + name + " 2>/dev/null").c_str());
+        if (config.empty()) {
+            continue;
+        }
+        const bool prefer = name.compare(0, 2, "em") == 0 ||
+                            name.compare(0, 3, "igb") == 0 ||
+                            name.compare(0, 2, "re") == 0 ||
+                            name.compare(0, 3, "bge") == 0 ||
+                            name.compare(0, 5, "vtnet") == 0 ||
+                            name.compare(0, 4, "wlan") == 0;
+        if (info.name.empty() || (prefer && info.address.empty())) {
+            if (info.name.empty() || prefer) {
+                info.name = name;
+                // Wi-Fi reports "associated", Ethernet "active"; either means
+                // the interface is usable.  A plain <UP,RUNNING> flag is the
+                // fallback for drivers that print neither.
+                info.up = config.find("status: active") != std::string::npos ||
+                          config.find("status: associated") != std::string::npos ||
+                          config.find("<UP,RUNNING") != std::string::npos;
+                const size_t inet = config.find("inet ");
+                if (inet != std::string::npos) {
+                    size_t end = config.find_first_of(" \t\n", inet + 5);
+                    info.address = config.substr(inet + 5, end - inet - 5);
+                }
+                const size_t netmask = config.find("netmask ");
+                if (netmask != std::string::npos) {
+                    size_t end = config.find_first_of(" \t\n", netmask + 8);
+                    info.netmask = NetmaskFromHex(
+                        config.substr(netmask + 8, end - netmask - 8));
+                }
+                const size_t ether = config.find("ether ");
+                if (ether != std::string::npos) {
+                    size_t end = config.find_first_of(" \t\n", ether + 6);
+                    info.mac = config.substr(ether + 6, end - ether - 6);
+                }
+            }
+        }
+        if (prefer && !info.address.empty()) {
+            break;
+        }
+    }
+    return info;
 }
 
 } // namespace
 
-SettingsForm::SettingsForm() = default;
-SettingsForm::~SettingsForm() = default;
+SettingsForm::SettingsForm(const std::string& startSection)
+    : m_startSection(startSection)
+{
+    BuildPalette();
+}
+
+SettingsForm::~SettingsForm()
+{
+    StopDateTimeTimer();
+}
 
 U8String SettingsForm::GetSkinFolder() { return ""; }
 U8String SettingsForm::GetSkinFile() { return ""; }
@@ -58,8 +237,8 @@ U8String SettingsForm::GetSkinFile() { return ""; }
 void SettingsForm::GetCreateWindowAttributes(ui::WindowCreateAttributes& attrs)
 {
     attrs.m_bInitSizeDefined = true;
-    attrs.m_szInitSize.cx = 860;
-    attrs.m_szInitSize.cy = 600;
+    attrs.m_szInitSize.cx = 980;
+    attrs.m_szInitSize.cy = 700;
     attrs.m_bShadowAttached = false;
     attrs.m_bShadowAttachedDefined = true;
     attrs.m_bIsLayeredWindow = true;
@@ -74,197 +253,664 @@ void SettingsForm::GetCreateWindowAttributes(ui::WindowCreateAttributes& attrs)
 void SettingsForm::OnInitWindow()
 {
     SetShadowAttached(false);
+    pollux::ApplyLanguage();
+    pollux::ApplySavedTimezone();
+    pollux::ApplySavedInputSource();
     BuildUi();
     BaseClass::OnInitWindow();
 }
 
+void SettingsForm::BuildPalette()
+{
+    const pollux::Settings settings = pollux::Load();
+    const bool dark = pollux::IsDark(settings);
+    m_pal.accent = pollux::AccentHex(settings);
+    if (dark) {
+        m_pal.windowBg    = "#FF1E1E1F";
+        m_pal.sidebarBg   = "#FF252527";
+        m_pal.cardBg      = "#FF2C2C2E";
+        m_pal.cardBorder  = "#FF3A3A3C";
+        m_pal.text        = "#FFF5F5F7";
+        m_pal.hint        = "#FF98989D";
+        m_pal.accentSoft  = "#33" + m_pal.accent.substr(3);
+        m_pal.selection   = "#FF3A3A3C";
+        m_pal.fieldBg     = "#FF3A3A3C";
+        m_pal.danger      = "#FFFF6961";
+    } else {
+        m_pal.windowBg    = "#FFF5F5F7";
+        m_pal.sidebarBg   = "#FFEFEFF2";
+        m_pal.cardBg      = "#FFFFFFFF";
+        m_pal.cardBorder  = "#FFE2E2E7";
+        m_pal.text        = "#FF1D1D1F";
+        m_pal.hint        = "#FF6E6E73";
+        m_pal.accentSoft  = "#1A" + m_pal.accent.substr(3);
+        m_pal.selection   = "#FFE3E3E8";
+        m_pal.fieldBg     = "#FFF2F2F7";
+        m_pal.danger      = "#FFD70015";
+    }
+}
+
+ui::Label* SettingsForm::MakeLabel(const char* text, const char* font,
+                                   const char* color)
+{
+    ui::Label* label = new ui::Label(this);
+    label->SetText(U8String(text));
+    label->SetAttribute("font", font);
+    label->SetStateTextColor(ui::kControlStateNormal, color);
+    label->SetAttribute("text_align", "left,vcenter");
+    label->SetAttribute("valign", "center");
+    label->SetMouseEnabled(false);
+    return label;
+}
+
+ui::Button* SettingsForm::MakeSidebarItem(const char* label, int section)
+{
+    ui::Button* button = new ui::Button(this);
+    button->SetText(U8String(pollux::T(label)));
+    button->SetAttribute("font", "system_14");
+    button->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
+    button->SetAttribute("height", "34");
+    button->SetAttribute("width", "stretch");
+    button->SetAttribute("margin", "2,1,2,1");
+    button->SetAttribute("text_padding", "12,0,0,0");
+    button->SetAttribute("text_align", "left,vcenter");
+    button->SetAttribute("valign", "center");
+    button->SetAttribute("border_round", "7,7");
+    button->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(7, 7), false);
+    button->SetStateColorRound(ui::kControlStateHot, ui::UiSize(7, 7), false);
+    button->SetStateColor(ui::kControlStateNormal, kClear);
+    button->SetStateColor(ui::kControlStateHot, m_pal.accentSoft);
+    button->SetAttribute("cursor_type", "hand");
+    button->AttachClick([this, section](const ui::EventArgs&) {
+        ShowSection(section);
+        return true;
+    });
+    if (section >= 0 && section < kSectionCount) {
+        m_sidebarButtons[section] = button;
+    }
+    return button;
+}
+
 void SettingsForm::BuildUi()
 {
-    ui::VBox* root = new ui::VBox(this);
-    root->SetBkColor(kBg);
-    root->SetAttribute("padding", "22,22,22,22");
+    BuildPalette();
+    m_showLanguagePicker = false;
 
-    ui::Label* title = new ui::Label(this);
-    title->SetText("系统设置");
-    title->SetAttribute("font", "system_bold_24");
-    title->SetAttribute("text_color", kText);
-    title->SetAttribute("height", "42");
-    root->AddItem(title);
+    ui::HBox* root = new ui::HBox(this);
+    root->SetBkColor(m_pal.windowBg);
+    root->SetAttribute("padding", "0,0,0,0");
 
-    ui::HBox* content = new ui::HBox(this);
-    content->SetAttribute("height", "stretch");
-    root->AddItem(content);
+    // Sidebar ---------------------------------------------------------------
+    m_pSidebar = new ui::VBox(this);
+    m_pSidebar->SetBkColor(m_pal.sidebarBg);
+    m_pSidebar->SetAttribute("width", "238");
+    m_pSidebar->SetAttribute("padding", "14,18,14,14");
+    root->AddItem(m_pSidebar);
 
-    // Left sidebar, macOS System Settings style.
-    ui::VBox* sidebar = new ui::VBox(this);
-    sidebar->SetAttribute("width", "210");
-    sidebar->SetBkColor(kCard);
-    sidebar->SetBorderColor(kBorder);
-    sidebar->SetAttribute("border_size", "1");
-    sidebar->SetAttribute("border_round", "12,12");
-    sidebar->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(12, 12), false);
-    content->AddItem(sidebar);
-
-    const struct { const char* label; int index; } sections[] = {
-        { "壁纸", 0 }, { "网络", 1 }, { "Wi-Fi", 2 }, { "关于", 3 },
+    auto group = [this](const char* title) {
+        ui::Label* label = new ui::Label(this);
+        label->SetText(U8String(pollux::T(title)));
+        label->SetAttribute("font", "system_bold_12");
+        label->SetStateTextColor(ui::kControlStateNormal, m_pal.hint);
+        label->SetAttribute("height", "26");
+        label->SetAttribute("margin", "12,10,0,2");
+        label->SetAttribute("text_align", "left,bottom");
+        label->SetMouseEnabled(false);
+        m_pSidebar->AddItem(label);
     };
-    for (const auto& section : sections) {
-        ui::Button* sectionButton = new ui::Button(this);
-        sectionButton->SetText(U8String(section.label));
-        StyleSectionButton(sectionButton);
-        sectionButton->AttachClick([this, section](const ui::EventArgs&) {
-            ShowSection(section.index);
-            return true;
-        });
-        sidebar->AddItem(sectionButton);
-    }
 
-    // Right content panel.
+    group("个性化");
+    m_pSidebar->AddItem(MakeSidebarItem("外观", kAppearance));
+    m_pSidebar->AddItem(MakeSidebarItem("壁纸", kWallpaper));
+
+    group("网络");
+    m_pSidebar->AddItem(MakeSidebarItem("网络", kNetwork));
+    m_pSidebar->AddItem(MakeSidebarItem("Wi-Fi", kWifi));
+
+    group("通用");
+    m_pSidebar->AddItem(MakeSidebarItem("语言与地区", kLanguage));
+    m_pSidebar->AddItem(MakeSidebarItem("键盘", kKeyboard));
+    m_pSidebar->AddItem(MakeSidebarItem("日期与时间", kDateTime));
+
+    group("系统");
+    m_pSidebar->AddItem(MakeSidebarItem("关于本机", kAbout));
+
+    // Content ---------------------------------------------------------------
+    m_pContent = new ui::VBox(this);
+    m_pContent->SetAttribute("width", "stretch");
+    m_pContent->SetBkColor(m_pal.windowBg);
+    m_pContent->SetAttribute("padding", "30,22,30,20");
+    root->AddItem(m_pContent);
+
     m_pPanel = new ui::VBox(this);
     m_pPanel->SetAttribute("width", "stretch");
-    m_pPanel->SetAttribute("padding", "18,0,0,18");
-    content->AddItem(m_pPanel);
+    m_pContent->AddItem(m_pPanel);
 
     AttachBox(root);
-    ShowSection(0);
+
+    // argv[1] lets the shell's clock popover open Date & Time directly, and the
+    // input-source menu open Keyboard, instead of leaving the user to hunt for
+    // the item in the sidebar.
+    int start = m_currentSection;
+    const std::string& section = m_startSection;
+    if (section == "time" || section == "datetime" || section == "date") start = kDateTime;
+    else if (section == "network")    start = kNetwork;
+    else if (section == "wifi")       start = kWifi;
+    else if (section == "about")      start = kAbout;
+    else if (section == "language" || section == "region") start = kLanguage;
+    else if (section == "keyboard" || section == "input")  start = kKeyboard;
+    else if (section == "wallpaper" || section == "display") start = kWallpaper;
+    else if (section == "appearance") start = kAppearance;
+    if (start < 0 || start >= kSectionCount) {
+        start = kAppearance;
+    }
+    ShowSection(start);
 }
 
 void SettingsForm::ShowSection(int index)
 {
+    if (index < 0 || index >= kSectionCount) {
+        index = kAppearance;
+    }
     m_currentSection = index;
+    if (index != kLanguage) {
+        m_showLanguagePicker = false;
+    }
+
+    StopDateTimeTimer();
+    // Every pointer below lives in the panel that RemoveAllItems() deletes.
     m_pStatus = nullptr;
+    m_pEditTime = nullptr;
+    m_pEditDate = nullptr;
+    m_pNowLine = nullptr;
+    m_pCalendarMonth = nullptr;
+    m_pZoneLine = nullptr;
+    m_pTimeStatus = nullptr;
+    m_pTimeInput = nullptr;
+    m_pImeTest = nullptr;
+    m_pImeStatus = nullptr;
+    for (ui::Button*& button : m_calendarDays) button = nullptr;
+    for (ui::Button*& button : m_pZoneButtons) button = nullptr;
     if (m_pPanel == nullptr) {
         return;
     }
     m_pPanel->RemoveAllItems();
 
     switch (index) {
-    case 1:
-        BuildNetworkPanel(m_pPanel);
-        break;
-    case 2:
-        BuildWifiPanel(m_pPanel);
-        break;
-    case 3:
-        BuildAboutPanel(m_pPanel);
-        break;
-    case 0:
-    default:
-        BuildWallpaperPanel(m_pPanel);
-        break;
+    case kWallpaper:  BuildWallpaperPanel(m_pPanel);  break;
+    case kNetwork:    BuildNetworkPanel(m_pPanel);    break;
+    case kWifi:       BuildWifiPanel(m_pPanel);       break;
+    case kLanguage:   BuildLanguagePanel(m_pPanel);   break;
+    case kKeyboard:   BuildKeyboardPanel(m_pPanel);   break;
+    case kDateTime:   BuildDateTimePanel(m_pPanel);   break;
+    case kAbout:      BuildAboutPanel(m_pPanel);      break;
+    case kAppearance:
+    default:          BuildAppearancePanel(m_pPanel); break;
+    }
+    RefreshSidebar();
+}
+
+void SettingsForm::RefreshSidebar()
+{
+    for (int i = 0; i < kSectionCount; ++i) {
+        ui::Button* button = m_sidebarButtons[i];
+        if (button == nullptr) {
+            continue;
+        }
+        const bool selected = (i == m_currentSection);
+        button->SetStateColor(ui::kControlStateNormal,
+                              selected ? m_pal.selection : kClear);
+        button->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
     }
 }
 
+void SettingsForm::RebuildUi()
+{
+    StopDateTimeTimer();
+    m_rebuildTimerId = 0;
+    // The tree is about to be replaced; nothing below may point into it.
+    m_pSidebar = nullptr;
+    m_pPanel = nullptr;
+    m_pContent = nullptr;
+    for (ui::Button*& button : m_sidebarButtons) button = nullptr;
+    m_pStatus = nullptr;
+    m_pImeTest = nullptr;
+    m_pImeStatus = nullptr;
+    m_pEditTime = nullptr;
+    m_pEditDate = nullptr;
+    m_pNowLine = nullptr;
+    m_pCalendarMonth = nullptr;
+    m_pZoneLine = nullptr;
+    m_pTimeStatus = nullptr;
+    m_pTimeInput = nullptr;
+    for (ui::Button*& button : m_calendarDays) button = nullptr;
+    for (ui::Button*& button : m_pZoneButtons) button = nullptr;
+    BuildUi();
+}
+
+void SettingsForm::ScheduleRebuild()
+{
+    if (m_rebuildTimerId != 0) {
+        return;
+    }
+    // Deferred: AttachBox() deletes the control tree synchronously, which would
+    // destroy the button whose click is still on the stack.
+    m_rebuildTimerId = ui::GlobalManager::Instance().Timer().AddTimer(
+        GetWeakFlag(), [this]() {
+            m_rebuildTimerId = 0;
+            RebuildUi();
+        }, 10, 1);
+}
+
+// ---------------------------------------------------------------------------
+// Shared builders
+// ---------------------------------------------------------------------------
+ui::Label* SettingsForm::AddTitle(ui::VBox* panel, const char* text)
+{
+    ui::Label* title = new ui::Label(this);
+    title->SetText(U8String(pollux::T(text)));
+    title->SetAttribute("font", "system_bold_22");
+    title->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
+    title->SetAttribute("height", "40");
+    title->SetAttribute("text_align", "left,vcenter");
+    title->SetMouseEnabled(false);
+    panel->AddItem(title);
+    return title;
+}
+
+ui::VBox* SettingsForm::AddCard(ui::VBox* panel)
+{
+    ui::VBox* card = new ui::VBox(this);
+    card->SetBkColor(m_pal.cardBg);
+    card->SetAttribute("height", "auto");
+    card->SetBorderColor(m_pal.cardBorder);
+    card->SetAttribute("border_size", "1");
+    card->SetAttribute("border_round", "12,12");
+    card->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(12, 12), false);
+    card->SetAttribute("padding", "16,4,16,4");
+    card->SetAttribute("margin", "0,10,0,0");
+    panel->AddItem(card);
+    return card;
+}
+
+ui::HBox* SettingsForm::AddRow(ui::VBox* card, const char* label,
+                               const char* detail, int height)
+{
+    ui::HBox* row = new ui::HBox(this);
+    row->SetAttribute("height", std::to_string(height));
+
+    ui::Label* name = MakeLabel(pollux::T(label).c_str(), "system_14", m_pal.text.c_str());
+    name->SetAttribute("width", "stretch");
+    row->AddItem(name);
+
+    if (detail != nullptr && detail[0] != '\0') {
+        ui::Label* extra = MakeLabel(pollux::T(detail).c_str(), "system_12",
+                                     m_pal.hint.c_str());
+        extra->SetAttribute("text_align", "right,vcenter");
+        extra->SetAttribute("margin", "0,0,10,0");
+        row->AddItem(extra);
+    }
+    card->AddItem(row);
+    return row;
+}
+
+void SettingsForm::AddDivider(ui::VBox* card)
+{
+    ui::Control* line = new ui::Control(this);
+    line->SetBkColor(m_pal.cardBorder);
+    line->SetAttribute("height", "1");
+    line->SetAttribute("width", "stretch");
+    line->SetMouseEnabled(false);
+    card->AddItem(line);
+}
+
+ui::Label* SettingsForm::AddNote(ui::VBox* panel, const char* text)
+{
+    ui::Label* note = new ui::Label(this);
+    note->SetText(U8String(pollux::T(text)));
+    note->SetAttribute("font", "system_12");
+    note->SetStateTextColor(ui::kControlStateNormal, m_pal.hint);
+    // Translated notes are longer than the Chinese ones: let the text wrap and
+    // let the label grow instead of clipping at the window edge.
+    note->SetAttribute("multi_line", "true");
+    note->SetAttribute("width", "stretch");
+    note->SetAttribute("height", "auto");
+    note->SetAttribute("margin", "4,8,4,0");
+    note->SetAttribute("text_align", "left,top");
+    note->SetMouseEnabled(false);
+    panel->AddItem(note);
+    return note;
+}
+
+ui::Button* SettingsForm::MakeChip(const char* text, bool selected, int width)
+{
+    ui::Button* button = new ui::Button(this);
+    button->SetText(U8String(pollux::T(text)));
+    button->SetAttribute("font", "system_14");
+    button->SetAttribute("text_align", "hcenter,vcenter");
+    button->SetAttribute("valign", "center");
+    button->SetAttribute("height", "30");
+    button->SetAttribute("width", width > 0 ? std::to_string(width) : "auto");
+    button->SetAttribute("text_padding", "12,0,12,0");
+    button->SetAttribute("margin", "2,2,2,2");
+    button->SetAttribute("border_round", "8,8");
+    button->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(8, 8), false);
+    button->SetStateColorRound(ui::kControlStateHot, ui::UiSize(8, 8), false);
+    button->SetAttribute("cursor_type", "hand");
+    if (selected) {
+        button->SetStateColor(ui::kControlStateNormal, m_pal.accent);
+        button->SetStateColor(ui::kControlStateHot, m_pal.accent);
+        button->SetStateTextColor(ui::kControlStateNormal, "#FFFFFFFF");
+        button->SetStateTextColor(ui::kControlStateHot, "#FFFFFFFF");
+    } else {
+        button->SetStateColor(ui::kControlStateNormal, m_pal.fieldBg);
+        button->SetStateColor(ui::kControlStateHot, m_pal.accentSoft);
+        button->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
+        button->SetStateTextColor(ui::kControlStateHot, m_pal.text);
+    }
+    return button;
+}
+
+ui::Button* SettingsForm::MakeAction(const char* text, bool primary)
+{
+    ui::Button* button = new ui::Button(this);
+    button->SetText(U8String(pollux::T(text)));
+    button->SetAttribute("font", "system_14");
+    button->SetAttribute("text_align", "hcenter,vcenter");
+    button->SetAttribute("valign", "center");
+    button->SetAttribute("height", "32");
+    button->SetAttribute("width", "auto");
+    button->SetAttribute("text_padding", "16,0,16,0");
+    button->SetAttribute("margin", "0,2,0,2");
+    button->SetAttribute("border_round", "8,8");
+    button->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(8, 8), false);
+    button->SetStateColorRound(ui::kControlStateHot, ui::UiSize(8, 8), false);
+    button->SetAttribute("cursor_type", "hand");
+    if (primary) {
+        button->SetStateColor(ui::kControlStateNormal, m_pal.accent);
+        button->SetStateColor(ui::kControlStateHot, m_pal.accent);
+        button->SetStateTextColor(ui::kControlStateNormal, "#FFFFFFFF");
+        button->SetStateTextColor(ui::kControlStateHot, "#FFFFFFFF");
+    } else {
+        button->SetStateColor(ui::kControlStateNormal, m_pal.fieldBg);
+        button->SetStateColor(ui::kControlStateHot, m_pal.accentSoft);
+        button->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
+        button->SetStateTextColor(ui::kControlStateHot, m_pal.text);
+    }
+    return button;
+}
+
+ui::Button* SettingsForm::MakeSwatch(const char* color, bool selected)
+{
+    ui::Button* button = new ui::Button(this);
+    button->SetText(selected ? U8String("\xE2\x9C\x93") : U8String());
+    button->SetAttribute("font", "system_bold_14");
+    button->SetAttribute("text_align", "hcenter,vcenter");
+    button->SetAttribute("valign", "center");
+    button->SetAttribute("height", "28");
+    button->SetAttribute("width", "28");
+    button->SetAttribute("margin", "4,2,4,2");
+    button->SetAttribute("border_round", "14,14");
+    button->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(14, 14), false);
+    button->SetStateColorRound(ui::kControlStateHot, ui::UiSize(14, 14), false);
+    button->SetStateColor(ui::kControlStateNormal, color);
+    button->SetStateColor(ui::kControlStateHot, color);
+    button->SetStateTextColor(ui::kControlStateNormal, "#FFFFFFFF");
+    button->SetStateTextColor(ui::kControlStateHot, "#FFFFFFFF");
+    if (selected) {
+        button->SetBorderColor(m_pal.accent);
+        button->SetAttribute("border_size", "2");
+    }
+    button->SetAttribute("cursor_type", "hand");
+    return button;
+}
+
+// ---------------------------------------------------------------------------
+// Appearance
+// ---------------------------------------------------------------------------
+void SettingsForm::BuildAppearancePanel(ui::VBox* panel)
+{
+    const pollux::Settings settings = pollux::Load();
+
+    AddTitle(panel, "外观");
+
+    ui::VBox* mode = AddCard(panel);
+    ui::HBox* modeRow = AddRow(mode, "外观模式", nullptr, 50);
+    const char* modes[] = { "亮色", "深色", "自动" };
+    const char* modeValues[] = { "light", "dark", "auto" };
+    for (int i = 0; i < 3; ++i) {
+        const std::string value = modeValues[i];
+        ui::Button* chip = MakeChip(modes[i], settings.appearance == value);
+        chip->AttachClick([this, value](const ui::EventArgs&) {
+            SetAppearance(value.c_str());
+            return true;
+        });
+        modeRow->AddItem(chip);
+    }
+
+    ui::VBox* accents = AddCard(panel);
+    ui::HBox* accentRow = AddRow(accents, "强调色", nullptr, 48);
+    struct Accent { const char* name; const char* light; const char* dark; };
+    const Accent accentList[] = {
+        { "blue",     "#FF0A84FF", "#FF0A84FF" },
+        { "purple",   "#FFAF52DE", "#FFBF5AF2" },
+        { "pink",     "#FFFF2D55", "#FFFF375F" },
+        { "red",      "#FFFF3B30", "#FFFF453A" },
+        { "orange",   "#FFFF9500", "#FFFF9F0A" },
+        { "yellow",   "#FFFFCC00", "#FFFFD60A" },
+        { "green",    "#FF34C759", "#FF32D74B" },
+        { "graphite", "#FF8E8E93", "#FF98989D" },
+    };
+    const bool dark = pollux::IsDark(settings);
+    for (const Accent& accent : accentList) {
+        const std::string value = accent.name;
+        ui::Button* swatch = MakeSwatch(dark ? accent.dark : accent.light,
+                                        settings.accent == value);
+        swatch->AttachClick([this, value](const ui::EventArgs&) {
+            SetAccent(value.c_str());
+            return true;
+        });
+        accentRow->AddItem(swatch);
+    }
+
+    ui::VBox* dock = AddCard(panel);
+    ui::HBox* sizeRow = AddRow(dock, "程序坞大小", nullptr, 50);
+    const int sizes[] = { 36, 44, 56 };
+    const char* sizeNames[] = { "小", "中", "大" };
+    for (int i = 0; i < 3; ++i) {
+        const int size = sizes[i];
+        ui::Button* chip = MakeChip(sizeNames[i],
+                                    pollux::DockIconPx(settings) == size);
+        chip->AttachClick([this, size](const ui::EventArgs&) {
+            SetDockSize(size);
+            return true;
+        });
+        sizeRow->AddItem(chip);
+    }
+    AddDivider(dock);
+    ui::HBox* positionRow = AddRow(dock, "程序坞位置", nullptr, 50);
+    const char* positions[] = { "底部", "左侧", "右侧" };
+    const char* positionValues[] = { "bottom", "left", "right" };
+    for (int i = 0; i < 3; ++i) {
+        const std::string value = positionValues[i];
+        ui::Button* chip = MakeChip(positions[i], settings.dockPosition == value);
+        chip->AttachClick([this, value](const ui::EventArgs&) {
+            SetDockPosition(value.c_str());
+            return true;
+        });
+        positionRow->AddItem(chip);
+    }
+
+    AddNote(panel, "更改会立即应用到桌面。");
+}
+
+void SettingsForm::SetAppearance(const char* value)
+{
+    pollux::SaveKey(pollux::kKeyAppearance, value);
+    ScheduleRebuild();
+}
+
+void SettingsForm::SetAccent(const char* value)
+{
+    pollux::SaveKey(pollux::kKeyAccent, value);
+    ScheduleRebuild();
+}
+
+void SettingsForm::SetDockSize(int px)
+{
+    pollux::SaveKey(pollux::kKeyDockIconPx, std::to_string(px));
+    ScheduleRebuild();
+}
+
+void SettingsForm::SetDockPosition(const char* value)
+{
+    pollux::SaveKey(pollux::kKeyDockPosition, value);
+    ScheduleRebuild();
+}
+
+// ---------------------------------------------------------------------------
+// Wallpaper & display
+// ---------------------------------------------------------------------------
 void SettingsForm::BuildWallpaperPanel(ui::VBox* panel)
 {
-    ui::Label* wallpaper = new ui::Label(this);
-    wallpaper->SetText("壁纸");
-    wallpaper->SetAttribute("font", "system_bold_18");
-    wallpaper->SetAttribute("text_color", kText);
-    wallpaper->SetAttribute("height", "34");
-    panel->AddItem(wallpaper);
+    const pollux::Settings settings = pollux::Load();
+    AddTitle(panel, "壁纸");
 
-    struct Wallpaper { const char* label; const char* value; } wallpapers[] = {
-        { "海蓝", "blue" }, { "紫霞", "purple" },
-        { "深夜", "dark" }, { "森林", "green" },
+    ui::VBox* card = AddCard(panel);
+    ui::HBox* tiles = new ui::HBox(this);
+    tiles->SetAttribute("height", "96");
+    tiles->SetAttribute("margin", "0,4,0,4");
+
+    struct Wallpaper { const char* label; const char* value; const char* color; };
+    const Wallpaper wallpapers[] = {
+        { "海蓝", "blue",   "#FF6FA8DC" },
+        { "紫霞", "purple", "#FF9B7CD8" },
+        { "深夜", "dark",   "#FF3A3A46" },
+        { "森林", "green",  "#FF6FAE8B" },
     };
     for (const Wallpaper& item : wallpapers) {
-        ui::Button* button = new ui::Button(this);
-        button->SetText(U8String(item.label));
-        StyleButton(button);
-        button->AttachClick([this, item](const ui::EventArgs&) {
-            ApplyWallpaper(item.value);
+        const std::string value = item.value;
+        const bool selected = settings.wallpaper == value;
+        ui::Button* tile = new ui::Button(this);
+        tile->SetText(U8String(pollux::T(item.label)));
+        tile->SetAttribute("font", "system_bold_14");
+        tile->SetAttribute("text_align", "hcenter,vcenter");
+        tile->SetAttribute("valign", "center");
+        tile->SetAttribute("width", "128");
+        tile->SetAttribute("height", "76");
+        tile->SetAttribute("margin", "5,0,5,0");
+        tile->SetAttribute("border_round", "10,10");
+        tile->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(10, 10), false);
+        tile->SetStateColorRound(ui::kControlStateHot, ui::UiSize(10, 10), false);
+        tile->SetStateColor(ui::kControlStateNormal, item.color);
+        tile->SetStateColor(ui::kControlStateHot, item.color);
+        tile->SetStateTextColor(ui::kControlStateNormal, "#FFFFFFFF");
+        tile->SetStateTextColor(ui::kControlStateHot, "#FFFFFFFF");
+        if (selected) {
+            tile->SetBorderColor(m_pal.accent);
+            tile->SetAttribute("border_size", "3");
+        }
+        tile->SetAttribute("cursor_type", "hand");
+        tile->AttachClick([this, value](const ui::EventArgs&) {
+            ApplyWallpaper(value.c_str());
             return true;
         });
-        panel->AddItem(button);
+        tiles->AddItem(tile);
     }
+    card->AddItem(tiles);
 
-    ui::Label* resolution = new ui::Label(this);
-    resolution->SetText("分辨率");
-    resolution->SetAttribute("font", "system_bold_18");
-    resolution->SetAttribute("text_color", kText);
-    resolution->SetAttribute("height", "34");
-    resolution->SetAttribute("margin", "16,0,0,0");
-    panel->AddItem(resolution);
-
+    ui::VBox* resolution = AddCard(panel);
+    ui::HBox* row = AddRow(resolution, "分辨率", nullptr, 50);
     const char* resolutions[] = { "1920x1080", "1600x900", "1280x720" };
     for (const char* value : resolutions) {
-        ui::Button* button = new ui::Button(this);
-        button->SetText(U8String(value));
-        StyleButton(button);
-        button->AttachClick([this, value](const ui::EventArgs&) {
-            ApplyResolution(value);
+        const std::string chosen = value;
+        ui::Button* chip = MakeChip(value, settings.resolution == chosen);
+        chip->AttachClick([this, chosen](const ui::EventArgs&) {
+            ApplyResolution(chosen.c_str());
             return true;
         });
-        panel->AddItem(button);
+        row->AddItem(chip);
     }
 
-    m_pStatus = new ui::Label(this);
-    m_pStatus->SetText("修改会实时应用到桌面");
-    m_pStatus->SetAttribute("font", "system_12");
-    m_pStatus->SetAttribute("text_color", kHint);
-    m_pStatus->SetAttribute("height", "30");
-    panel->AddItem(m_pStatus);
+    AddNote(panel, "壁纸与分辨率由合成器绘制，切换时桌面立即更新。");
 }
 
+void SettingsForm::ApplyWallpaper(const char* name)
+{
+    pollux::SaveKey(pollux::kKeyWallpaper, name);
+    NotifyCompositor();
+    ScheduleRebuild();
+}
+
+void SettingsForm::ApplyResolution(const char* value)
+{
+    pollux::SaveKey(pollux::kKeyResolution, value);
+    NotifyCompositor();
+    ScheduleRebuild();
+}
+
+void SettingsForm::NotifyCompositor()
+{
+    pollux::NotifyCompositor();
+}
+
+// ---------------------------------------------------------------------------
+// Network
+// ---------------------------------------------------------------------------
 void SettingsForm::BuildNetworkPanel(ui::VBox* panel)
 {
-    ui::Label* title = new ui::Label(this);
-    title->SetText("网络");
-    title->SetAttribute("font", "system_bold_18");
-    title->SetAttribute("text_color", kText);
-    title->SetAttribute("height", "34");
-    panel->AddItem(title);
+    AddTitle(panel, "网络");
+    const NetworkInfo info = ReadNetwork();
+    const bool wireless = info.name.compare(0, 4, "wlan") == 0;
 
-    ui::Label* ethernet = new ui::Label(this);
-    ethernet->SetText("以太网  已连接");
-    ethernet->SetAttribute("font", "system_16");
-    ethernet->SetAttribute("text_color", kText);
-    ethernet->SetAttribute("height", "32");
-    panel->AddItem(ethernet);
+    ui::VBox* card = AddCard(panel);
+    ui::HBox* state = AddRow(card, wireless ? "Wi-Fi" : "以太网",
+                             info.up ? "已连接" : "未连接", 50);
+    ui::Label* dot = new ui::Label(this);
+    dot->SetText(U8String(info.up ? "●" : "○"));
+    dot->SetAttribute("font", "system_16");
+    dot->SetStateTextColor(ui::kControlStateNormal, info.up ? "#FF34C759" : m_pal.hint);
+    dot->SetAttribute("width", "24");
+    dot->SetAttribute("text_align", "hcenter,vcenter");
+    dot->SetAttribute("valign", "center");
+    dot->SetMouseEnabled(false);
+    state->AddItem(dot);
 
-    ui::Label* ip = new ui::Label(this);
-    ip->SetText("IP 地址 192.168.0.104");
-    ip->SetAttribute("font", "system_14");
-    ip->SetAttribute("text_color", kHint);
-    ip->SetAttribute("height", "28");
-    panel->AddItem(ip);
+    AddDivider(card);
+    AddRow(card, "接口", info.name.empty() ? "—" : info.name.c_str());
+    AddDivider(card);
+    AddRow(card, "IP 地址", info.address.empty() ? "—" : info.address.c_str());
+    AddDivider(card);
+    AddRow(card, "子网掩码", info.netmask.empty() ? "—" : info.netmask.c_str());
+    AddDivider(card);
+    AddRow(card, "MAC 地址", info.mac.empty() ? "—" : info.mac.c_str());
 
-    ui::Label* mask = new ui::Label(this);
-    mask->SetText("子网掩码 255.255.255.0");
-    mask->SetAttribute("font", "system_14");
-    mask->SetAttribute("text_color", kHint);
-    mask->SetAttribute("height", "28");
-    panel->AddItem(mask);
-
-    ui::Button* refresh = new ui::Button(this);
-    refresh->SetText("刷新网络状态");
-    StyleButton(refresh);
+    ui::HBox* actions = new ui::HBox(this);
+    actions->SetAttribute("height", "44");
+    actions->SetAttribute("margin", "0,4,0,0");
+    ui::Button* refresh = MakeAction("刷新", true);
     refresh->AttachClick([this](const ui::EventArgs&) {
-        NotifyCompositor();
-        if (m_pStatus != nullptr) {
-            m_pStatus->SetText("已通知 compositor 刷新状态");
-        }
+        ShowSection(kNetwork);
         return true;
     });
-    panel->AddItem(refresh);
+    actions->AddItem(refresh);
+    ui::Button* wifi = MakeAction("打开 Wi-Fi 设置…");
+    wifi->AttachClick([this](const ui::EventArgs&) {
+        std::system("\"" POLLUX_BIN "/polluxdesk_wifi\" >/dev/null 2>&1 &");
+        return true;
+    });
+    actions->AddItem(wifi);
+    panel->AddItem(actions);
 
-    m_pStatus = new ui::Label(this);
-    m_pStatus->SetText("网络状态由系统自动管理");
-    m_pStatus->SetAttribute("font", "system_12");
-    m_pStatus->SetAttribute("text_color", kHint);
-    m_pStatus->SetAttribute("height", "30");
-    panel->AddItem(m_pStatus);
+    AddNote(panel, "网络状态由系统自动管理。");
 }
 
+// ---------------------------------------------------------------------------
+// Wi-Fi
+// ---------------------------------------------------------------------------
 void SettingsForm::BuildWifiPanel(ui::VBox* panel)
 {
-    ui::Label* title = new ui::Label(this);
-    title->SetText("Wi-Fi");
-    title->SetAttribute("font", "system_bold_18");
-    title->SetAttribute("text_color", kText);
-    title->SetAttribute("height", "34");
-    panel->AddItem(title);
+    AddTitle(panel, "Wi-Fi");
 
     // The real state of the interface, not a switch that pretends.
     std::string ssid, address;
@@ -293,101 +939,1153 @@ void SettingsForm::BuildWifiPanel(ui::VBox* panel)
         at = end + 1;
     }
 
-    ui::Label* status = new ui::Label(this);
-    status->SetText(ssid.empty() ? "未连接" : U8String(ssid.c_str()));
-    status->SetAttribute("font", "system_bold_16");
-    status->SetAttribute("text_color", kText);
-    status->SetAttribute("height", "30");
-    panel->AddItem(status);
+    ui::VBox* card = AddCard(panel);
+    ui::HBox* statusRow = AddRow(card, "Wi-Fi",
+                                 ssid.empty() ? "未连接" : ssid.c_str(), 50);
+    ui::Label* dot = new ui::Label(this);
+    dot->SetText(U8String(ssid.empty() ? "○" : "●"));
+    dot->SetAttribute("font", "system_16");
+    dot->SetStateTextColor(ui::kControlStateNormal, ssid.empty() ? m_pal.hint : "#FF34C759");
+    dot->SetAttribute("width", "24");
+    dot->SetAttribute("text_align", "hcenter,vcenter");
+    dot->SetAttribute("valign", "center");
+    dot->SetMouseEnabled(false);
+    statusRow->AddItem(dot);
+    AddDivider(card);
+    AddRow(card, "IP 地址", address.empty() ? "没有分配地址" : address.c_str());
+    AddDivider(card);
+    AddRow(card, "网络名称", ssid.empty() ? "—" : ssid.c_str());
 
-    ui::Label* detail = new ui::Label(this);
-    detail->SetText(address.empty() ? "没有分配地址" : U8String(address.c_str()));
-    detail->SetAttribute("font", "system_14");
-    detail->SetAttribute("text_color", kHint);
-    detail->SetAttribute("height", "28");
-    panel->AddItem(detail);
-
-    ui::Label* note = new ui::Label(this);
-    note->SetText("扫描、选择网络和输入密码在「Wi-Fi」窗口里。");
-    note->SetAttribute("font", "system_12");
-    note->SetAttribute("text_color", kHint);
-    note->SetAttribute("height", "30");
-    panel->AddItem(note);
-
-    ui::Button* open = new ui::Button(this);
-    open->SetText("打开 Wi-Fi 设置…");
-    StyleButton(open);
+    ui::HBox* actions = new ui::HBox(this);
+    actions->SetAttribute("height", "44");
+    actions->SetAttribute("margin", "0,4,0,0");
+    ui::Button* open = MakeAction("打开 Wi-Fi 设置…", true);
     open->AttachClick([this](const ui::EventArgs&) {
         std::system("\"" POLLUX_BIN "/polluxdesk_wifi\" >/dev/null 2>&1 &");
         return true;
     });
-    panel->AddItem(open);
+    actions->AddItem(open);
+    ui::Button* refresh = MakeAction("刷新");
+    refresh->AttachClick([this](const ui::EventArgs&) {
+        ShowSection(kWifi);
+        return true;
+    });
+    actions->AddItem(refresh);
+    panel->AddItem(actions);
 
-    m_pStatus = new ui::Label(this);
-    m_pStatus->SetText("");
-    m_pStatus->SetAttribute("font", "system_12");
-    m_pStatus->SetAttribute("text_color", kHint);
-    m_pStatus->SetAttribute("height", "30");
-    panel->AddItem(m_pStatus);
+    AddNote(panel, "扫描、选择网络和输入密码在「Wi-Fi」窗口里。");
 }
 
+// ---------------------------------------------------------------------------
+// Language & Region
+// ---------------------------------------------------------------------------
+void SettingsForm::BuildLanguagePanel(ui::VBox* panel)
+{
+    AddTitle(panel, "语言与地区");
+    const std::vector<std::string> preferred = pollux::PreferredLanguages();
+    const std::string effective = pollux::EffectiveLanguage();
+
+    ui::VBox* list = AddCard(panel);
+    for (size_t i = 0; i < preferred.size(); ++i) {
+        const std::string code = preferred[i];
+        ui::HBox* row = new ui::HBox(this);
+        row->SetAttribute("height", "52");
+    
+        ui::Button* name = new ui::Button(this);
+        name->SetText(U8String(pollux::LanguageNativeName(code)));
+        name->SetAttribute("font", "system_14");
+        name->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
+        name->SetAttribute("text_align", "left,vcenter");
+        name->SetAttribute("valign", "center");
+        name->SetAttribute("width", "stretch");
+        name->SetAttribute("height", "44");
+        name->SetAttribute("text_padding", "2,0,0,0");
+        name->SetStateColor(ui::kControlStateNormal, kClear);
+        name->SetStateColor(ui::kControlStateHot, kClear);
+        name->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
+        name->SetAttribute("cursor_type", "hand");
+        name->AttachClick([this, code](const ui::EventArgs&) {
+            SetPreferredLanguage(code);
+            return true;
+        });
+        row->AddItem(name);
+
+        if (code == effective) {
+            ui::Label* check = MakeLabel("\xE2\x9C\x93", "system_bold_14",
+                                         m_pal.accent.c_str());
+            check->SetAttribute("width", "24");
+            check->SetAttribute("text_align", "hcenter,vcenter");
+            row->AddItem(check);
+        } else {
+            ui::Label* spacer = MakeLabel("", "system_12", m_pal.hint.c_str());
+            spacer->SetAttribute("width", "24");
+            row->AddItem(spacer);
+        }
+
+        auto smallButton = [this](const char* glyph) {
+            ui::Button* button = new ui::Button(this);
+            button->SetText(U8String(glyph));
+            button->SetAttribute("font", "system_14");
+            button->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
+            button->SetAttribute("text_align", "hcenter,vcenter");
+            button->SetAttribute("valign", "center");
+            button->SetAttribute("width", "28");
+            button->SetAttribute("height", "26");
+            button->SetAttribute("margin", "2,0,2,0");
+            button->SetAttribute("border_round", "6,6");
+            button->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(6, 6), false);
+            button->SetStateColorRound(ui::kControlStateHot, ui::UiSize(6, 6), false);
+            button->SetStateColor(ui::kControlStateNormal, kClear);
+            button->SetStateColor(ui::kControlStateHot, m_pal.accentSoft);
+            button->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
+            button->SetAttribute("cursor_type", "hand");
+            return button;
+        };
+
+        if (i > 0) {
+            ui::Button* up = smallButton("\xE2\x86\x91");
+            up->AttachClick([this, code](const ui::EventArgs&) {
+                MoveLanguage(code, -1);
+                return true;
+            });
+            row->AddItem(up);
+        }
+        if (i + 1 < preferred.size()) {
+            ui::Button* down = smallButton("\xE2\x86\x93");
+            down->AttachClick([this, code](const ui::EventArgs&) {
+                MoveLanguage(code, 1);
+                return true;
+            });
+            row->AddItem(down);
+        }
+        if (preferred.size() > 1) {
+            ui::Button* remove = smallButton("\xC3\x97");
+            remove->AttachClick([this, code](const ui::EventArgs&) {
+                RemoveLanguage(code);
+                return true;
+            });
+            row->AddItem(remove);
+        }
+
+        list->AddItem(row);
+        if (i + 1 < preferred.size()) {
+            AddDivider(list);
+        }
+    }
+
+    ui::HBox* addRow = new ui::HBox(this);
+    addRow->SetAttribute("height", "44");
+    ui::Button* add = MakeAction(m_showLanguagePicker ? "完成" : "+ 添加语言…");
+    add->AttachClick([this](const ui::EventArgs&) {
+        m_showLanguagePicker = !m_showLanguagePicker;
+        ShowSection(kLanguage);
+        return true;
+    });
+    addRow->AddItem(add);
+    list->AddItem(addRow);
+
+    AddNote(panel, "首选语言用于菜单与设置；更改后立即生效。");
+
+    if (m_showLanguagePicker) {
+        ui::VBox* picker = AddCard(panel);
+        ui::Label* heading = MakeLabel(pollux::T("添加语言").c_str(),
+                                       "system_bold_12", m_pal.hint.c_str());
+        heading->SetAttribute("height", "28");
+        picker->AddItem(heading);
+        bool any = false;
+        for (const pollux::LanguageOption& option : pollux::kLanguages) {
+            const std::string code = option.code;
+            bool already = false;
+            for (const std::string& existing : preferred) {
+                if (existing == code) {
+                    already = true;
+                    break;
+                }
+            }
+            if (already) {
+                continue;
+            }
+            any = true;
+            ui::HBox* row = new ui::HBox(this);
+            row->SetAttribute("height", "44");
+                    ui::Label* name = MakeLabel(option.nativeName, "system_14",
+                                        m_pal.text.c_str());
+            name->SetAttribute("width", "stretch");
+            row->AddItem(name);
+            ui::Button* addButton = MakeAction("添加");
+            addButton->AttachClick([this, code](const ui::EventArgs&) {
+                AddLanguage(code);
+                return true;
+            });
+            row->AddItem(addButton);
+            picker->AddItem(row);
+            AddDivider(picker);
+        }
+        if (!any) {
+            ui::Label* none = MakeLabel("所有语言都已添加。", "system_12",
+                                        m_pal.hint.c_str());
+            none->SetAttribute("height", "32");
+            picker->AddItem(none);
+        }
+    }
+
+    // Region & time zone.
+    ui::VBox* region = AddCard(panel);
+    ui::Label* heading = MakeLabel(pollux::T("地区").c_str(),
+                                   "system_bold_12", m_pal.hint.c_str());
+    heading->SetAttribute("height", "30");
+    region->AddItem(heading);
+    ui::HBox* zoneRow = AddRow(region, "时区",
+                               pollux::EffectiveTimezone(pollux::Load()).c_str(), 46);
+    ui::Button* time = MakeAction("日期与时间…");
+    time->AttachClick([this](const ui::EventArgs&) {
+        ShowSection(kDateTime);
+        return true;
+    });
+    zoneRow->AddItem(time);
+
+    AddNote(panel, "界面文字随首选语言切换；其他应用在下次打开时使用新的语言。");
+}
+
+void SettingsForm::SetPreferredLanguage(const std::string& code)
+{
+    std::vector<std::string> list = pollux::PreferredLanguages();
+    list.erase(std::remove(list.begin(), list.end(), code), list.end());
+    list.insert(list.begin(), code);
+    pollux::SaveLanguagePreference(list);
+    pollux::ApplyLanguage();
+    ScheduleRebuild();
+}
+
+void SettingsForm::AddLanguage(const std::string& code)
+{
+    std::vector<std::string> list = pollux::PreferredLanguages();
+    if (std::find(list.begin(), list.end(), code) == list.end()) {
+        list.push_back(code);
+        pollux::SaveLanguagePreference(list);
+        pollux::ApplyLanguage();
+    }
+    m_showLanguagePicker = false;
+    ScheduleRebuild();
+}
+
+void SettingsForm::RemoveLanguage(const std::string& code)
+{
+    std::vector<std::string> list = pollux::PreferredLanguages();
+    if (list.size() <= 1) {
+        return;
+    }
+    list.erase(std::remove(list.begin(), list.end(), code), list.end());
+    pollux::SaveLanguagePreference(list);
+    pollux::ApplyLanguage();
+    ScheduleRebuild();
+}
+
+void SettingsForm::MoveLanguage(const std::string& code, int delta)
+{
+    std::vector<std::string> list = pollux::PreferredLanguages();
+    for (size_t i = 0; i < list.size(); ++i) {
+        if (list[i] != code) {
+            continue;
+        }
+        const int target = static_cast<int>(i) + delta;
+        if (target < 0 || target >= static_cast<int>(list.size())) {
+            return;
+        }
+        std::swap(list[i], list[target]);
+        break;
+    }
+    pollux::SaveLanguagePreference(list);
+    pollux::ApplyLanguage();
+    ScheduleRebuild();
+}
+
+// ---------------------------------------------------------------------------
+// Keyboard
+// ---------------------------------------------------------------------------
+void SettingsForm::BuildKeyboardPanel(ui::VBox* panel)
+{
+    AddTitle(panel, "键盘");
+    const std::string source = pollux::EffectiveInputSource();
+
+    ui::VBox* sources = AddCard(panel);
+    ui::Label* heading = MakeLabel(pollux::T("输入源").c_str(),
+                                   "system_bold_12", m_pal.hint.c_str());
+    heading->SetAttribute("height", "30");
+    sources->AddItem(heading);
+
+    struct SourceRow { const char* label; const char* code; const char* detail; };
+    const SourceRow rows[] = {
+        { "English (ABC)", "en", "英语" },
+        { "简体中文 · 拼音", "pinyin", "拼音" },
+    };
+    for (int i = 0; i < 2; ++i) {
+        const std::string code = rows[i].code;
+        const bool selected = source == code;
+        ui::HBox* row = new ui::HBox(this);
+        row->SetAttribute("height", "48");
+            ui::Button* name = new ui::Button(this);
+        name->SetText(U8String(pollux::T(rows[i].label)));
+        name->SetAttribute("font", "system_14");
+        name->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
+        name->SetAttribute("text_align", "left,vcenter");
+        name->SetAttribute("valign", "center");
+        name->SetAttribute("width", "stretch");
+        name->SetAttribute("height", "40");
+        name->SetStateColor(ui::kControlStateNormal, kClear);
+        name->SetStateColor(ui::kControlStateHot, kClear);
+        name->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
+        name->SetAttribute("cursor_type", "hand");
+        name->AttachClick([this, code](const ui::EventArgs&) {
+            SetInputSource(code.c_str());
+            return true;
+        });
+        row->AddItem(name);
+        ui::Label* check = MakeLabel(selected ? "\xE2\x9C\x93" : "",
+                                     "system_bold_14", m_pal.accent.c_str());
+        check->SetAttribute("width", "24");
+        check->SetAttribute("text_align", "hcenter,vcenter");
+        row->AddItem(check);
+        sources->AddItem(row);
+        if (i == 0) {
+            AddDivider(sources);
+        }
+    }
+    AddDivider(sources);
+    ui::HBox* shortcut = AddRow(sources, "切换输入源", "Control + Space", 42);
+
+    ui::VBox* test = AddCard(panel);
+    ui::Label* testHeading = MakeLabel(pollux::T("试打").c_str(),
+                                       "system_bold_12", m_pal.hint.c_str());
+    testHeading->SetAttribute("height", "30");
+    test->AddItem(testHeading);
+
+    m_pImeTest = new pollux::ImeRichEdit(this);
+    m_pImeTest->SetAttribute("width", "stretch");
+    m_pImeTest->SetAttribute("height", "40");
+    m_pImeTest->SetAttribute("valign", "center");
+    m_pImeTest->SetAttribute("border_round", "8,8");
+    m_pImeTest->SetAttribute("border_size", "1");
+    m_pImeTest->SetAttribute("text_padding", "10,0,10,0");
+    m_pImeTest->SetFontId("system_14");
+    m_pImeTest->SetBkColor(m_pal.fieldBg);
+    m_pImeTest->SetBorderColor(m_pal.cardBorder);
+    m_pImeTest->SetTextColor(m_pal.text);
+    m_pImeTest->onSourceChanged = [this](bool) {
+        ScheduleRebuild();
+    };
+    ui::HBox* fieldRow = new ui::HBox(this);
+    fieldRow->SetAttribute("height", "52");
+    ui::Label* fieldName = MakeLabel(pollux::T("在这里输入").c_str(),
+                                     "system_14", m_pal.text.c_str());
+    fieldName->SetAttribute("width", "110");
+    fieldRow->AddItem(fieldName);
+    m_pImeTest->SetAttribute("width", "stretch");
+    fieldRow->AddItem(m_pImeTest);
+    test->AddItem(fieldRow);
+
+    m_pImeStatus = MakeLabel("", "system_12", m_pal.hint.c_str());
+    m_pImeStatus->SetAttribute("height", "30");
+    test->AddItem(m_pImeStatus);
+    RefreshKeyboardStatus();
+    // Opening the panel to try the input method should not require hunting for
+    // the field first: the try-here box takes the caret immediately.
+    m_pImeTest->SetFocus();
+
+    AddNote(panel, "输入拼音后按空格选字，数字键选候选，Esc 取消。拼音输入在所有 PolluxOS 窗口内生效；终端等自绘窗口暂不支持。");
+}
+
+void SettingsForm::SetInputSource(const char* code)
+{
+    if (code == nullptr || code[0] == '\0') {
+        return;
+    }
+    pollux::SetImeInputEnabled(std::string(code) != "en");
+    ScheduleRebuild();
+}
+
+void SettingsForm::RefreshKeyboardStatus()
+{
+    if (m_pImeStatus == nullptr) {
+        return;
+    }
+    const bool pinyin = pollux::ImeInputEnabled();
+    m_pImeStatus->SetText(U8String(pollux::T("当前输入源：")) +
+                          U8String(pollux::T(pinyin ? "简体中文 · 拼音"
+                                                    : "English (ABC)")));
+}
+
+// ---------------------------------------------------------------------------
+// Date & Time
+// ---------------------------------------------------------------------------
+void SettingsForm::BuildDateTimePanel(ui::VBox* panel)
+{
+    m_editEpoch = std::time(nullptr);
+    m_editDirty = false;
+    m_zone = pollux::Load().timezone;
+    m_pendingToken.clear();
+    m_pendingKind = 0;
+
+    struct tm now;
+    ::localtime_r(&m_editEpoch, &now);
+    m_calYear = now.tm_year + 1900;
+    m_calMonth = now.tm_mon + 1;
+    for (ui::Button*& day : m_calendarDays) {
+        day = nullptr;
+    }
+
+    AddTitle(panel, "日期与时间");
+
+    ui::VBox* clockCard = AddCard(panel);
+
+    // Calendar on the left, editable time on the right.  The old arrow
+    // stepper made a wrong year a two-click affair and a wrong day up to 31,
+    // and nothing showed the weekday layout; a real month grid plus a typed
+    // time is both faster and easier to read.
+    ui::HBox* body = new ui::HBox(this);
+    body->SetAttribute("height", "auto");
+    body->SetAttribute("width", "stretch");
+    clockCard->AddItem(body);
+
+    // --- calendar ---------------------------------------------------------
+    ui::VBox* calendar = new ui::VBox(this);
+    calendar->SetAttribute("width", "294");
+    calendar->SetAttribute("height", "auto");
+    body->AddItem(calendar);
+
+    ui::HBox* nav = new ui::HBox(this);
+    nav->SetAttribute("height", "30");
+    nav->SetAttribute("width", "stretch");
+    calendar->AddItem(nav);
+
+    auto makeNav = [this](const char* text, int width) {
+        ui::Button* button = new ui::Button(this);
+        button->SetText(U8String(text));
+        button->SetAttribute("font", "system_14");
+        button->SetAttribute("text_align", "hcenter,vcenter");
+        button->SetAttribute("valign", "center");
+        button->SetAttribute("width", std::to_string(width));
+        button->SetAttribute("height", "26");
+        button->SetAttribute("margin", "0,0,4,0");
+        button->SetAttribute("border_round", "7,7");
+        button->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(7, 7), false);
+        button->SetStateColorRound(ui::kControlStateHot, ui::UiSize(7, 7), false);
+        button->SetStateColor(ui::kControlStateNormal, m_pal.fieldBg);
+        button->SetStateColor(ui::kControlStateHot, m_pal.accentSoft);
+        button->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
+        button->SetAttribute("cursor_type", "hand");
+        return button;
+    };
+
+    ui::Button* prev = makeNav("<", 28);
+    prev->AttachClick([this](const ui::EventArgs&) {
+        StepCalendarMonth(-1);
+        return true;
+    });
+    nav->AddItem(prev);
+
+    m_pCalendarMonth = new ui::Label(this);
+    m_pCalendarMonth->SetAttribute("font", "system_13");
+    m_pCalendarMonth->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
+    m_pCalendarMonth->SetAttribute("text_align", "hcenter,vcenter");
+    m_pCalendarMonth->SetAttribute("width", "stretch");
+    m_pCalendarMonth->SetAttribute("valign", "center");
+    m_pCalendarMonth->SetMouseEnabled(false);
+    nav->AddItem(m_pCalendarMonth);
+
+    ui::Button* next = makeNav(">", 28);
+    next->AttachClick([this](const ui::EventArgs&) {
+        StepCalendarMonth(1);
+        return true;
+    });
+    nav->AddItem(next);
+
+    ui::Button* today = makeNav("今天", 46);
+    today->SetAttribute("margin", "0,0,0,0");
+    today->SetAttribute("font", "system_12");
+    today->AttachClick([this](const ui::EventArgs&) {
+        JumpCalendarToToday();
+        return true;
+    });
+    nav->AddItem(today);
+
+    ui::HBox* weekdays = new ui::HBox(this);
+    weekdays->SetAttribute("height", "22");
+    weekdays->SetAttribute("width", "stretch");
+    weekdays->SetAttribute("margin", "0,2,0,0");
+    for (int i = 0; i < 7; ++i) {
+        ui::Label* name = new ui::Label(this);
+        name->SetText(U8String(pollux::WeekdayNarrow(i)));
+        name->SetAttribute("font", "system_12");
+        name->SetStateTextColor(ui::kControlStateNormal, m_pal.hint);
+        name->SetAttribute("text_align", "hcenter,vcenter");
+        name->SetAttribute("width", "38");
+        name->SetAttribute("height", "20");
+        name->SetAttribute("margin", "2,0,2,0");
+        name->SetMouseEnabled(false);
+        weekdays->AddItem(name);
+    }
+    calendar->AddItem(weekdays);
+
+    for (int row = 0; row < 6; ++row) {
+        ui::HBox* pRow = new ui::HBox(this);
+        pRow->SetAttribute("height", "30");
+        pRow->SetAttribute("width", "stretch");
+        for (int col = 0; col < 7; ++col) {
+            ui::Button* day = new ui::Button(this);
+            day->SetAttribute("font", "system_13");
+            day->SetAttribute("text_align", "hcenter,vcenter");
+            day->SetAttribute("valign", "center");
+            day->SetAttribute("width", "38");
+            day->SetAttribute("height", "28");
+            day->SetAttribute("margin", "2,1,2,1");
+            day->SetAttribute("cursor_type", "hand");
+            day->SetStateColor(ui::kControlStateNormal, kClear);
+            day->SetStateColor(ui::kControlStateHot, m_pal.accentSoft);
+            day->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
+            day->SetStateTextColor(ui::kControlStateHot, m_pal.text);
+            day->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(8, 8), false);
+            day->SetStateColorRound(ui::kControlStateHot, ui::UiSize(8, 8), false);
+            day->SetAttribute("border_round", "8,8");
+            const int slot = row * 7 + col;
+            day->AttachClick([this, slot](const ui::EventArgs&) {
+                SelectCalendarDay(slot);
+                return true;
+            });
+            pRow->AddItem(day);
+            m_calendarDays[slot] = day;
+        }
+        calendar->AddItem(pRow);
+    }
+
+    // --- editable time ----------------------------------------------------
+    ui::VBox* side = new ui::VBox(this);
+    side->SetAttribute("width", "stretch");
+    side->SetAttribute("height", "auto");
+    side->SetAttribute("margin", "18,0,0,0");
+    body->AddItem(side);
+
+    m_pEditTime = new ui::Label(this);
+    m_pEditTime->SetAttribute("font", "system_bold_22");
+    m_pEditTime->SetAttribute("text_align", "left,vcenter");
+    m_pEditTime->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
+    m_pEditTime->SetAttribute("height", "36");
+    m_pEditTime->SetMouseEnabled(false);
+    side->AddItem(m_pEditTime);
+
+    m_pEditDate = new ui::Label(this);
+    m_pEditDate->SetAttribute("font", "system_14");
+    m_pEditDate->SetAttribute("text_align", "left,vcenter");
+    m_pEditDate->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
+    m_pEditDate->SetAttribute("height", "24");
+    m_pEditDate->SetMouseEnabled(false);
+    side->AddItem(m_pEditDate);
+
+    m_pNowLine = new ui::Label(this);
+    m_pNowLine->SetAttribute("font", "system_12");
+    m_pNowLine->SetAttribute("text_align", "left,vcenter");
+    m_pNowLine->SetStateTextColor(ui::kControlStateNormal, m_pal.hint);
+    m_pNowLine->SetAttribute("height", "22");
+    m_pNowLine->SetMouseEnabled(false);
+    side->AddItem(m_pNowLine);
+
+    ui::Label* timeHeading = MakeLabel(pollux::T("时间").c_str(),
+                                       "system_bold_12", m_pal.hint.c_str());
+    timeHeading->SetAttribute("height", "30");
+    timeHeading->SetAttribute("margin", "0,8,0,0");
+    side->AddItem(timeHeading);
+
+    ui::HBox* timeRow = new ui::HBox(this);
+    timeRow->SetAttribute("height", "42");
+    timeRow->SetAttribute("width", "stretch");
+    side->AddItem(timeRow);
+
+    m_pTimeInput = new ui::RichEdit(this);
+    m_pTimeInput->SetAttribute("width", "132");
+    m_pTimeInput->SetAttribute("height", "38");
+    m_pTimeInput->SetAttribute("valign", "center");
+    m_pTimeInput->SetAttribute("single_line", "true");
+    m_pTimeInput->SetAttribute("want_return", "false");
+    m_pTimeInput->SetAttribute("limit_chars", "0123456789:");
+    m_pTimeInput->SetAttribute("limit_text", "8");
+    m_pTimeInput->SetAttribute("border_round", "8,8");
+    m_pTimeInput->SetAttribute("border_size", "1");
+    m_pTimeInput->SetAttribute("text_padding", "10,0,10,0");
+    m_pTimeInput->SetFontId("system_16");
+    m_pTimeInput->SetBkColor(m_pal.fieldBg);
+    m_pTimeInput->SetBorderColor(m_pal.cardBorder);
+    m_pTimeInput->SetTextColor(m_pal.text);
+    m_pTimeInput->SetTextNoEvent(FormatTimeInput(now));
+    m_pTimeInput->AttachTextChanged([this](const ui::EventArgs&) {
+        m_editDirty = true;
+        ApplyTimeInput(false);
+        return true;
+    });
+    timeRow->AddItem(m_pTimeInput);
+
+    ui::Label* format = MakeLabel("HH:MM:SS", "system_12", m_pal.hint.c_str());
+    format->SetAttribute("margin", "10,0,0,0");
+    format->SetAttribute("valign", "center");
+    timeRow->AddItem(format);
+
+    ui::HBox* timeActions = new ui::HBox(this);
+    timeActions->SetAttribute("height", "38");
+    timeActions->SetAttribute("width", "stretch");
+    timeActions->SetAttribute("margin", "0,4,0,0");
+    ui::Button* nowButton = MakeChip("现在", false, 64);
+    nowButton->AttachClick([this](const ui::EventArgs&) {
+        SetEditNow("已回到当前时间");
+        return true;
+    });
+    timeActions->AddItem(nowButton);
+    side->AddItem(timeActions);
+
+    // --- apply / sync / revert -------------------------------------------
+    ui::HBox* actions = new ui::HBox(this);
+    actions->SetAttribute("height", "42");
+    actions->SetAttribute("margin", "2,8,0,0");
+    clockCard->AddItem(actions);
+
+    ui::Button* apply = MakeAction("应用时间", true);
+    apply->AttachClick([this](const ui::EventArgs&) {
+        ApplySystemTime();
+        return true;
+    });
+    actions->AddItem(apply);
+
+    ui::Button* sync = MakeAction("网络同步");
+    sync->AttachClick([this](const ui::EventArgs&) {
+        SyncNetworkTime();
+        return true;
+    });
+    actions->AddItem(sync);
+
+    ui::Button* revert = MakeAction("还原");
+    revert->AttachClick([this](const ui::EventArgs&) {
+        SetEditNow("已还原为当前时间");
+        return true;
+    });
+    actions->AddItem(revert);
+
+    m_pTimeStatus = new ui::Label(this);
+    m_pTimeStatus->SetAttribute("font", "system_12");
+    m_pTimeStatus->SetAttribute("text_align", "left,vcenter");
+    m_pTimeStatus->SetStateTextColor(ui::kControlStateNormal, m_pal.hint);
+    m_pTimeStatus->SetAttribute("height", "24");
+    m_pTimeStatus->SetMouseEnabled(false);
+    clockCard->AddItem(m_pTimeStatus);
+
+    // Time zone: the desktop's clock can follow this without root (TZ is a
+    // per-process setting), which is what makes it work on a machine where
+    // the time service has not been enabled.
+    ui::VBox* zoneCard = AddCard(panel);
+    ui::HBox* zoneHead = new ui::HBox(this);
+    zoneHead->SetAttribute("height", "30");
+    zoneHead->AddItem(MakeLabel(pollux::T("时区").c_str(), "system_bold_12",
+                                m_pal.hint.c_str()));
+    m_pZoneLine = new ui::Label(this);
+    m_pZoneLine->SetAttribute("font", "system_12");
+    m_pZoneLine->SetAttribute("text_align", "right,vcenter");
+    m_pZoneLine->SetStateTextColor(ui::kControlStateNormal, m_pal.hint);
+    m_pZoneLine->SetAttribute("width", "stretch");
+    m_pZoneLine->SetAttribute("valign", "center");
+    m_pZoneLine->SetMouseEnabled(false);
+    zoneHead->AddItem(m_pZoneLine);
+    zoneCard->AddItem(zoneHead);
+
+    constexpr int kZoneColumns = 5;
+    const int zoneRows = (pollux::kTimezoneCount + kZoneColumns - 1) / kZoneColumns;
+    for (int row = 0; row < zoneRows; ++row) {
+        ui::HBox* pRow = new ui::HBox(this);
+        pRow->SetAttribute("height", "36");
+        for (int col = 0; col < kZoneColumns; ++col) {
+            const int index = row * kZoneColumns + col;
+            if (index >= pollux::kTimezoneCount) {
+                break;
+            }
+            ui::Button* pZone = MakeChip(
+                pollux::T(pollux::kTimezones[index].label).c_str(), false, 118);
+            const std::string zone = pollux::kTimezones[index].zone;
+            pZone->AttachClick([this, zone](const ui::EventArgs&) {
+                SelectTimezone(zone);
+                return true;
+            });
+            pRow->AddItem(pZone);
+            m_pZoneButtons[index] = pZone;
+        }
+        zoneCard->AddItem(pRow);
+    }
+
+    AddNote(panel, "点日历选择日期、输入时间后按「应用时间」；选时区立即改变桌面时钟，修改系统时间需要 pollux-timed 服务。");
+
+    RefreshTimeEditor();
+    SyncTimeInput();
+
+    // Two ticks a second so the seconds line and any pending reply are fresh
+    // without rebuilding the panel.
+    constexpr int32_t kRepeatForSession = 0x7FFFFFFF;
+    m_timeTimerId = ui::GlobalManager::Instance().Timer().AddTimer(GetWeakFlag(), [this]() {
+        UpdateDateTimeClock();
+    }, 500, kRepeatForSession);
+}
+
+void SettingsForm::UpdateDateTimeClock()
+{
+    if (m_pNowLine == nullptr) {
+        StopDateTimeTimer();
+        return;
+    }
+
+    const time_t now = std::time(nullptr);
+    if (!m_editDirty) {
+        m_editEpoch = now;
+        // Keep the typed field in step with the live clock, but never while
+        // the caret is in it: rewriting the text under the cursor would eat
+        // what the user is typing.
+        if (m_pTimeInput != nullptr && !m_pTimeInput->IsFocused()) {
+            SyncTimeInput();
+        }
+    }
+
+    struct tm edit;
+    ::localtime_r(&m_editEpoch, &edit);
+    if (m_pEditTime != nullptr) {
+        const std::string clock = pollux::FormatClock(edit, true);
+        if (m_pEditTime->GetText() != U8String(clock)) {
+            m_pEditTime->SetText(U8String(clock));
+        }
+    }
+    if (m_pEditDate != nullptr) {
+        const std::string date = pollux::FormatDateLine(edit);
+        if (m_pEditDate->GetText() != U8String(date)) {
+            m_pEditDate->SetText(U8String(date));
+        }
+    }
+
+    struct tm real;
+    ::localtime_r(&now, &real);
+    const std::string line = pollux::T("系统当前 ") +
+                             pollux::FormatDateLine(real) + " " +
+                             pollux::FormatClock(real, true);
+    m_pNowLine->SetText(U8String(line));
+
+    PollTimedRequest();
+}
+
+// Parse the time field into m_editEpoch, keeping the calendar's date.  A
+// half-typed value is ignored while typing (announce == false); Apply turns
+// the same failure into a visible message instead of silently doing nothing.
+bool SettingsForm::ApplyTimeInput(bool announce)
+{
+    if (m_pTimeInput == nullptr) {
+        return false;
+    }
+    int hour = 0;
+    int minute = 0;
+    int second = 0;
+    if (!ParseTimeOfDay(m_pTimeInput->GetText(), &hour, &minute, &second)) {
+        if (announce) {
+            SetTimeStatus(pollux::T("时间格式无效，请使用 HH:MM 或 HH:MM:SS").c_str(),
+                          true);
+        }
+        return false;
+    }
+
+    struct tm edit;
+    ::localtime_r(&m_editEpoch, &edit);
+    if (edit.tm_hour == hour && edit.tm_min == minute && edit.tm_sec == second) {
+        return true;
+    }
+    edit.tm_hour = hour;
+    edit.tm_min = minute;
+    edit.tm_sec = second;
+    edit.tm_isdst = -1;           // let mktime decide around DST edges
+    const time_t next = ::mktime(&edit);
+    if (next == static_cast<time_t>(-1)) {
+        if (announce) {
+            SetTimeStatus(pollux::T("无法换算该时间").c_str(), true);
+        }
+        return false;
+    }
+    m_editEpoch = next;
+    m_editDirty = true;
+    RefreshTimeEditor();
+    return true;
+}
+
+void SettingsForm::SyncTimeInput()
+{
+    if (m_pTimeInput == nullptr) {
+        return;
+    }
+    struct tm edit;
+    ::localtime_r(&m_editEpoch, &edit);
+    const std::string text = FormatTimeInput(edit);
+    if (m_pTimeInput->GetText() != text) {
+        m_pTimeInput->SetTextNoEvent(text);
+    }
+}
+
+void SettingsForm::SetEditNow(const char* statusKey)
+{
+    m_editDirty = false;
+    m_editEpoch = std::time(nullptr);
+    struct tm now;
+    ::localtime_r(&m_editEpoch, &now);
+    m_calYear = now.tm_year + 1900;
+    m_calMonth = now.tm_mon + 1;
+    RefreshTimeEditor();
+    SyncTimeInput();
+    if (statusKey != nullptr) {
+        SetTimeStatus(pollux::T(statusKey).c_str(), false);
+    }
+}
+
+void SettingsForm::RefreshTimeEditor()
+{
+    if (m_pEditTime == nullptr) {
+        return;
+    }
+
+    struct tm edit;
+    ::localtime_r(&m_editEpoch, &edit);
+    m_pEditTime->SetText(U8String(pollux::FormatClock(edit, true)));
+    m_pEditDate->SetText(U8String(pollux::FormatDateLine(edit)));
+
+    for (int i = 0; i < pollux::kTimezoneCount; ++i) {
+        ui::Button* button = m_pZoneButtons[i];
+        if (button == nullptr) {
+            continue;
+        }
+        const bool selected = m_zone == pollux::kTimezones[i].zone;
+        button->SetStateColor(ui::kControlStateNormal,
+                              selected ? m_pal.accent : m_pal.fieldBg);
+        button->SetStateTextColor(ui::kControlStateNormal,
+                                  selected ? "#FFFFFFFF" : m_pal.text);
+    }
+    if (m_pZoneLine != nullptr) {
+        const std::string zone =
+            m_zone.empty() ? pollux::SystemTimezoneName() : m_zone;
+        m_pZoneLine->SetText(U8String(pollux::T("当前 ")) + U8String(zone));
+    }
+    UpdateCalendarGrid();
+}
+
+void SettingsForm::UpdateCalendarGrid()
+{
+    if (m_pCalendarMonth == nullptr || m_calendarDays[0] == nullptr) {
+        return;
+    }
+
+    m_pCalendarMonth->SetText(U8String(
+        pollux::FormatMonthLine(m_calYear, m_calMonth)));
+
+    const int lead = CalendarLead(m_calYear, m_calMonth);
+    const int days = DaysInMonth(m_calYear, m_calMonth);
+
+    struct tm selected;
+    ::localtime_r(&m_editEpoch, &selected);
+    const int selYear = selected.tm_year + 1900;
+    const int selMonth = selected.tm_mon + 1;
+    const int selDay = selected.tm_mday;
+
+    const time_t now = std::time(nullptr);
+    struct tm today;
+    ::localtime_r(&now, &today);
+    const int todayYear = today.tm_year + 1900;
+    const int todayMonth = today.tm_mon + 1;
+    const int todayDay = today.tm_mday;
+
+    for (int slot = 0; slot < 42; ++slot) {
+        ui::Button* day = m_calendarDays[slot];
+        if (day == nullptr) {
+            continue;
+        }
+        const int number = slot - lead + 1;
+        if (number < 1 || number > days) {
+            day->SetText(U8String());
+            day->SetEnabled(false);
+            day->SetStateColor(ui::kControlStateNormal, kClear);
+            day->SetStateColor(ui::kControlStateHot, kClear);
+            day->SetAttribute("cursor_type", "arrow");
+            continue;
+        }
+
+        day->SetEnabled(true);
+        day->SetText(U8String(std::to_string(number)));
+        day->SetAttribute("cursor_type", "hand");
+
+        const bool isToday = m_calYear == todayYear &&
+                             m_calMonth == todayMonth &&
+                             number == todayDay;
+        const bool isSelected = m_calYear == selYear &&
+                                m_calMonth == selMonth &&
+                                number == selDay;
+        day->SetStateColor(ui::kControlStateNormal,
+                           isSelected ? m_pal.accent : kClear);
+        day->SetStateColor(ui::kControlStateHot,
+                           isSelected ? m_pal.accent : m_pal.accentSoft);
+        day->SetStateTextColor(ui::kControlStateNormal,
+                               isSelected ? "#FFFFFFFF"
+                                          : (isToday ? m_pal.accent : m_pal.text));
+        day->SetStateTextColor(ui::kControlStateHot,
+                               isSelected ? "#FFFFFFFF" : m_pal.text);
+    }
+}
+
+void SettingsForm::SelectCalendarDay(int slot)
+{
+    const int lead = CalendarLead(m_calYear, m_calMonth);
+    const int days = DaysInMonth(m_calYear, m_calMonth);
+    const int number = slot - lead + 1;
+    if (number < 1 || number > days) {
+        return;
+    }
+
+    struct tm edit;
+    ::localtime_r(&m_editEpoch, &edit);
+
+    // A valid entry in the time field wins over the old hour, so choosing a
+    // date keeps the time the user just typed; an unfinished one is replaced
+    // by whatever the panel last had, so Apply cannot fail on stale text.
+    int hour = edit.tm_hour;
+    int minute = edit.tm_min;
+    int second = edit.tm_sec;
+    int parsedHour = 0;
+    int parsedMinute = 0;
+    int parsedSecond = 0;
+    if (m_pTimeInput != nullptr &&
+        ParseTimeOfDay(m_pTimeInput->GetText(), &parsedHour, &parsedMinute,
+                       &parsedSecond)) {
+        hour = parsedHour;
+        minute = parsedMinute;
+        second = parsedSecond;
+    }
+
+    edit.tm_year = m_calYear - 1900;
+    edit.tm_mon = m_calMonth - 1;
+    edit.tm_mday = number;
+    edit.tm_hour = hour;
+    edit.tm_min = minute;
+    edit.tm_sec = second;
+    edit.tm_isdst = -1;
+    const time_t next = ::mktime(&edit);
+    if (next == static_cast<time_t>(-1)) {
+        return;
+    }
+
+    m_editEpoch = next;
+    m_editDirty = true;
+    RefreshTimeEditor();
+    SyncTimeInput();
+    SetTimeStatus(pollux::T("已选择日期，按「应用时间」写入系统时钟").c_str(), false);
+}
+
+void SettingsForm::StepCalendarMonth(int delta)
+{
+    int year = m_calYear;
+    int month = m_calMonth + delta;
+    while (month < 1) {
+        month += 12;
+        --year;
+    }
+    while (month > 12) {
+        month -= 12;
+        ++year;
+    }
+    m_calYear = year;
+    m_calMonth = month;
+    UpdateCalendarGrid();
+}
+
+void SettingsForm::JumpCalendarToToday()
+{
+    const time_t now = std::time(nullptr);
+    struct tm today;
+    ::localtime_r(&now, &today);
+
+    // "今天" moves the date, not the clock: a time already typed stays.
+    int hour = today.tm_hour;
+    int minute = today.tm_min;
+    int second = today.tm_sec;
+    int parsedHour = 0;
+    int parsedMinute = 0;
+    int parsedSecond = 0;
+    if (m_pTimeInput != nullptr &&
+        ParseTimeOfDay(m_pTimeInput->GetText(), &parsedHour, &parsedMinute,
+                       &parsedSecond)) {
+        hour = parsedHour;
+        minute = parsedMinute;
+        second = parsedSecond;
+    }
+
+    today.tm_hour = hour;
+    today.tm_min = minute;
+    today.tm_sec = second;
+    today.tm_isdst = -1;
+    const time_t next = ::mktime(&today);
+    if (next == static_cast<time_t>(-1)) {
+        return;
+    }
+    m_editEpoch = next;
+    m_editDirty = true;
+    m_calYear = today.tm_year + 1900;
+    m_calMonth = today.tm_mon + 1;
+    RefreshTimeEditor();
+    SyncTimeInput();
+    SetTimeStatus(pollux::T("已选择日期，按「应用时间」写入系统时钟").c_str(), false);
+}
+
+void SettingsForm::SelectTimezone(const std::string& zone)
+{
+    if (zone == m_zone) {
+        return;
+    }
+    m_zone = zone;
+    pollux::SaveKey(pollux::kKeyTimezone, zone);
+    pollux::ApplyTimezone(zone);
+    if (!zone.empty() && pollux::TimedServiceRunning()) {
+        pollux::TimedSend("zone", zone);
+    }
+    RefreshTimeEditor();
+    SetTimeStatus(U8String(pollux::T("时区已切换为 ")) +
+                      U8String(pollux::EffectiveTimezone(pollux::Load())),
+                  false);
+}
+
+void SettingsForm::ApplySystemTime()
+{
+    if (m_pendingKind != 0) {
+        return;
+    }
+    if (!ApplyTimeInput(true)) {
+        return;
+    }
+    char epoch[32];
+    std::snprintf(epoch, sizeof(epoch), "%lld",
+                  static_cast<long long>(m_editEpoch));
+    StartTimedRequest("set", epoch, 1);
+}
+
+void SettingsForm::SyncNetworkTime()
+{
+    if (m_pendingKind != 0) {
+        return;
+    }
+    StartTimedRequest("ntp", "", 2);
+}
+
+bool SettingsForm::StartTimedRequest(const char* op, const std::string& arg, int kind)
+{
+    if (!pollux::TimedServiceRunning()) {
+        SetTimeStatus(pollux::T("时间服务未运行：需要 root 启动一次 pollux-timed").c_str(), true);
+        return false;
+    }
+    const std::string token = pollux::TimedSend(op, arg);
+    if (token.empty()) {
+        SetTimeStatus(pollux::T("无法连接 pollux-timed 服务").c_str(), true);
+        return false;
+    }
+    m_pendingToken = token;
+    m_pendingKind = kind;
+    m_pendingDeadlineMs = NowMs() + (kind == 2 ? 40000ULL : 15000ULL);
+    SetTimeStatus(kind == 2 ? pollux::T("正在与网络时间同步…").c_str()
+                            : pollux::T("正在设置系统时间…").c_str(),
+                  false);
+    return true;
+}
+
+void SettingsForm::PollTimedRequest()
+{
+    if (m_pendingToken.empty()) {
+        return;
+    }
+    bool ok = false;
+    std::string message;
+    if (pollux::TimedAnswer(m_pendingToken, &ok, &message)) {
+        const int kind = m_pendingKind;
+        m_pendingToken.clear();
+        m_pendingKind = 0;
+        if (!ok) {
+            SetTimeStatus(U8String(pollux::T("失败：")) + U8String(message), true);
+            return;
+        }
+        m_editDirty = false;
+        m_editEpoch = std::time(nullptr);
+        struct tm now;
+        ::localtime_r(&m_editEpoch, &now);
+        m_calYear = now.tm_year + 1900;
+        m_calMonth = now.tm_mon + 1;
+        RefreshTimeEditor();
+        SyncTimeInput();
+        SetTimeStatus(kind == 2 ? pollux::T("已与网络时间同步").c_str()
+                                : pollux::T("系统时间已更新").c_str(),
+                      false);
+        return;
+    }
+    if (NowMs() > m_pendingDeadlineMs) {
+        m_pendingToken.clear();
+        m_pendingKind = 0;
+        SetTimeStatus(pollux::T("时间服务没有响应").c_str(), true);
+    }
+}
+
+void SettingsForm::SetTimeStatus(const U8String& text, bool error)
+{
+    if (m_pTimeStatus == nullptr) {
+        return;
+    }
+    m_pTimeStatus->SetText(text);
+    m_pTimeStatus->SetStateTextColor(ui::kControlStateNormal,
+                                     error ? m_pal.danger : m_pal.hint);
+}
+
+void SettingsForm::StopDateTimeTimer()
+{
+    if (m_timeTimerId > 0) {
+        ui::GlobalManager::Instance().Timer().RemoveTimer(m_timeTimerId);
+        m_timeTimerId = 0;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// About
+// ---------------------------------------------------------------------------
 void SettingsForm::BuildAboutPanel(ui::VBox* panel)
 {
-    ui::Label* title = new ui::Label(this);
-    title->SetText("关于 PolluxOS");
-    title->SetAttribute("font", "system_bold_18");
-    title->SetAttribute("text_color", kText);
-    title->SetAttribute("height", "34");
-    panel->AddItem(title);
+    AddTitle(panel, "关于本机");
 
-    ui::Label* version = new ui::Label(this);
-    version->SetText("版本  0.1.0");
-    version->SetAttribute("font", "system_16");
-    version->SetAttribute("text_color", kText);
-    version->SetAttribute("height", "32");
-    panel->AddItem(version);
+    std::string version = pollux::Trim(pollux::Run("uname -sr"));
+    if (version.empty()) {
+        version = "FreeBSD";
+    }
+    std::string model = pollux::Trim(pollux::Run("sysctl -n hw.model"));
+    if (model.empty()) {
+        model = "—";
+    }
+    std::string cores = pollux::Trim(pollux::Run("sysctl -n hw.ncpu"));
+    if (cores.empty()) {
+        cores = "—";
+    }
+    const std::string memoryBytes = pollux::Trim(pollux::Run("sysctl -n hw.physmem"));
+    std::string memory = "—";
+    if (!memoryBytes.empty()) {
+        const double gib = std::strtod(memoryBytes.c_str(), nullptr) / (1024.0 * 1024.0 * 1024.0);
+        char buffer[64];
+        std::snprintf(buffer, sizeof(buffer), "%.0f GB", gib);
+        memory = buffer;
+    }
 
-    ui::Label* desc = new ui::Label(this);
-    desc->SetText("PolluxOS 系统设置（简单演示版）");
-    desc->SetAttribute("font", "system_14");
-    desc->SetAttribute("text_color", kHint);
-    desc->SetAttribute("height", "28");
-    panel->AddItem(desc);
-}
+    ui::VBox* card = AddCard(panel);
+    AddRow(card, "系统", "PolluxOS 0.1.0", 46);
+    AddDivider(card);
+    AddRow(card, "内核", version.c_str(), 46);
+    AddDivider(card);
+    AddRow(card, "处理器", model.c_str(), 46);
+    AddDivider(card);
+    AddRow(card, "核心数", cores.c_str(), 46);
+    AddDivider(card);
+    AddRow(card, "内存", memory.c_str(), 46);
 
-void SettingsForm::NotifyCompositor()
-{
-    std::system("pkill -USR1 -x polluxdesk-compositor 2>/dev/null");
-}
-
-void SettingsForm::ApplyWallpaper(const char* name)
-{
-    const char* home = std::getenv("HOME");
-    if (home == nullptr) return;
-    U8String dir = U8String(home) + "/.config/polluxdesk";
-    std::string mkdirCommand = "mkdir -p '" + std::string(dir.c_str()) + "'";
-    std::system(mkdirCommand.c_str());
-    U8String path = dir + "/settings.conf";
-    FILE* file = std::fopen(path.c_str(), "a+");
-    if (file == nullptr) return;
-    std::fprintf(file, "wallpaper=%s\n", name);
-    std::fclose(file);
-    NotifyCompositor();
-    if (m_pStatus != nullptr) m_pStatus->SetText("壁纸已应用");
-}
-
-void SettingsForm::ApplyResolution(const char* value)
-{
-    const char* home = std::getenv("HOME");
-    if (home == nullptr) return;
-    U8String dir = U8String(home) + "/.config/polluxdesk";
-    std::string mkdirCommand = "mkdir -p '" + std::string(dir.c_str()) + "'";
-    std::system(mkdirCommand.c_str());
-    U8String path = dir + "/settings.conf";
-    FILE* file = std::fopen(path.c_str(), "a+");
-    if (file == nullptr) return;
-    std::fprintf(file, "resolution=%s\n", value);
-    std::fclose(file);
-    NotifyCompositor();
-    if (m_pStatus != nullptr) m_pStatus->SetText("分辨率已请求应用");
+    AddNote(panel, "PolluxOS 桌面建立在 FreeBSD 之上，界面由 dui 绘制。");
 }

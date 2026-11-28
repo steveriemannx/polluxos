@@ -30,6 +30,7 @@ make               # full chain: world → kernel → dui → polluxdesk → pol
 make world         # buildworld (+ injects KERNCONF, applies patches)
 make kernel        # buildkernel KERNCONF=POLLUXOS
 make dui           # cmake configure/build/install dui into build/prefix
+make wayst         # build the patched terminal into build/prefix/bin
 make image         # assemble dd-able build/polluxos.img
 make qemu          # boot the image in QEMU
 sh scripts/fetch.sh && sh scripts/apply-patches.sh
@@ -65,6 +66,8 @@ config/             KERNCONF/POLLUXOS, src.conf, make.conf, rc.conf (build/runti
 patches/            base patches (git format-patch) + README
 userland/dui/       dui submodule (URL TBD — not added yet; fetch.sh tolerates its absence)
 userland/polluxdesk/  desktop shell: CMakeLists.txt, main.cpp, ui/shell.xml
+userland/wayst/     terminal: vendored upstream + PolluxOS right-click menu patch
+                    (GNU make; see README.polluxos.md; flags must match the port)
 overlay/            files copied verbatim into the rootfs
 scripts/            fetch.sh, apply-patches.sh, build.sh, mkimage.sh, run-qemu.sh
 ```
@@ -74,5 +77,20 @@ scripts/            fetch.sh, apply-patches.sh, build.sh, mkimage.sh, run-qemu.s
 - dui submodule: **pending** — user must supply the repo URL, then
   `git submodule add <url> userland/dui`
 - polluxdesk: placeholder main.cpp; real taskbar/launcher UI not written yet
+- wayst: vendored and patched with a right-click Copy/Paste/Select All menu;
+  `make wayst` builds it over the package binary (`userland/wayst/README.polluxos.md`)
+- compositor primary selection: implemented (`zwp_primary_selection_device_manager_v1`)
+  so mouse-selection / middle-click paste works
 - compositor choice (weston vs sway) undecided; `config/rc.conf` has commented templates
+- time: Settings → 「日期与时间」 sets the clock/time zone/NTP. The desktop's
+  zone is a `TZ` value in `~/.config/polluxdesk/settings.conf` (no root, applies
+  within a second); the system-wide half (clock, `/etc/localtime`, sntp) runs in
+  `overlay/usr/local/sbin/pollux-timed`, started by `overlay/etc/rc.d/pollux_timed`
+  (`pollux_timed_enable="YES"` in `config/rc.conf`), and is requested over a FIFO
+  in `/var/run/pollux-timed`. Dev machines can install it with
+  `scripts/enable-time-service.sh`.
+- disks: `polluxdesk_disks` disk manager (`userland/polluxdesk/disks/`):
+  disk/partition inventory from `geom`/`gpart`/`fstyp`, a to-scale capacity
+  map, per-volume usage, and mount/unmount of the selected partition (needs a
+  passwordless `sudo -n`/`doas -n`; no format or partition editing by design)
 - installer: none; dd-able image only (image-side only; plan: bsdinstall-based later)

@@ -1,6 +1,7 @@
 #include "dui/dui.h"
 #include "PolluxTheme.h"
 #include "PolluxOSForm.h"
+#include "PolluxI18n.h"
 #include "dui/Utils/AppEntry.h"
 
 /** App: FrameworkThread subclass that serves as the DUI_APP_ENTRY target.
@@ -21,6 +22,9 @@ private:
         // is needed at runtime.
         ui::GlobalManager::Instance().Startup(
             PolluxResParam());
+        // The shell is built from its saved language preference, so a change
+        // made in System Settings survives a restart.
+        pollux::ApplyLanguage();
 
         PolluxOSForm* window = new PolluxOSForm();
         window->CreateWnd(nullptr, ui::WindowCreateParam("PolluxOS Desktop", true));
