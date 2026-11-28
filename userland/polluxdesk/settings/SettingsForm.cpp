@@ -439,7 +439,6 @@ void SettingsForm::ShowSection(int index)
     m_pBatteryHealthLine = nullptr;
     m_pBatteryCapacityLine = nullptr;
     m_pPowerService = nullptr;
-    m_pPowerStatus = nullptr;
     for (ui::Button*& button : m_calendarDays) button = nullptr;
     for (ui::Button*& button : m_pZoneButtons) button = nullptr;
     if (m_pPanel == nullptr) {
@@ -502,7 +501,6 @@ void SettingsForm::RebuildUi()
     m_pBatteryHealthLine = nullptr;
     m_pBatteryCapacityLine = nullptr;
     m_pPowerService = nullptr;
-    m_pPowerStatus = nullptr;
     for (ui::Button*& button : m_calendarDays) button = nullptr;
     for (ui::Button*& button : m_pZoneButtons) button = nullptr;
     BuildUi();
@@ -2080,6 +2078,9 @@ void SettingsForm::AddPowerChoice(ui::VBox* card, const char* label,
     for (int i = 0; i < count; ++i) {
         const int value = values[i];
         ui::Button* chip = MakeChip(names[i], current == value);
+        // Nine time choices share one row, so the default 12px side padding
+        // would push them past the card edge in English.
+        chip->SetAttribute("text_padding", "6,0,6,0");
         chip->AttachClick([this, key, value](const ui::EventArgs&) {
             pollux::SaveKey(key, std::to_string(value));
             pollux::NotifyCompositor();
@@ -2127,16 +2128,6 @@ void SettingsForm::StopPowerTimer()
         ui::GlobalManager::Instance().Timer().RemoveTimer(m_powerTimerId);
         m_powerTimerId = 0;
     }
-}
-
-void SettingsForm::SetPowerStatus(const U8String& text, bool error)
-{
-    if (m_pPowerStatus == nullptr) {
-        return;
-    }
-    m_pPowerStatus->SetText(text);
-    m_pPowerStatus->SetStateTextColor(ui::kControlStateNormal,
-                                      error ? m_pal.danger : m_pal.hint);
 }
 
 void SettingsForm::BuildBatteryPanel(ui::VBox* panel)
@@ -2208,75 +2199,39 @@ void SettingsForm::BuildBatteryPanel(ui::VBox* panel)
                          actionValues, actionNames, 4);
 
     ui::VBox* display = AddCard(panel);
-    const int displayValues[] = { 0, 1, 2, 5, 10, 15, 30 };
+    const int displayValues[] = { 0, 1, 2, 5, 10, 15, 30, 60, 120 };
     const char* displayNames[] = {
-        "从不", "1 分钟", "2 分钟", "5 分钟", "10 分钟", "15 分钟", "30 分钟"
+        "从不", "1 分", "2 分", "5 分", "10 分", "15 分",
+        "30 分", "1 小时", "2 小时"
     };
     AddPowerChoice(display, "使用电池时关闭显示器",
                    pollux::kKeyDisplaySleepBattery,
                    settings.displaySleepBatteryMin, displayValues,
-                   displayNames, 7);
+                   displayNames, 9);
     AddDivider(display);
     AddPowerChoice(display, "接通电源时关闭显示器",
                    pollux::kKeyDisplaySleepAc, settings.displaySleepAcMin,
-                   displayValues, displayNames, 7);
+                   displayValues, displayNames, 9);
 
     ui::VBox* sleep = AddCard(panel);
-    const int sleepBatteryValues[] = { 0, 5, 10, 15, 30, 60 };
+    const int sleepBatteryValues[] = { 0, 5, 10, 15, 30, 60, 120 };
     const char* sleepBatteryNames[] = {
-        "从不", "5 分钟", "10 分钟", "15 分钟", "30 分钟", "60 分钟"
+        "从不", "5 分", "10 分", "15 分", "30 分",
+        "1 小时", "2 小时"
     };
     AddPowerChoice(sleep, "使用电池时自动睡眠", pollux::kKeySleepBattery,
                    settings.sleepBatteryMin, sleepBatteryValues,
-                   sleepBatteryNames, 6);
+                   sleepBatteryNames, 7);
     AddDivider(sleep);
     const int sleepAcValues[] = { 0, 15, 30, 60, 120 };
     const char* sleepAcNames[] = {
-        "从不", "15 分钟", "30 分钟", "60 分钟", "120 分钟"
+        "从不", "15 分", "30 分", "1 小时", "2 小时"
     };
     AddPowerChoice(sleep, "接通电源时自动睡眠", pollux::kKeySleepAc,
                    settings.sleepAcMin, sleepAcValues, sleepAcNames, 5);
 
-    ui::HBox* actions = new ui::HBox(this);
-    actions->SetAttribute("height", "42");
-    actions->SetAttribute("margin", "2,12,0,0");
-    panel->AddItem(actions);
-
-    auto sendAction = [this](const char* operation, const char* okText,
-                             const char* failText) {
-        if (!pollux_power_service_running()) {
-            SetPowerStatus("电源服务未运行：需要以 root 启动一次 pollux-powerd",
-                           true);
-            return;
-        }
-        const bool ok = pollux_power_request(operation) != 0;
-        SetPowerStatus(U8String(ok ? okText : failText), !ok);
-    };
-
-    ui::Button* sleepNow = MakeAction("立即睡眠", true);
-    sleepNow->AttachClick([sendAction](const ui::EventArgs&) {
-        sendAction("suspend", "已发送睡眠请求", "无法连接 pollux-powerd 服务");
-        return true;
-    });
-    actions->AddItem(sleepNow);
-
-    ui::Button* hibernateNow = MakeAction("立即休眠");
-    hibernateNow->AttachClick([sendAction](const ui::EventArgs&) {
-        sendAction("hibernate", "已发送休眠请求", "无法连接 pollux-powerd 服务");
-        return true;
-    });
-    actions->AddItem(hibernateNow);
-
-    m_pPowerStatus = new ui::Label(this);
-    m_pPowerStatus->SetAttribute("font", "system_12");
-    m_pPowerStatus->SetAttribute("text_align", "left,vcenter");
-    m_pPowerStatus->SetStateTextColor(ui::kControlStateNormal, m_pal.hint);
-    m_pPowerStatus->SetAttribute("height", "24");
-    m_pPowerStatus->SetMouseEnabled(false);
-    panel->AddItem(m_pPowerStatus);
-
     AddNote(panel,
-            "自动睡眠和面板上的睡眠/休眠按钮需要 pollux-powerd 服务；"
+            "自动睡眠和紧急电量操作需要 pollux-powerd 服务；"
             "更改会立即保存，选择「从不」可关闭对应的自动操作。");
 
     StartPowerTimer();

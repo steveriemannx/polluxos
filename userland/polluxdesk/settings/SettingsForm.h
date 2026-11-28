@@ -108,7 +108,6 @@ private:
     void StartPowerTimer();
     void StopPowerTimer();
     void RefreshBatteryStatus();
-    void SetPowerStatus(const U8String& text, bool error);
 
     void SetAppearance(const char* value);
     void SetAccent(const char* value);
@@ -194,7 +193,6 @@ private:
     ui::Label* m_pBatteryHealthLine = nullptr;
     ui::Label* m_pBatteryCapacityLine = nullptr;
     ui::Label* m_pPowerService = nullptr;
-    ui::Label* m_pPowerStatus = nullptr;
 };
 
 #endif // EXAMPLES_POLLUXDESK_SETTINGS_FORM_H_
