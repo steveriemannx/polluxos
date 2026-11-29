@@ -4,6 +4,8 @@
 // dui
 #include "dui/dui.h"
 
+#include "PolluxDesktopApps.h"
+
 #include <functional>
 #include <vector>
 
@@ -36,12 +38,9 @@ public:
     virtual void OnInitWindow() override;
 
     /** One scanned .desktop application entry. */
-    struct DesktopApp
-    {
-        U8String name;   // display name (Name= from the .desktop file)
-        U8String exec;   // command line (Exec=, field codes stripped)
-        U8String icon;   // embedded SVG path or resolved system icon
-    };
+    /** The shared entry type from common/PolluxDesktopApps.h: the Dock reads
+     *  the same records, so an application's icon is resolved one way only. */
+    using DesktopApp = pollux::DesktopApp;
 
     /** Scan the freedesktop application directories. */
     static void ScanDesktopApps(std::vector<DesktopApp>& apps);

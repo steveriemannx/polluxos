@@ -8,6 +8,7 @@
 #include "PolluxSettings.h"
 
 #include <functional>
+#include <set>
 #include <memory>
 #include <string>
 #include <vector>
@@ -249,14 +250,18 @@ private:
         ui::Control* dot = nullptr;
         // Bounce only on the first launch: once the app is running its black
         // indicator dot is visible, and clicking it focuses instead. `exe` is
-        // the same "|"-separated list the dock uses for the dot.
+        // the same "|"-separated list the dock uses for the dot.  A running
+        // tile's exe comes from the polled window list, so it is owned here
+        // rather than borrowed.
         bool bounce = false;
-        const char* exe = nullptr;
+        std::string exe;
     };
 
     // macOS Dock launch animation: the clicked icon bounces up and down, the
     // same size it always had. Nothing grows on hover.
-    void StartDockBounce(int index);
+    /** macOS-style hop of one tile.  @p evenIfRunning bounces the tile of an
+     *  application that has just appeared (its dot is already showing). */
+    void StartDockBounce(int index, bool evenIfRunning = false);
     void StartDockAnimation();
     void UpdateDockAnimation();
     void StopDockAnimationTimer();
@@ -267,6 +272,11 @@ private:
     int  m_dockBounceTotal = 0;
     ui::UiRect m_dockBounceBase;
     bool m_dockAnimating = false;
+    // Executable names seen in the last window-list poll, so a tile can be
+    // bounced when an application starts.
+    std::set<std::string> m_runningExes;
+    bool m_runningExesReady = false;   // the first poll only fills the set
+    std::string m_bounceExe;   // bounce this app's tile after the next rebuild
     size_t m_dockAnimTimerId = 0;
 
     // Dock launcher commands (client-side launchers for the wlroots

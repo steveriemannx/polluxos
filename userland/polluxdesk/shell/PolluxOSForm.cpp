@@ -1,5 +1,6 @@
 #include "PolluxOSForm.h"
 #include "PolluxAppIcons.h"
+#include "PolluxDesktopApps.h"
 #include "PolluxPaths.h"
 #include "PolluxPower.h"
 #include "WifiData.h"
@@ -434,7 +435,7 @@ void PolluxOSForm::StartDockAnimation()
     }
 }
 
-void PolluxOSForm::StartDockBounce(int index)
+void PolluxOSForm::StartDockBounce(int index, bool evenIfRunning)
 {
     if (m_settings.lowPowerMode) {
         // The bounce is pure decoration; Low Power Mode spends its animation
@@ -446,10 +447,9 @@ void PolluxOSForm::StartDockBounce(int index)
         return;
     }
     DockItem& requested = m_dockItems[index];
-    const bool running = requested.exe != nullptr &&
-                         requested.exe[0] != '\0' &&
-                         IsAppRunning(requested.exe);
-    if (!requested.bounce || running) {
+    const bool running = !requested.exe.empty() &&
+                         IsAppRunning(requested.exe.c_str());
+    if (!requested.bounce || (running && !evenIfRunning)) {
         // Already running: its black indicator dot is showing, so focus the
         // app instead of bouncing it again.
         return;
@@ -1463,6 +1463,29 @@ void PolluxOSForm::PollWindowState()
                      [](const WindowInfo& a, const WindowInfo& b) {
                          return a.pid < b.pid;
                      });
+
+    // A tile should hop when its application appears: the Dock cannot see a
+    // click in the launchpad or in the menu, so it bounces the moment the
+    // application's window shows up instead.  Only the Dock window does this
+    // -- the desktop window has no tiles.
+    if (m_dockOverlay) {
+        std::set<std::string> running;
+        for (const WindowInfo& info : m_windows) {
+            if (!info.exe.empty()) {
+                running.insert(info.exe);
+            }
+        }
+        if (m_runningExesReady) {
+            for (const std::string& exe : running) {
+                if (m_runningExes.find(exe) == m_runningExes.end()) {
+                    m_bounceExe = exe;
+                }
+            }
+        }
+        m_runningExesReady = true;
+        m_runningExes = std::move(running);
+    }
+
     ApplyRunningIndicators();
     UpdateMinimizedShelf();
     UpdateRunningApps();
@@ -3314,15 +3337,24 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
                     break;
                 }
             }
-            const char* iconPath = look != nullptr
-                                       ? look->icon
-                                       : "polluxdesk/icons/app-generic.svg";
+            // The icon falls back to the application's own desktop entry, so a
+            // program shows the same artwork in the Dock as on its launchpad
+            // tile.  The embedded PolluxOS icons win for our own apps.
+            U8String desktopIcon;
+            if (look == nullptr) {
+                desktopIcon = pollux::DesktopIconForExe(info.exe);
+            }
+            const U8String iconPath =
+                look != nullptr
+                    ? U8String(look->icon)
+                    : (!desktopIcon.empty() ? desktopIcon
+                                            : U8String("polluxdesk/icons/app-generic.svg"));
             const U8String colour(look != nullptr ? look->color : "#FF8E9AA6");
             const U8String colour2(look != nullptr ? look->color2 : "#FF6B7580");
 
             ui::Button* pIcon = new ui::Button(this);
             pIcon->SetBkImage(U8String(
-                pollux::TileIconImage(iconPath, svgSize, iconPx).c_str()));
+                pollux::TileIconImage(iconPath.c_str(), svgSize, iconPx).c_str()));
             pIcon->SetAttribute("height", Num(iconPx));
             pIcon->SetAttribute("width", Num(iconPx));
             pIcon->SetAttribute("halign", "center");
@@ -3378,6 +3410,11 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
             item.wrapper = pItem;
             item.anchor = pIcon;
             item.dot = pDot;
+            // A tile that appears because the application started is exactly
+            // the tile that should hop, so the launch is visible even when the
+            // launchpad (not the Dock) was what started it.
+            item.bounce = true;
+            item.exe = info.exe;
             m_dockItems.push_back(item);
         }
     }
@@ -3478,6 +3515,21 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
         return true;
     });
     pDock->AddItem(pTrash);
+
+    // The hop is decided by the poll but performed here: the tile it moves is
+    // what BuildDock creates, so bouncing any earlier would move a control
+    // that is about to be replaced.
+    if (!m_bounceExe.empty()) {
+        const std::string exe = m_bounceExe;
+        m_bounceExe.clear();
+        for (size_t i = 0; i < m_dockItems.size(); ++i) {
+            if (!m_dockItems[i].exe.empty() &&
+                ExeListHas(m_dockItems[i].exe.c_str(), exe)) {
+                StartDockBounce(static_cast<int>(i), true);
+                break;
+            }
+        }
+    }
 }
 
 void PolluxOSForm::StartClock()

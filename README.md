@@ -42,7 +42,10 @@ follows macOS:
   a Finder-style name, followed by a notification toast.
 - **Dock**: pinned apps, running-app indicators, minimized-window thumbnails,
   and a trash can whose right-click menu offers *open* and a confirmed
-  *empty trash*. The clicked icon gives one short bounce when an app is first
+  *empty trash*. A running app that is not pinned grows a tile in launch
+  order and hops once when it appears, and its icon comes from the same
+  `.desktop` lookup the launchpad uses (`common/PolluxDesktopApps.h`), so the
+  two never disagree about what an app looks like. The clicked icon gives one short bounce when an app is first
   launched, and not at all once its black running dot is showing -- just like
   the macOS Dock. The icons keep their size.
 - **Window menu**: right-click any compositor-drawn title bar for minimize,
