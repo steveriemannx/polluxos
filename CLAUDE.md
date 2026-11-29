@@ -80,6 +80,13 @@ scripts/            fetch.sh, apply-patches.sh, build.sh, mkimage.sh, run-qemu.s
 - polluxdesk: placeholder main.cpp; real taskbar/launcher UI not written yet
 - wayst: vendored and patched with a right-click Copy/Paste/Select All menu;
   `make wayst` builds it over the package binary (`userland/wayst/README.polluxos.md`)
+- session shell: wayst only execs `$SHELL`, so the prompt is whatever shell that
+  is. The desktop's login client scrubs the environment it inherited
+  (`SHELL=/bin/sh`, no `ENV`), which left every terminal with sh(1)'s bare `$ `
+  instead of the user's prompt. `polluxdesk` repairs that once at startup
+  (`common/PolluxSessionEnv.h`: `SHELL` from the password database, `ENV` →
+  `~/.shrc`), so every process the desktop launches sees a login session's
+  shell environment.
 - compositor primary selection: implemented (`zwp_primary_selection_device_manager_v1`)
   so mouse-selection / middle-click paste works
 - compositor choice (weston vs sway) undecided; `config/rc.conf` has commented templates

@@ -2,6 +2,7 @@
 #include "PolluxTheme.h"
 #include "PolluxOSForm.h"
 #include "PolluxI18n.h"
+#include "PolluxSessionEnv.h"
 #include "dui/Utils/AppEntry.h"
 
 /** App: FrameworkThread subclass that serves as the DUI_APP_ENTRY target.
@@ -17,6 +18,10 @@ public:
 private:
     virtual void OnInit() override
     {
+        // Before any application is launched: the login client scrubs the
+        // environment it inherited, which left terminals with sh(1)'s bare
+        // "$ " prompt.  Restore the shell and rc file a login session gets.
+        ApplyLoginSessionEnvironment();
         // All resources (global.xml, images, fonts, language files) are embedded in
         // the executable and accessed directly from memory; no resource directory
         // is needed at runtime.
