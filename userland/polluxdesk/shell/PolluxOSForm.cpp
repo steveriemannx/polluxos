@@ -625,7 +625,17 @@ void PolluxOSForm::LaunchApp(const char* cmdline)
             perror("[polluxdesk] logout exec launcher");
             _exit(127);
         }
-        CloseWnd(ui::kWindowCloseNormal);
+        /* This call can come from the dock or the menu bar overlay, and those
+         * windows do not quit the app: close the main desktop window instead,
+         * so the shell (and its dock/menu bar) cannot linger over the login
+         * screen. Keep the desktop up until the login client has painted and
+         * the compositor raised it above us; the compositor keeps the login
+         * hidden for up to half a second while it waits for a painted frame,
+         * so closing earlier left the desktop gone before the login screen
+         * appeared (a wallpaper flash). */
+        PolluxOSForm* pMain = (m_desktopOwner != nullptr) ? m_desktopOwner : this;
+        usleep(800 * 1000);
+        pMain->CloseWnd(ui::kWindowCloseNormal);
         return;
     }
 
