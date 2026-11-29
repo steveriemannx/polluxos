@@ -58,13 +58,16 @@
 #include "PolluxPowerC.h"
 
 /* For brevity's sake, struct members are annotated where they are used. */
-/* Native macOS metrics (measured on an NSWindow): 32pt tall title bar, 14pt
- * traffic lights whose centers sit at x = 16 / 39 / 62 (left edges 9 + i*23). */
-#define POLLUXDESK_TITLEBAR_HEIGHT 32
-#define POLLUXDESK_TITLE_TEXT_HEIGHT 13
-#define POLLUXDESK_TITLE_TEXT_SIDE_PADDING 18
-#define POLLUXDESK_TITLE_TEXT_LEFT_RESERVED 82
-#define POLLUXDESK_BUTTON_SIZE 14
+/* The native macOS title bar is 32pt tall with 14pt traffic lights at x = 16 /
+ * 39 / 62, but this desktop is a 1x (non-HiDPI) 1080p screen: matched at the
+ * same pixel numbers it looks noticeably smaller than macOS. Draw the same
+ * design 1.2x larger (1080/900, the macOS reference window height), which is
+ * what keeps its screen proportion - 38px bar, 16px lights at 11 + i*28. */
+#define POLLUXDESK_TITLEBAR_HEIGHT 38
+#define POLLUXDESK_TITLE_TEXT_HEIGHT 16
+#define POLLUXDESK_TITLE_TEXT_SIDE_PADDING 22
+#define POLLUXDESK_TITLE_TEXT_LEFT_RESERVED 100
+#define POLLUXDESK_BUTTON_SIZE 16
 #define POLLUXDESK_WINDOW_RADIUS 14     /* rounded window corner radius */
 #define POLLUXDESK_MENU_WIDTH 224
 #define POLLUXDESK_MENU_ITEM_HEIGHT 30
@@ -79,7 +82,7 @@
 #define POLLUXDESK_DOCK_WORKAREA_HEIGHT 100
 #define POLLUXDESK_MAXIMIZE_DOCK_GAP 2
 #define POLLUXDESK_SHELL_BAR_HIT_HEIGHT 40
-#define POLLUXDESK_MENU_BAR_HEIGHT 30
+#define POLLUXDESK_MENU_BAR_HEIGHT 36
 #define POLLUXDESK_FULLSCREEN_REVEAL_HEIGHT 4
 #define POLLUXDESK_FULLSCREEN_HIDE_HEIGHT 64
 #define POLLUXDESK_MAXIMIZE_PREVIEW_BORDER 2
@@ -2781,7 +2784,7 @@ static void arrange_toplevel(struct polluxdesk_toplevel *toplevel) {
 	if (show_titlebar) {
 		wlr_scene_rect_set_size(toplevel->titlebar, width, POLLUXDESK_TITLEBAR_HEIGHT);
 		for (int i = 0; i < 3; ++i) {
-			int button_x = 9 + i * 23;
+			int button_x = 11 + i * 28;
 			int button_y = chrome_y +
 				(POLLUXDESK_TITLEBAR_HEIGHT - POLLUXDESK_BUTTON_SIZE) / 2;
 			wlr_scene_node_set_position(&toplevel->titlebar_buttons[i]->node,
@@ -4189,10 +4192,10 @@ static bool titlebar_button_group_at(struct polluxdesk_toplevel *toplevel,
 		return false;
 	}
 	int chrome_y = toplevel->fullscreen ? POLLUXDESK_MENU_BAR_HEIGHT : 0;
-	double left = toplevel->scene_tree->node.x + 9;
+	double left = toplevel->scene_tree->node.x + 11;
 	double top = toplevel->scene_tree->node.y + chrome_y +
 		(POLLUXDESK_TITLEBAR_HEIGHT - POLLUXDESK_BUTTON_SIZE) / 2;
-	double right = left + 2 * 23 + POLLUXDESK_BUTTON_SIZE;
+	double right = left + 2 * 28 + POLLUXDESK_BUTTON_SIZE;
 	double bottom = top + POLLUXDESK_BUTTON_SIZE;
 	return lx >= left && lx < right && ly >= top && ly < bottom;
 }

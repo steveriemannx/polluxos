@@ -382,7 +382,7 @@ void PolluxOSForm::UpdateDockHitArea()
         return;
     }
     const int iconPx = pollux::DockIconPx(m_settings);
-    const int barHeight = iconPx + 18;   // keep in sync with BuildDock()
+    const int barHeight = iconPx + 12;   // keep in sync with BuildDock()
     const int cornerRadius = barHeight * 3 / 10;
     // The client box carries transparent bounce headroom above the bar; the
     // compositor's glass plate and input region cover only the bottom band.
@@ -1105,8 +1105,9 @@ void PolluxOSForm::RebuildUi()
 void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
 {
     ui::HBox* pTopBar = new ui::HBox(this);
-    // 30px: the native macOS menu bar height (measured on this machine).
-    pTopBar->SetAttribute("height", "30");
+    // The native macOS menu bar is 30pt; 36px is that height scaled 1.2x for
+    // this 1x 1080p desktop (matches the compositor's MENU bar reservation).
+    pTopBar->SetAttribute("height", "36");
     pTopBar->SetBkColor(g_pal.barBg);
     pTopBar->SetBorderColor(g_pal.barBorder);
     pTopBar->SetAttribute("bottom_border_size", "1");
@@ -1121,9 +1122,9 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
     pAppButton->SetAttribute("font", "system_bold_14");
     pAppButton->SetStateTextColor(ui::kControlStateNormal, g_pal.textDark);
     pAppButton->SetAttribute("text_align", "hcenter,vcenter");
-    pAppButton->SetAttribute("height", "24");
+    pAppButton->SetAttribute("height", "28");
     pAppButton->SetAttribute("width", "auto");
-    pAppButton->SetAttribute("margin", "0,3,4,3");
+    pAppButton->SetAttribute("margin", "0,4,4,4");
     pAppButton->SetAttribute("text_padding", "6,0,6,0");
     pAppButton->SetStateColor(ui::kControlStateNormal, g_pal.transparent);
     pAppButton->SetStateColor(ui::kControlStateHot, g_pal.barHot);
@@ -1162,7 +1163,7 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
         pBtn->SetAttribute("font", "system_14");
         pBtn->SetStateTextColor(ui::kControlStateNormal, g_pal.textDark);
         pBtn->SetAttribute("text_align", "hcenter,vcenter");
-        pBtn->SetAttribute("height", "24");
+        pBtn->SetAttribute("height", "28");
         pBtn->SetAttribute("width", "auto");
         pBtn->SetAttribute("margin", "0,3,2,3");
         pBtn->SetAttribute("text_padding", "6,0,6,0");
@@ -1229,7 +1230,7 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
                               int imageHeight = kStatusGlyphImageH) {
         ui::Button* pButton = new ui::Button(this);
         pButton->SetAttribute("width", Num(buttonWidth));
-        pButton->SetAttribute("height", "24");
+        pButton->SetAttribute("height", "28");
         // 24px tall in a 30px bar: without the 3px top/bottom margin the
         // HBox top-aligns the glyph and the whole status cluster sits three
         // pixels above the text items next to it.
@@ -1293,7 +1294,7 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
     m_pBatteryLabel->SetStateTextColor(ui::kControlStateNormal, g_pal.textDark);
     m_pBatteryLabel->SetAttribute("text_align", "hcenter,vcenter");
     m_pBatteryLabel->SetAttribute("width", "42");
-    m_pBatteryLabel->SetAttribute("height", "24");
+    m_pBatteryLabel->SetAttribute("height", "28");
     m_pBatteryLabel->SetAttribute("margin", "0,3,0,3");
     m_pBatteryLabel->SetText("--%");
     m_pBatteryLabel->SetMouseEnabled(false);
@@ -3215,10 +3216,10 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
     // the 36px default keeps the compact dock balanced.
     const int iconPx     = pollux::DockIconPx(m_settings);
     const int dotSize    = std::max(3, iconPx / 14);
-    // Dock height matches macOS: 63px from the screen bottom, i.e. a 54px plate
-    // (icon + 18, 9px above and below at the default icon size) plus the 9px gap
-    // under it. The corner radius keeps the macOS proportions.
-    const int barHeight  = iconPx + 18;
+    // The macOS dock occupies 63pt of a 900pt screen (7%): scaled 1.2x for this
+    // 1x 1080p desktop that is 76px - a 64px plate (the default 52px icon plus
+    // 6px above/below) and the 12px gap under it.
+    const int barHeight  = iconPx + 12;
     const int barRadius  = barHeight * 3 / 10;
     const int iconGap    = 6;
     const int iconRadius = iconPx * 14 / 56;   // 9
@@ -3231,18 +3232,18 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
     // macOS-style translucent icon dock (no labels), centered across the
     // bottom of the screen.
     ui::HBox* pDockRow = new ui::HBox(this);
-    // The macOS dock floats 9px above the screen edge.
+    // The macOS dock floats above the screen edge; 12px keeps the 76px total.
     pDockRow->SetAttribute("height", Num(rowHeight));
     pDockRow->SetAttribute("width", "stretch");
     pDockRow->SetAttribute("child_align", "hcenter,vbottom");
-    pDockRow->SetAttribute("margin", "0,0,0,9");
+    pDockRow->SetAttribute("margin", "0,0,0,12");
     pRoot->AddItem(pDockRow);
 
     ui::HBox* pDock = new ui::HBox(this);
     m_pDockBar = pDock;
     pDock->SetAttribute("height", Num(rowHeight));
     pDock->SetAttribute("width", "auto");
-    pDock->SetAttribute("padding", "6,9,6,9");
+    pDock->SetAttribute("padding", "6,6,6,6");
     pDock->SetAttribute("child_align", "hcenter,vbottom");
     pDock->SetAttribute("valign", "bottom");
     // The compositor supplies the translucent glass plate behind this client

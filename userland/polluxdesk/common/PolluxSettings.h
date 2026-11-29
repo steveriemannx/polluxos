@@ -64,14 +64,16 @@ inline constexpr const char* kWallpapers[] = { "blue", "purple", "dark", "green"
 // Icon sizes the dock is laid out for.  Anything else in the file is clamped
 // to the nearest of these, so a hand-edited value cannot produce a dock whose
 // hit targets and drawing disagree.
-inline constexpr int kDockIconSizes[] = { 36, 44, 56 };
+inline constexpr int kDockIconSizes[] = { 36, 44, 52, 56 };
 
 struct Settings {
     std::string wallpaper    = "blue";
     std::string resolution;                    // "WxH"; empty leaves it alone
     std::string appearance   = "light";
     std::string accent       = "blue";
-    int         dockIconPx   = 36;
+    // 52 = the macOS dock icon size (43pt) scaled 1.2x for the 1x desktop;
+    // with the plate padding and gap below it the dock occupies 76px.
+    int         dockIconPx   = 52;
     std::string dockPosition = "bottom";       // bottom | left | right
     std::string timezone;                      // IANA name; empty follows /etc/localtime
     std::string language;                      // "en,zh_CN"; empty follows LANG
