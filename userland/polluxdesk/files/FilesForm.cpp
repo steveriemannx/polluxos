@@ -24,7 +24,6 @@ const U8String kTransparent  = "#00000000";
 const U8String kSidebarBg    = "#E8F2F3F7";
 const U8String kListBg       = "#F9FFFFFF";
 const U8String kRowSelected  = "#330A84FF";
-const U8String kHoverTint    = "#1A0A84FF";   // the selection colour, lighter
 const U8String kTextDark     = "#FF1D1D1F";
 const U8String kTextBody     = "#FF3A3A3C";
 const U8String kTextHint     = "#FF8E8E93";
@@ -35,12 +34,12 @@ const U8String kFolderColor   = "#FF4C9FDB";
 
 // Hover.
 //
-// The toolbar's buttons show a soft tint of the selection colour under the
-// pointer.  dui clears a control's hot state when the pointer moves to another
-// control inside the window, but a pointer that leaves the window altogether
-// only takes the tooltip with it, so the last button stays tinted until it is
-// hovered again.  That is a one-control cosmetic quirk, and the tint is chosen
-// pale enough that it reads as a shadow rather than as a second selection.
+// The toolbar's buttons take the selection look -- accent fill, white label --
+// while the pointer is over them, and a black label otherwise.  dui clears a
+// control's hot state when the pointer moves to another control inside the
+// window, but a pointer that leaves the window altogether only takes the
+// tooltip with it, so the last button stays filled until it is hovered again;
+// that is a one-control cosmetic quirk, not a reason to hide the feedback.
 //
 // Where a control wants a *selected* look -- the sidebar places, the file rows
 // -- every state is set to that look at once (see SetAllStateColors below), so
@@ -337,15 +336,14 @@ ui::Button* MakeToolButton(ui::Window* pWindow, const U8String& glyph,
     pButton->SetAttribute("margin", "0,0,4,0");
     pButton->SetAttribute("text_align", "hcenter,vcenter");
     pButton->SetAttribute("cursor_type", "hand");
-    // A soft tint under the pointer, the selection colour while pressed.
-    // The label is black in every live state: the tints are pale, so white
-    // text would only make the button harder to read.
+    // Accent fill with a white label under the pointer and while pressed --
+    // the same look a selected row has -- and a black label at rest.
     SetAllStateColors(pButton, kTransparent);
-    pButton->SetStateColor(ui::kControlStateHot, kHoverTint);
-    pButton->SetStateColor(ui::kControlStatePushed, kRowSelected);
+    pButton->SetStateColor(ui::kControlStateHot, kAccent);
+    pButton->SetStateColor(ui::kControlStatePushed, kAccent);
     pButton->SetStateTextColor(ui::kControlStateNormal, kTextDark);
-    pButton->SetStateTextColor(ui::kControlStateHot, kTextDark);
-    pButton->SetStateTextColor(ui::kControlStatePushed, kTextDark);
+    pButton->SetStateTextColor(ui::kControlStateHot, kTextOnAccent);
+    pButton->SetStateTextColor(ui::kControlStatePushed, kTextOnAccent);
     pButton->SetStateTextColor(ui::kControlStateDisabled, kTextHint);
     SetRadius(pButton, 6, true);
     pButton->SetToolTipText(tip);

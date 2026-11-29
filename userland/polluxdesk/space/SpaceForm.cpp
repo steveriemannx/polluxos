@@ -425,15 +425,13 @@ ui::Button* SpaceForm::MakeToolButton(const U8String& text,
     button->SetAttribute("text_align", "hcenter,vcenter");
     button->SetAttribute("cursor_type", "hand");
     SetAllStateColors(button, m_pal.secondaryBg);
-    // Under the pointer the button takes the selection tint -- a soft shadow
-    // of the accent colour rather than a solid fill -- and deepens it while
-    // pressed.  The label stays black in every live state: the tints are pale,
-    // so white text would only make the button harder to read.
-    button->SetStateColor(ui::kControlStateHot, m_pal.selection);
-    button->SetStateColor(ui::kControlStatePushed, m_pal.selectionStrong);
+    // The selection look under the pointer and while pressed: accent fill,
+    // white label.  At rest the label is black.
+    button->SetStateColor(ui::kControlStateHot, m_pal.accent);
+    button->SetStateColor(ui::kControlStatePushed, m_pal.accent);
     button->SetStateTextColor(ui::kControlStateNormal, m_pal.textStrong);
-    button->SetStateTextColor(ui::kControlStateHot, m_pal.textStrong);
-    button->SetStateTextColor(ui::kControlStatePushed, m_pal.textStrong);
+    button->SetStateTextColor(ui::kControlStateHot, m_pal.onAccent);
+    button->SetStateTextColor(ui::kControlStatePushed, m_pal.onAccent);
     button->SetStateTextColor(ui::kControlStateDisabled, m_pal.textHint);
     SetRadius(button, 7, true);
     button->SetToolTipText(tip);
@@ -660,12 +658,12 @@ void SpaceForm::BuildPathCard(ui::VBox* pParent)
     m_pUpButton->SetAttribute("text_align", "hcenter,vcenter");
     m_pUpButton->SetAttribute("cursor_type", "hand");
     SetAllStateColors(m_pUpButton, m_pal.secondaryBg);
-    // Same hover shadow as the tool buttons, black arrow throughout.
-    m_pUpButton->SetStateColor(ui::kControlStateHot, m_pal.selection);
-    m_pUpButton->SetStateColor(ui::kControlStatePushed, m_pal.selectionStrong);
+    // Same selection look as the tool buttons: accent fill, white arrow.
+    m_pUpButton->SetStateColor(ui::kControlStateHot, m_pal.accent);
+    m_pUpButton->SetStateColor(ui::kControlStatePushed, m_pal.accent);
     m_pUpButton->SetStateTextColor(ui::kControlStateNormal, m_pal.textStrong);
-    m_pUpButton->SetStateTextColor(ui::kControlStateHot, m_pal.textStrong);
-    m_pUpButton->SetStateTextColor(ui::kControlStatePushed, m_pal.textStrong);
+    m_pUpButton->SetStateTextColor(ui::kControlStateHot, m_pal.onAccent);
+    m_pUpButton->SetStateTextColor(ui::kControlStatePushed, m_pal.onAccent);
     m_pUpButton->SetStateColor(ui::kControlStateDisabled,
                                m_pal.secondaryBgDisabled);
     m_pUpButton->SetStateTextColor(ui::kControlStateDisabled, m_pal.textHint);
