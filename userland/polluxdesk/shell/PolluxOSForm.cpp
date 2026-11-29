@@ -1189,9 +1189,28 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
     // Status glyphs, as macOS has them: small monochrome icons rather than
     // words. dui cannot tint an SVG, so each ships in a light and a dark
     // version and the palette says which to load.
-    auto AddStatusGlyph = [this, pTopBar](const char* glyph, int buttonWidth,
-                                          int imageWidth,
-                                          int imageHeight = kStatusGlyphImageH) {
+    // Every clickable item in the bar - glyph, input indicator, control centre,
+    // clock - is styled here: transparent at rest, the accent wash while
+    // hovered or pressed, and the same rounding in all three states.  The clock
+    // used to skip the state rounding (its wash came out square) and nothing
+    // forced the input indicator and the clock to look like the glyph buttons.
+    auto StyleBarItem = [this](ui::Button* pButton, int radius) {
+        pButton->SetStateColor(ui::kControlStateNormal, g_pal.transparent);
+        pButton->SetStateColor(ui::kControlStateHot, g_pal.barHot);
+        pButton->SetStateColor(ui::kControlStatePushed, g_pal.barHot);
+        const ui::UiSize round(radius, radius);
+        pButton->SetStateColorRound(ui::kControlStateNormal, round, false);
+        pButton->SetStateColorRound(ui::kControlStateHot, round, false);
+        pButton->SetStateColorRound(ui::kControlStatePushed, round, false);
+        pButton->SetAttribute("border_round",
+                              ui::StringUtil::Printf("%d,%d", radius, radius));
+        pButton->SetAttribute("cursor_type", "hand");
+    };
+
+    auto AddStatusGlyph = [this, pTopBar, &StyleBarItem](
+                              const char* glyph, int buttonWidth,
+                              int imageWidth,
+                              int imageHeight = kStatusGlyphImageH) {
         ui::Button* pButton = new ui::Button(this);
         pButton->SetAttribute("width", Num(buttonWidth));
         pButton->SetAttribute("height", "24");
@@ -1199,17 +1218,12 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
         // HBox top-aligns the glyph and the whole status cluster sits three
         // pixels above the text items next to it.
         pButton->SetAttribute("margin", "0,3,0,3");
-        pButton->SetAttribute("cursor_type", "hand");
         pButton->SetBkImage(U8String("file='polluxdesk/icons/status_") + glyph +
                             "_" + g_pal.glyphVariant +
                             ".svg' width='" + Num(imageWidth) +
                             "' height='" + Num(imageHeight) +
                             "' halign='center' valign='center'");
-        pButton->SetStateColor(ui::kControlStateNormal, g_pal.transparent);
-        pButton->SetStateColor(ui::kControlStateHot, g_pal.barHot);
-        pButton->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(5, 5), false);
-        pButton->SetStateColorRound(ui::kControlStateHot, ui::UiSize(5, 5), false);
-        pButton->SetAttribute("border_round", "5,5");
+        StyleBarItem(pButton, 5);
         pTopBar->AddItem(pButton);
         return pButton;
     };
@@ -1298,12 +1312,7 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
     pInput->SetAttribute("height", "24");
     pInput->SetAttribute("width", "34");
     pInput->SetAttribute("margin", "2,3,2,3");
-    pInput->SetStateColor(ui::kControlStateNormal, g_pal.transparent);
-    pInput->SetStateColor(ui::kControlStateHot, g_pal.barHot);
-    pInput->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(5, 5), false);
-    pInput->SetStateColorRound(ui::kControlStateHot, ui::UiSize(5, 5), false);
-    pInput->SetAttribute("border_round", "5,5");
-    pInput->SetAttribute("cursor_type", "hand");
+    StyleBarItem(pInput, 5);
     pInput->SetToolTipText("输入源");
     pInput->AttachClick([this, pInput](const ui::EventArgs&) {
         const ui::UiRect rc = pInput->GetRect();
@@ -1321,13 +1330,7 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
     controlCenter->SetBkImage(U8String("file='polluxdesk/icons/status_controlcenter_") +
                               g_pal.glyphVariant +
                               ".svg' width='27' height='17' halign='center' valign='center'");
-    controlCenter->SetStateColor(ui::kControlStateNormal, g_pal.transparent);
-    controlCenter->SetStateColor(ui::kControlStateHot, g_pal.barHot);
-    controlCenter->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(8, 8), false);
-    controlCenter->SetStateColorRound(ui::kControlStateHot, ui::UiSize(8, 8), false);
-    controlCenter->SetStateColorRound(ui::kControlStatePushed, ui::UiSize(8, 8), false);
-    controlCenter->SetAttribute("border_round", "8,8");
-    controlCenter->SetAttribute("cursor_type", "hand");
+    StyleBarItem(controlCenter, 8);
     controlCenter->SetToolTipText("控制中心");
     controlCenter->AttachClick([this, controlCenter](const ui::EventArgs&) {
         const ui::UiRect rc = controlCenter->GetRect();
@@ -1349,11 +1352,7 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
     pClock->SetAttribute("height", "24");
     pClock->SetAttribute("margin", "0,3,0,3");
     pClock->SetText("--月--日 周- --:--");
-    pClock->SetAttribute("cursor_type", "hand");
-    pClock->SetStateColor(ui::kControlStateNormal, g_pal.transparent);
-    pClock->SetStateColor(ui::kControlStateHot, g_pal.barHot);
-    pClock->SetStateColor(ui::kControlStatePushed, g_pal.barHot);
-    pClock->SetAttribute("border_round", "5,5");
+    StyleBarItem(pClock, 5);
     pClock->AttachClick([this, pClock](const ui::EventArgs&) {
         const ui::UiRect rc = pClock->GetRect();
         HideMenuPanel();
