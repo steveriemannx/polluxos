@@ -1,14 +1,14 @@
 #!/bin/sh
 # Leave the login screen's compositor before starting a session.
 #
-# The login client (launcher, built from the old galaxyos line) runs
+# The login client (polluxdesk_launcher) runs
 #     session-switch <session command>
-# and expects this to hand the display over.  Every name in it used to point
-# at the old galaxyos tree, which no longer exists, so none of the pkill or
-# pgrep calls matched anything: the greeter's compositor kept the DRM seat and
-# the session being started lost the race for it.  Starting the polluxdesk
-# compositor failed outright; Xfce only survived because Xorg is slow enough
-# to start that the greeter had cleaned up on its own by then.
+# and expects this to hand the display over.  The process names here must stay
+# the polluxdesk ones: while they still named the pre-PolluxOS binaries none of
+# the pkill or pgrep calls matched anything, so the greeter's compositor kept
+# the DRM seat and the session being started lost the race for it.  Starting
+# the polluxdesk compositor failed outright; Xfce only survived because Xorg is
+# slow enough to start that the greeter had cleaned up on its own by then.
 #
 # The names below are the polluxdesk ones, and the wait is real.
 
@@ -19,7 +19,7 @@
 trap '' TERM HUP INT
 
 pkill -TERM -f "polluxdesk-compositor-greeter" 2>/dev/null || true
-pkill -TERM -x launcher 2>/dev/null || true
+pkill -TERM -x polluxdesk_launcher 2>/dev/null || true
 pkill -TERM -f "polluxdesk-compositor" 2>/dev/null || true
 
 waited=0

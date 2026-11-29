@@ -611,9 +611,7 @@ void PolluxOSForm::LaunchApp(const char* cmdline)
     // "--logout" is a sentinel, not a program: the launcher swap below is the
     // whole logout, so there is no script to run for it.
     if (std::strcmp(cmdline, "--logout") == 0) {
-        const char* home = std::getenv("HOME");
-        U8String launcher = U8String(home != nullptr ? home : "/home/shxu") +
-                           "/projects-main/polluxos/build/polluxdesk/bin/launcher";
+        const std::string launcher = PolluxHomePath(POLLUX_LAUNCHER);
         pid_t pid = fork();
         if (pid < 0) {
             perror("[polluxdesk] logout fork");
@@ -621,8 +619,9 @@ void PolluxOSForm::LaunchApp(const char* cmdline)
         }
         if (pid == 0) {
             setsid();
-            execl(launcher.c_str(), "launcher", static_cast<char*>(nullptr));
-            perror("[polluxdesk] logout exec launcher");
+            execl(launcher.c_str(), "polluxdesk_launcher",
+                  static_cast<char*>(nullptr));
+            perror("[polluxdesk] logout exec polluxdesk_launcher");
             _exit(127);
         }
         /* This call can come from the dock or the menu bar overlay, and those

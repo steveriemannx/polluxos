@@ -10,11 +10,11 @@ fi
 # PolluxOS login session: the wlroots compositor runs the dui macOS-style
 # login screen as its startup client.
 BIN="$BINDIR/polluxdesk-compositor"
-CLIENT="$BINDIR/launcher"
+CLIENT="$BINDIR/polluxdesk_launcher"
 # Guarantee a single dui shell surface: if a previous session leaked
 # a client (e.g. during a forced restart), stacked menu bars/docks
 # would be drawn by both clients at once.
-pkill -x launcher 2>/dev/null || true
+pkill -x polluxdesk_launcher 2>/dev/null || true
 # wlroots needs XDG_RUNTIME_DIR to create the Wayland socket.
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/var/run/xdg/${USER:-$(id -un)}}"
 mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
@@ -62,7 +62,7 @@ run_session() {
     # The adoption logic below matches them by process name, so a ghost shell
     # (or a second dock drawn by it) would be picked up instead of the session
     # this attempt is starting. Clear them before every attempt.
-    pkill -x launcher 2>/dev/null || true
+    pkill -x polluxdesk_launcher 2>/dev/null || true
     pkill -x polluxdesk 2>/dev/null || true
     # Do not leak the socket selected by a failed renderer attempt into the
     # next attempt; that would make the fallback compositor nest on Wayland.
@@ -116,17 +116,17 @@ run_session() {
     export WAYLAND_DISPLAY=${wayland_socket##*/}
     "$CLIENT" >"/tmp/polluxdesk-greeter-client.log" 2>&1 &
     client_pid=$!
-    client_name=launcher
+    client_name=polluxdesk_launcher
     trap 'kill "$client_pid" 2>/dev/null; stop_compositor; exit 130' INT TERM HUP
 
     # The compositor stays up across login/logout; only the shell client
-    # changes (launcher <-> polluxdesk). Switching clients avoids the DRM
+    # changes (polluxdesk_launcher <-> polluxdesk). Switching clients avoids the DRM
     # teardown + re-modeset that made both transitions flash repeatedly.
     other_client() {
-        if [ "$client_name" = "launcher" ]; then
+        if [ "$client_name" = "polluxdesk_launcher" ]; then
             pgrep -x polluxdesk 2>/dev/null | head -1 || true
         else
-            pgrep -x launcher 2>/dev/null | head -1 || true
+            pgrep -x polluxdesk_launcher 2>/dev/null | head -1 || true
         fi
     }
 
@@ -157,8 +157,8 @@ run_session() {
         next_pid="$(other_client)"
         if [ -n "$next_pid" ] && [ "$next_pid" != "$client_pid" ] &&
            kill -0 "$next_pid" 2>/dev/null; then
-            if [ "$client_name" = "launcher" ]; then
-                # Login: the launcher waits for the same marker before it
+            if [ "$client_name" = "polluxdesk_launcher" ]; then
+                # Login: the polluxdesk_launcher waits for the same marker before it
                 # exits, so hold the login screen until the desktop has painted.
                 # A marker that never appears must not leave the machine stuck
                 # on the login screen after a successful login: switch anyway.
@@ -177,23 +177,23 @@ run_session() {
             fi
             kill "$client_pid" 2>/dev/null || true
             client_pid="$next_pid"
-            if [ "$client_name" = "launcher" ]; then
+            if [ "$client_name" = "polluxdesk_launcher" ]; then
                 client_name=polluxdesk
             else
-                client_name=launcher
+                client_name=polluxdesk_launcher
             fi
         fi
         if ! kill -0 "$client_pid" 2>/dev/null; then
             # Adopt an already-running shell client instead of tearing down DRM.
-            adopted="$(pgrep -x launcher 2>/dev/null | head -1 || true)"
+            adopted="$(pgrep -x polluxdesk_launcher 2>/dev/null | head -1 || true)"
             if [ -z "$adopted" ]; then
                 adopted="$(pgrep -x polluxdesk 2>/dev/null | head -1 || true)"
             fi
             if [ -n "$adopted" ] && kill -0 "$adopted" 2>/dev/null; then
                 client_pid="$adopted"
                 case "$(ps -o command= -p "$adopted" 2>/dev/null)" in
-                    *polluxdesk*) client_name=polluxdesk ;;
-                    *) client_name=launcher ;;
+                    *polluxdesk_launcher*) client_name=polluxdesk_launcher ;;
+                    *) client_name=polluxdesk ;;
                 esac
             else
                 # An external session (Xfce via session-switch) may be taking

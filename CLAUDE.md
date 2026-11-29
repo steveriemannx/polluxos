@@ -7,9 +7,12 @@ PolluxOS is a desktop operating system built on **FreeBSD 15.0-STABLE** with **d
 dui talks to the display stack directly via its **native Wayland backend**
 (`-DDUI_ENABLE_WAYLAND=ON`).
 
-Boot flow: kernel (vt/efifb or DRM) → init → Wayland compositor (weston/sway) →
-**polluxdesk**, the dui-based desktop shell (taskbar/launcher, XML layouts under
-`userland/polluxdesk/ui/`).
+Boot flow: kernel (vt/efifb or DRM) → init → getty auto-login on ttyv0 →
+`.zprofile` starts the login screen (`polluxdesk_launcher`, a dui client) on the
+wlroots compositor → after authentication the compositor adopts **polluxdesk**,
+the dui-based desktop shell (taskbar/launcher, XML layouts under
+`userland/polluxdesk/ui/`). The boot wiring lives in `overlay/etc/ttys`,
+`overlay/etc/gettytab` and `overlay/home/shxu/.zprofile`.
 
 The build produces a **dd-able UEFI image** (`build/polluxos.img`, GPT:
 FAT EFI partition with loader.efi + UFS2 rootfs). No installer yet.
@@ -64,20 +67,32 @@ fallback if the host disk allows (~40 GB).
 base/freebsd-src/   FreeBSD stable/15 (submodule, bmake)
 config/             KERNCONF/POLLUXOS, src.conf, make.conf, rc.conf (build/runtime config)
 patches/            base patches (git format-patch) + README
-userland/dui/       dui submodule (URL TBD — not added yet; fetch.sh tolerates its absence)
-userland/polluxdesk/  desktop shell: CMakeLists.txt, main.cpp, ui/shell.xml
+userland/dui/       dui submodule (tracks main; native Wayland backend)
+userland/polluxdesk/  desktop components, one CMake target each:
+                    polluxdesk (shell), polluxdesk_launcher (login screen),
+                    polluxdesk-compositor (wlroots), polluxdesk_{apps,files,...}
 userland/wayst/     terminal: vendored upstream + PolluxOS right-click menu patch
                     (GNU make; see README.polluxos.md; flags must match the port)
-overlay/            files copied verbatim into the rootfs
+overlay/            files copied verbatim into the rootfs (session scripts,
+                    boot branding, autologin ttys/gettytab, user .zprofile,
+                    pollux-timed/pollux-powerd, wpa_supplicant.conf)
 scripts/            fetch.sh, apply-patches.sh, build.sh, mkimage.sh, run-qemu.sh,
                     enable-time-service.sh, enable-power-service.sh
 ```
 
 ## Current status / TODO
 
-- dui submodule: **pending** — user must supply the repo URL, then
-  `git submodule add <url> userland/dui`
-- polluxdesk: placeholder main.cpp; real taskbar/launcher UI not written yet
+- dui submodule: tracked on `main`; bump the pinned commit (and
+  `userland/dui`) only through commits, never in-tree edits
+- polluxdesk: dui desktop shell (dock, menu bar, Launchpad, Spotlight, panels);
+  the login screen is `polluxdesk_launcher` (`userland/polluxdesk/launcher/`),
+  a standalone dui client the greeter compositor runs as its startup client.
+  Logout always goes through it (`--logout` in the shell)
+- boot wiring: `overlay/etc/ttys` (`ttyv0` = `getty auto`) +
+  `overlay/etc/gettytab` (the `auto`/`al=shxu` entry) auto-login the desktop
+  user, whose `overlay/home/shxu/.zprofile` starts the login screen. Image
+  assembly still has no user/password creation step (bsdinstall-based installer
+  is future work), so an image built today needs the account set up by hand
 - wayst: vendored and patched with a right-click Copy/Paste/Select All menu;
   `make wayst` builds it over the package binary (`userland/wayst/README.polluxos.md`)
 - session shell: wayst only execs `$SHELL`, so the prompt is whatever shell that

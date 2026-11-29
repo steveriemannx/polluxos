@@ -20,7 +20,7 @@ Dock 正常渲染，中文与启动路径已修。用户要求继续向 macOS 26
 | 能力 | 结论 |
 | :--- | :--- |
 | **真背景模糊** | ❌ wlroots 0.20.2 **无** `wlr_scene_blur`；dui 也未向 Control/Box 暴露模糊（`SkImageFilters::Blur` 只在 `Render_Skia.cpp:1939` 画弹窗阴影）。真模糊须合成器自定义 GL 着色器 —— 独立大工程 |
-| **旧线怎么做玻璃** | 旧 `galaxyos` **也是假的**（注释自陈：半透明白叠渐变壁纸"读起来像磨砂玻璃"）。当前 Dock 与旧线同水平 |
+| **旧线怎么做玻璃** | 旧线（PolluxOS 前身）**也是假的**（注释自陈：半透明白叠渐变壁纸"读起来像磨砂玻璃"）。当前 Dock 与旧线同水平 |
 | **动画** | ✅ dui 有完整 API：`AnimationManager`（`SetFadeAlpha/Width/Height/Size`、`SetFadeInOutX/Y`、`Appear/Disappear`）+ `AnimationPlayer`（起止值/时长/缓动）；`Core/Control.h` 继承 `AnimationPlayer`，**所有控件可动画** |
 | **主题/深色** | ⚠️ dui 无运行时主题切换。`themes/macos26` 存在但**切它有害**（其 `DefaultFontFamilyNames` 只有 PingFang/Noto，**丢 CJK 回退链会让所有中文变方框**）。故**不切主题**，只做桌面壳 + 合成器自己的配色 |
 | **合成器标题栏** | 纯 C 硬编码配色，深色需同步改 |
@@ -52,8 +52,9 @@ Dock 正常渲染，中文与启动路径已修。用户要求继续向 macOS 26
   网络是硬编码、Wi-Fi 是假开关（自标"界面演示"）；配置用 `fopen(...,"a+")` 追加 → **累积重复行**
 - **文件浏览器**：初始目录固定 `$HOME`，**不接受 argv**
 - **合成器已有**：`SIGUSR1` → `reload_user_settings()` 解析 `wallpaper=`/`resolution=`；最小化/最大化/Alt+Tab
-- **登录界面**：`polluxdesk/` 内**无任何源码**，现用旧线外部二进制 `launcher_code`（GDM 风格 PAM）。
-  自建 = 从零写新组件 → **列为后续，本次不做**
+- **登录界面**：`userland/polluxdesk/launcher/`（`polluxdesk_launcher`，GDM 风格 PAM），
+  已纳入仓库、由 `make userland` 构建；greeter 合成器把它当启动客户端，注销时 shell 通过
+  `--logout` 重新拉起来（本节其余早期结论描述当时的外部二进制状态）
 - **可用**：`mixer`（音量，`mixer -o` 可脚本解析）、`ifconfig`（含 `wlan0 list scan` 免 root 可扫）、
   `sysctl`（型号/核数/内存/版本）；控件 `ListCtrl`/`Option`/`Slider`/`CheckBox`/`TabBox`/`TreeView`；
   样式类 `option_1`、`slider_horizontal_green`、`btn_recycle`

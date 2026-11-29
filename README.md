@@ -13,8 +13,8 @@ dui + Skia rendering).
 
 The desktop session is the small wlroots compositor in
 `userland/polluxdesk/compositor` plus dui clients (`polluxdesk` shell,
-`polluxdesk_spotlight`, files, settings, activity, Wi-Fi). It deliberately
-follows macOS:
+`polluxdesk_launcher` login screen, `polluxdesk_spotlight`, files, settings,
+activity, Wi-Fi). It deliberately follows macOS:
 
 - **Menu bar** with working app menus (文件 / 编辑 / 显示 / 前往 / 窗口 / 帮助),
   status items, Control Centre, and a live clock.
@@ -77,8 +77,8 @@ follows macOS:
 | `config/` | KERNCONF / src.conf / make.conf / rc.conf (build & runtime config) | — |
 | `patches/` | Patches against base (git format-patch) | — |
 | `userland/dui/` | dui library (submodule, Wayland backend) | CMake |
-| `userland/polluxdesk/` | Desktop session: wlroots compositor, dui shell, Spotlight, and apps | CMake |
-| `overlay/` | Files copied verbatim into the rootfs | — |
+| `userland/polluxdesk/` | Desktop session: wlroots compositor, login screen (`polluxdesk_launcher`), dui shell, Spotlight, and apps | CMake |
+| `overlay/` | Files copied verbatim into the rootfs (session scripts, boot branding, autologin `ttys`/`gettytab`, user `.zprofile`, helper services) | — |
 | `scripts/` | fetch / apply-patches / build / mkimage / run-qemu / setup-build-host / enable-time-service / enable-power-service | — |
 
 ## Development loop
