@@ -88,6 +88,12 @@ scripts/            fetch.sh, apply-patches.sh, build.sh, mkimage.sh, run-qemu.s
   the login screen is `polluxdesk_launcher` (`userland/polluxdesk/launcher/`),
   a standalone dui client the greeter compositor runs as its startup client.
   Logout always goes through it (`--logout` in the shell)
+- login transitions: the compositor fades the login <-> session swap through a
+  black curtain (`server_curtain_*` in the compositor) because a Wayland client
+  cannot be crossfaded and a hard cut shows the incoming side painting itself;
+  the launcher holds the login page until the desktop paint marker / the curtain
+  is dark, and the greeter tries card0 (the panel) before card1 (the discrete
+  GPU, whose backend exits cleanly when it has no enabled output)
 - boot wiring: `overlay/etc/ttys` (`ttyv0` = `getty auto`) +
   `overlay/etc/gettytab` (the `auto`/`al=shxu` entry) auto-login the desktop
   user, whose `overlay/home/shxu/.zprofile` starts the login screen. Image

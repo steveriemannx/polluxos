@@ -189,6 +189,21 @@ struct polluxdesk_server {
 	 * login hidden on the bare wallpaper forever. This timer re-runs the login
 	 * check while it is pending and is stopped once the login is on screen. */
 	struct wl_event_source *login_transition_timer;
+	/* Fade curtain for the login <-> session swap. The two states cannot be
+	 * crossfaded (a Wayland client has no opacity on its scene surface), and
+	 * hard-cutting between them showed the incoming side painting itself: the
+	 * desktop's wallpaper, dock and menu bar appearing one after the other after
+	 * the login page vanished, and the login's bare first frame on logout. A
+	 * mostly-opaque black rect is dropped over the screen for the swap and faded
+	 * out, so the incoming surface paints in the dark and the reveal is smooth.
+	 * It is never fully opaque on purpose: clients below it must keep committing
+	 * frames (and thus painting) while it covers them. */
+	struct wlr_scene_rect *curtain;
+	struct wl_event_source *curtain_timer;
+	double curtain_alpha;
+	int curtain_phase;             /* CURTAIN_* below */
+	bool curtain_activate_login;   /* make the login visible when dark */
+	bool login_prefade_done;       /* session already dimmed the login once */
 
 	struct wlr_seat *seat;
 	struct wlr_virtual_pointer_manager_v1 *virtual_pointer_mgr;
@@ -1043,6 +1058,7 @@ static void window_menu_show(struct polluxdesk_server *server,
  * background is a pure vertical linear gradient between two stops). */
 static struct wlr_output *server_get_primary_output(struct polluxdesk_server *server);
 static void server_get_output_box(struct polluxdesk_server *server, struct wlr_box *box);
+static void server_session_starting(struct polluxdesk_server *server);
 
 static uint32_t background_color_at(struct polluxdesk_server *server, int y) {
 	struct wlr_box box;
@@ -2634,8 +2650,13 @@ static void server_update_desktop_ready_marker(
 	struct polluxdesk_toplevel *desktop = server_get_desktop(server);
 	struct polluxdesk_toplevel *dock = server_get_dock(server);
 	struct polluxdesk_toplevel *menu_bar = server_get_menu_bar(server);
-	bool desktop_ready = toplevel_painted(desktop) &&
-		toplevel_painted(dock) && toplevel_painted(menu_bar);
+	/* Only the desktop window is required here: while the session paints under
+	 * the login page the dock and the menu bar sit behind the login's own
+	 * bottom bar and top bar, wlroots culls the occluded surfaces and they never
+	 * commit a frame -- requiring them held this marker (and the greeter, and
+	 * the launcher waiting for it) until the timeout. They paint on the first
+	 * frames after the login goes away, which happens under the fade curtain. */
+	bool desktop_ready = toplevel_painted(desktop);
 	if (desktop_ready) {
 		wlr_log(WLR_INFO, "desktop ready marker set");
 	}
@@ -2693,6 +2714,12 @@ static void toplevel_update_shell_flags(struct polluxdesk_toplevel *toplevel) {
 	 * xdg-decoration and tracked by xdg_toplevel_decoration_apply(); it starts
 	 * out server-side, which is also what a client that never asks for
 	 * client-side decoration expects. */
+	if (toplevel->is_desktop) {
+		/* A session is starting under the login screen: the shell windows will
+		 * paint through the transparent login page, so dim it now (see
+		 * server_session_starting). */
+		server_session_starting(toplevel->server);
+	}
 }
 
 static void toplevel_update_shadow(struct polluxdesk_toplevel *toplevel,
@@ -3048,6 +3075,138 @@ static bool login_shell_ready(struct polluxdesk_toplevel *toplevel) {
 	return toplevel != NULL && toplevel->frames_painted >= 1;
 }
 
+/* -- login <-> session fade curtain ---------------------------------------- */
+
+#define CURTAIN_IDLE 0
+#define CURTAIN_IN 1
+#define CURTAIN_HOLD 2
+#define CURTAIN_OUT 3
+
+static void server_activate_login(struct polluxdesk_server *server);
+
+static void curtain_apply(struct polluxdesk_server *server) {
+	if (server->curtain == NULL) {
+		return;
+	}
+	/* Premultiplied: black keeps RGB at zero whatever the alpha is. */
+	float color[4] = {0.0f, 0.0f, 0.0f, (float)server->curtain_alpha};
+	wlr_scene_rect_set_color(server->curtain, color);
+	wlr_scene_node_set_enabled(&server->curtain->node,
+		server->curtain_alpha > 0.0);
+}
+
+static void server_curtain_raise(struct polluxdesk_server *server) {
+	if (server->curtain != NULL && server->curtain_alpha > 0.0) {
+		wlr_scene_node_raise_to_top(&server->curtain->node);
+	}
+}
+
+static int curtain_timer_cb(void *data) {
+	struct polluxdesk_server *server = data;
+	switch (server->curtain_phase) {
+	case CURTAIN_IN:
+		server->curtain_alpha += 0.15;
+		if (server->curtain_alpha < 0.92) {
+			break;
+		}
+		server->curtain_alpha = 0.92;
+		if (server->curtain_activate_login) {
+			server->curtain_activate_login = false;
+			server_activate_login(server);
+			server->curtain_phase = CURTAIN_OUT;
+		} else {
+			/* Pre-dim while a login -> session swap is being prepared: hold
+			 * the dark until the login client is gone, then fade the session
+			 * in. */
+			server->curtain_phase = CURTAIN_HOLD;
+		}
+		break;
+	case CURTAIN_OUT:
+		server->curtain_alpha -= 0.07;
+		if (server->curtain_alpha <= 0.0) {
+			server->curtain_alpha = 0.0;
+			server->curtain_phase = CURTAIN_IDLE;
+		}
+		break;
+	default:
+		break;
+	}
+	curtain_apply(server);
+	bool running = server->curtain_phase == CURTAIN_IN ||
+		server->curtain_phase == CURTAIN_OUT;
+	wl_event_source_timer_update(server->curtain_timer, running ? 16 : 0);
+	return 0;
+}
+
+/* Start a transition: darken the screen, then (optionally) make the login the
+ * visible surface, then fade the resulting screen in. The alpha starts at zero
+ * and rises: the old screen dims instead of blinking to black. */
+static void server_curtain_begin(struct polluxdesk_server *server,
+		bool activate_login) {
+	if (server->curtain == NULL || server->curtain_timer == NULL ||
+			server->curtain_phase != CURTAIN_IDLE) {
+		return;
+	}
+	struct wlr_box box;
+	server_get_output_box(server, &box);
+	wlr_scene_rect_set_size(server->curtain, box.width, box.height);
+	wlr_scene_node_set_position(&server->curtain->node, box.x, box.y);
+	wlr_scene_node_set_enabled(&server->curtain->node, true);
+	wlr_scene_node_raise_to_top(&server->curtain->node);
+	server->curtain_alpha = 0.0;
+	server->curtain_activate_login = activate_login;
+	server->curtain_phase = CURTAIN_IN;
+	curtain_apply(server);
+	wl_event_source_timer_update(server->curtain_timer, 16);
+}
+
+/* Fade the current screen in (the swap is done or the login went away). */
+static void server_curtain_finish(struct polluxdesk_server *server) {
+	if (server->curtain == NULL || server->curtain_timer == NULL ||
+			server->curtain_phase == CURTAIN_IDLE) {
+		return;
+	}
+	server->curtain_phase = CURTAIN_OUT;
+	wl_event_source_timer_update(server->curtain_timer, 16);
+}
+
+static void server_activate_login(struct polluxdesk_server *server) {
+	struct polluxdesk_toplevel *login_shell = server_get_login_shell(server);
+	if (login_shell == NULL) {
+		return;
+	}
+	wlr_log(WLR_INFO, "login screen shown");
+	/* The login surface is transparent: the session it replaced (the dock, the
+	 * menu bar, application windows that are still closing) would show through
+	 * it. Hide what is on screen at the moment the login comes up; windows that
+	 * map later belong to the session being started and must keep painting
+	 * underneath the login screen. */
+	struct polluxdesk_toplevel *other;
+	wl_list_for_each(other, &server->toplevels, link) {
+		if (other == login_shell || other->is_login_shell) {
+			continue;
+		}
+		wlr_scene_node_set_enabled(&other->scene_tree->node, false);
+	}
+	wlr_scene_node_set_enabled(&login_shell->scene_tree->node, true);
+	wlr_scene_node_raise_to_top(&login_shell->scene_tree->node);
+	server->login_shell_visible = true;
+	server->login_prefade_done = false;
+	server_curtain_raise(server);
+}
+
+/* A desktop shell mapped while the login screen is up: the session that login
+ * started is painting under the transparent login page (its dock and menu bar
+ * would be visible through it). Dim the login now; the compositor fades the
+ * session in when the login client goes away. */
+static void server_session_starting(struct polluxdesk_server *server) {
+	if (!server->login_shell_visible || server->login_prefade_done) {
+		return;
+	}
+	server->login_prefade_done = true;
+	server_curtain_begin(server, false);
+}
+
 static void server_raise_shell_layers(struct polluxdesk_server *server) {
 	struct polluxdesk_toplevel *shell = server_get_desktop(server);
 	struct polluxdesk_toplevel *dock = server_get_dock(server);
@@ -3056,6 +3215,7 @@ static void server_raise_shell_layers(struct polluxdesk_server *server) {
 	struct polluxdesk_toplevel *fullscreen = server_get_fullscreen(server);
 	struct polluxdesk_toplevel *overlay = server_get_overlay(server);
 	bool desktop_session_active = shell != NULL;
+	bool was_login_visible = server->login_shell_visible;
 	struct polluxdesk_toplevel *toplevel;
 	if (login_shell != NULL) {
 		/* The login screen is fullscreen and opaque, and it is up both while the
@@ -3070,40 +3230,31 @@ static void server_raise_shell_layers(struct polluxdesk_server *server) {
 			wlr_log(WLR_INFO, "login waiting for its first painted frames (%d)",
 				login_shell->frames_painted);
 		}
-		if (login_shown && !server->login_shell_visible) {
-			wlr_log(WLR_INFO, "login screen shown");
-			/* The login surface is transparent: the session it replaced (the
-			 * dock, the menu bar, application windows that are still closing)
-			 * would show through it. Hide what is on screen at the moment the
-			 * login comes up; windows that map later belong to the session being
-			 * started and must keep painting underneath the login screen. */
-			struct polluxdesk_toplevel *other;
-			wl_list_for_each(other, &server->toplevels, link) {
-				if (other == login_shell || other->is_login_shell) {
-					continue;
-				}
-				wlr_scene_node_set_enabled(&other->scene_tree->node, false);
+		if (!server->login_shell_visible) {
+			/* The login page is up (logout, or the boot login screen) or the
+			 * session it started is painting under it. Keep it behind the
+			 * wallpaper until the curtain is dark, so neither side is shown
+			 * half-painted. */
+			if (login_shown) {
+				server_curtain_begin(server, true);
 			}
+			/* Lower it instead of at opacity 0: wlr_scene_buffer_set_opacity()
+			 * has no effect on an xdg surface's buffer, and lowering keeps the
+			 * node rendered so the client still paints its real page while the
+			 * wallpaper covers it. */
+			wlr_scene_node_lower_to_bottom(&login_shell->scene_tree->node);
+			server_curtain_raise(server);
+			server_update_login_timer(server);
+			return;
 		}
-		server->login_shell_visible = login_shown;
 		wl_list_for_each(toplevel, &server->toplevels, link) {
 			if (toplevel->is_login_shell) {
 				wlr_scene_node_set_enabled(&toplevel->scene_tree->node,
 					toplevel == login_shell);
 			}
 		}
-		if (login_shown) {
-			wlr_scene_node_raise_to_top(&login_shell->scene_tree->node);
-		} else {
-			/* Hide it behind the opaque wallpaper instead of at opacity 0:
-			 * wlr_scene_buffer_set_opacity() has no effect on an xdg
-			 * surface's buffer (it is a scene surface, not a plain buffer),
-			 * so the login's bare dark first frame stayed on screen. Lowering
-			 * it keeps the node rendered -- frame callbacks keep coming, so
-			 * the client still paints its real UI -- while the wallpaper
-			 * covers it. */
-			wlr_scene_node_lower_to_bottom(&login_shell->scene_tree->node);
-		}
+		wlr_scene_node_raise_to_top(&login_shell->scene_tree->node);
+		server_curtain_raise(server);
 		server_update_login_timer(server);
 		return;
 	}
@@ -3162,6 +3313,13 @@ static void server_raise_shell_layers(struct polluxdesk_server *server) {
 	if (server->window_menu_open && server->window_menu_tree != NULL) {
 		wlr_scene_node_raise_to_top(&server->window_menu_tree->node);
 	}
+	/* The login page went away (login): the session was painted in the dark
+	 * under the curtain (or is already painted), so fade it in. */
+	if (was_login_visible) {
+		server->login_prefade_done = false;
+		server_curtain_finish(server);
+	}
+	server_curtain_raise(server);
 	server_update_login_timer(server);
 }
 
@@ -6240,6 +6398,15 @@ int main(int argc, char *argv[]) {
 	server.scene = wlr_scene_create();
 	server.scene_layout = wlr_scene_attach_output_layout(server.scene, server.output_layout);
 
+	/* Fade curtain for the login <-> session swap; sized and raised when a
+	 * transition needs it (see server_curtain_fade). */
+	server.curtain = wlr_scene_rect_create(&server.scene->tree, 1, 1,
+		(const float[4]){0.0f, 0.0f, 0.0f, 0.0f});
+	if (server.curtain != NULL) {
+		wlr_scene_node_set_enabled(&server.curtain->node, false);
+		wlr_scene_node_raise_to_top(&server.curtain->node);
+	}
+
 	/* Set up xdg-shell version 3. The xdg-shell is a Wayland protocol which is
 	 * used for application windows. For more detail on shells, refer to
 	 * https://drewdevault.com/2018/07/29/Wayland-shells.html.
@@ -6429,9 +6596,14 @@ int main(int argc, char *argv[]) {
 	}
 	if (!has_enabled_output && wlr_backend_is_drm(server.backend)) {
 		wlr_log(WLR_ERROR, "no enabled output on this backend, exiting");
-		wlr_backend_destroy(server.backend);
-		wl_display_destroy(server.wl_display);
-		return 1;
+		/* Exit without unwinding: libwayland already has clients by now
+		 * (Xwayland is connected), and wl_display_destroy() without destroying
+		 * them aborts with SIGABRT -- that crash is what the kernel logged on
+		 * the build host, and the abnormal exit is one of the reasons the
+		 * screen came back only after switching VTs. The kernel closes the DRM
+		 * fd and the seatd session on exit; that is all the next card's
+		 * compositor needs. */
+		_exit(1);
 	}
 
 	/* Start the idle clock once the backend is running: outputs and inputs
@@ -6450,6 +6622,10 @@ int main(int argc, char *argv[]) {
 	server.login_transition_timer = wl_event_loop_add_timer(
 		wl_display_get_event_loop(server.wl_display),
 		login_transition_timer_cb, &server);
+
+	server.curtain_timer = wl_event_loop_add_timer(
+		wl_display_get_event_loop(server.wl_display),
+		curtain_timer_cb, &server);
 
 	/* Set the WAYLAND_DISPLAY environment variable to our socket and run the
 	 * startup command if requested. */
