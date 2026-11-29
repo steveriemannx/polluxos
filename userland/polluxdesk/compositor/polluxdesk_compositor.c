@@ -2563,11 +2563,23 @@ static void desktop_ready_marker_set(bool ready) {
 	}
 }
 
+static bool toplevel_has_buffer(struct polluxdesk_toplevel *toplevel) {
+	if (toplevel == NULL || toplevel->xdg_toplevel == NULL) {
+		return false;
+	}
+	struct wlr_surface *surface = toplevel->xdg_toplevel->base->surface;
+	return surface != NULL && surface->current.buffer != NULL;
+}
+
 static void server_update_desktop_ready_marker(
 		struct polluxdesk_server *server) {
-	bool desktop_ready = server_get_desktop(server) != NULL &&
-		server_get_dock(server) != NULL &&
-		server_get_menu_bar(server) != NULL;
+	/* The greeter wrapper kills the login client once this marker appears, so
+	 * require a painted frame from all three shell windows: swapping to a
+	 * desktop whose windows exist but have nothing on screen yet is what made
+	 * the login -> desktop transition flash. */
+	bool desktop_ready = toplevel_has_buffer(server_get_desktop(server)) &&
+		toplevel_has_buffer(server_get_dock(server)) &&
+		toplevel_has_buffer(server_get_menu_bar(server));
 	desktop_ready_marker_set(desktop_ready);
 }
 
@@ -2963,22 +2975,29 @@ static void server_raise_shell_layers(struct polluxdesk_server *server) {
 	struct polluxdesk_toplevel *fullscreen = server_get_fullscreen(server);
 	struct polluxdesk_toplevel *overlay = server_get_overlay(server);
 	bool desktop_session_active = shell != NULL;
-	bool login_ready = !desktop_session_active;
 	struct polluxdesk_toplevel *toplevel;
-	if (login_ready) {
-		/* The greeter may connect as soon as the desktop shell exits, but keep
-		 * it hidden until every mapped window from that session has unmapped. */
+	if (login_shell != NULL) {
+		/* The login screen is fullscreen and opaque, and it is up both while the
+		 * desktop shell is still starting (login) and while it is shutting down
+		 * (logout). Show only it: hiding the session chrome means the login ->
+		 * desktop transition is a single hard cut to the fully painted desktop,
+		 * and the dock cannot linger on the login screen after a logout. */
 		wl_list_for_each(toplevel, &server->toplevels, link) {
-			if (!toplevel->is_login_shell) {
-				login_ready = false;
-				break;
+			if (toplevel->is_login_shell) {
+				wlr_scene_node_set_enabled(&toplevel->scene_tree->node,
+					toplevel == login_shell);
+			}
+			else if (toplevel->is_desktop || toplevel->is_dock ||
+					toplevel->is_menu_bar || toplevel->is_overlay) {
+				wlr_scene_node_set_enabled(&toplevel->scene_tree->node, false);
 			}
 		}
+		wlr_scene_node_raise_to_top(&login_shell->scene_tree->node);
+		return;
 	}
 	wl_list_for_each(toplevel, &server->toplevels, link) {
 		if (toplevel->is_login_shell) {
-			wlr_scene_node_set_enabled(&toplevel->scene_tree->node,
-				login_ready && toplevel == login_shell);
+			wlr_scene_node_set_enabled(&toplevel->scene_tree->node, false);
 		}
 	}
 	if (dock != NULL) {
@@ -3019,9 +3038,6 @@ static void server_raise_shell_layers(struct polluxdesk_server *server) {
 	}
 	if (overlay != NULL) {
 		wlr_scene_node_raise_to_top(&overlay->scene_tree->node);
-	}
-	if (login_ready && login_shell != NULL) {
-		wlr_scene_node_raise_to_top(&login_shell->scene_tree->node);
 	}
 	if (server->window_menu_open && server->window_menu_tree != NULL) {
 		wlr_scene_node_raise_to_top(&server->window_menu_tree->node);
