@@ -425,14 +425,15 @@ ui::Button* SpaceForm::MakeToolButton(const U8String& text,
     button->SetAttribute("text_align", "hcenter,vcenter");
     button->SetAttribute("cursor_type", "hand");
     SetAllStateColors(button, m_pal.secondaryBg);
-    // Hovering or pressing fills the button with the accent colour (blue by
-    // default) instead of leaving it grey: the idle look stays quiet, and the
-    // button under the pointer is unmistakable.
-    button->SetStateColor(ui::kControlStateHot, m_pal.accent);
-    button->SetStateColor(ui::kControlStatePushed, m_pal.accent);
-    button->SetStateTextColor(ui::kControlStateNormal, m_pal.textBody);
-    button->SetStateTextColor(ui::kControlStateHot, m_pal.onAccent);
-    button->SetStateTextColor(ui::kControlStatePushed, m_pal.onAccent);
+    // Under the pointer the button takes the selection tint -- a soft shadow
+    // of the accent colour rather than a solid fill -- and deepens it while
+    // pressed.  The label stays black in every live state: the tints are pale,
+    // so white text would only make the button harder to read.
+    button->SetStateColor(ui::kControlStateHot, m_pal.selection);
+    button->SetStateColor(ui::kControlStatePushed, m_pal.selectionStrong);
+    button->SetStateTextColor(ui::kControlStateNormal, m_pal.textStrong);
+    button->SetStateTextColor(ui::kControlStateHot, m_pal.textStrong);
+    button->SetStateTextColor(ui::kControlStatePushed, m_pal.textStrong);
     button->SetStateTextColor(ui::kControlStateDisabled, m_pal.textHint);
     SetRadius(button, 7, true);
     button->SetToolTipText(tip);
@@ -653,19 +654,18 @@ void SpaceForm::BuildPathCard(ui::VBox* pParent)
 
     m_pUpButton = new ui::Button(this);
     m_pUpButton->SetText("↑");
-    m_pUpButton->SetAttribute("font", "system_16");
+    m_pUpButton->SetAttribute("font", "system_14");
     m_pUpButton->SetAttribute("width", "34");
     m_pUpButton->SetAttribute("height", "28");
     m_pUpButton->SetAttribute("text_align", "hcenter,vcenter");
     m_pUpButton->SetAttribute("cursor_type", "hand");
     SetAllStateColors(m_pUpButton, m_pal.secondaryBg);
-    // Same hover fill as the tool buttons: accent (blue) while the pointer is
-    // over the arrow, grey again once it leaves.
-    m_pUpButton->SetStateColor(ui::kControlStateHot, m_pal.accent);
-    m_pUpButton->SetStateColor(ui::kControlStatePushed, m_pal.accent);
-    m_pUpButton->SetStateTextColor(ui::kControlStateNormal, m_pal.textBody);
-    m_pUpButton->SetStateTextColor(ui::kControlStateHot, m_pal.onAccent);
-    m_pUpButton->SetStateTextColor(ui::kControlStatePushed, m_pal.onAccent);
+    // Same hover shadow as the tool buttons, black arrow throughout.
+    m_pUpButton->SetStateColor(ui::kControlStateHot, m_pal.selection);
+    m_pUpButton->SetStateColor(ui::kControlStatePushed, m_pal.selectionStrong);
+    m_pUpButton->SetStateTextColor(ui::kControlStateNormal, m_pal.textStrong);
+    m_pUpButton->SetStateTextColor(ui::kControlStateHot, m_pal.textStrong);
+    m_pUpButton->SetStateTextColor(ui::kControlStatePushed, m_pal.textStrong);
     m_pUpButton->SetStateColor(ui::kControlStateDisabled,
                                m_pal.secondaryBgDisabled);
     m_pUpButton->SetStateTextColor(ui::kControlStateDisabled, m_pal.textHint);

@@ -24,6 +24,7 @@ const U8String kTransparent  = "#00000000";
 const U8String kSidebarBg    = "#E8F2F3F7";
 const U8String kListBg       = "#F9FFFFFF";
 const U8String kRowSelected  = "#330A84FF";
+const U8String kHoverTint    = "#1A0A84FF";   // the selection colour, lighter
 const U8String kTextDark     = "#FF1D1D1F";
 const U8String kTextBody     = "#FF3A3A3C";
 const U8String kTextHint     = "#FF8E8E93";
@@ -32,21 +33,18 @@ const U8String kAccent       = "#FF0A84FF";
 const U8String kHairline     = "#22000000";
 const U8String kFolderColor   = "#FF4C9FDB";
 
-// Hover, deliberately unused.
+// Hover.
 //
-// A pointer move marks the control it passed over as hot but repaints nothing,
-// nothing ever clears that mark -- dui's window-level "the pointer left" hides
-// the tooltip and stops there, it does not reset the control -- and so the
-// highlight of everything the pointer has ever crossed appears at the next
-// repaint and then stays.  The result is a trail of blue boxes behind the
-// mouse that no amount of moving away removes.
+// The toolbar's buttons show a soft tint of the selection colour under the
+// pointer.  dui clears a control's hot state when the pointer moves to another
+// control inside the window, but a pointer that leaves the window altogether
+// only takes the tooltip with it, so the last button stays tinted until it is
+// hovered again.  That is a one-control cosmetic quirk, and the tint is chosen
+// pale enough that it reads as a shadow rather than as a second selection.
 //
-// So no control here sets a hot colour: what the pointer does is not shown,
-// and clicks are answered by the pressed state and by the selection, which the
-// app sets itself and can therefore also clear.  Where a control wants a
-// selected look -- the sidebar places, the file rows -- every state is set to
-// that look at once (see SetAllStateColors below), so a control left in any of
-// them still shows what it means and nothing else can repaint it.
+// Where a control wants a *selected* look -- the sidebar places, the file rows
+// -- every state is set to that look at once (see SetAllStateColors below), so
+// a control left in any of them still shows what it means.
 
 const int kRowHeight  = 30;
 const int kCrumbW     = 72;   // one path segment in the breadcrumb
@@ -339,11 +337,15 @@ ui::Button* MakeToolButton(ui::Window* pWindow, const U8String& glyph,
     pButton->SetAttribute("margin", "0,0,4,0");
     pButton->SetAttribute("text_align", "hcenter,vcenter");
     pButton->SetAttribute("cursor_type", "hand");
-    // The pressed flash is the only state that shows, which is why it is the
-    // one that keeps a colour.
+    // A soft tint under the pointer, the selection colour while pressed.
+    // The label is black in every live state: the tints are pale, so white
+    // text would only make the button harder to read.
     SetAllStateColors(pButton, kTransparent);
+    pButton->SetStateColor(ui::kControlStateHot, kHoverTint);
     pButton->SetStateColor(ui::kControlStatePushed, kRowSelected);
-    pButton->SetStateTextColor(ui::kControlStateNormal, kTextBody);
+    pButton->SetStateTextColor(ui::kControlStateNormal, kTextDark);
+    pButton->SetStateTextColor(ui::kControlStateHot, kTextDark);
+    pButton->SetStateTextColor(ui::kControlStatePushed, kTextDark);
     pButton->SetStateTextColor(ui::kControlStateDisabled, kTextHint);
     SetRadius(pButton, 6, true);
     pButton->SetToolTipText(tip);
@@ -546,7 +548,7 @@ void FilesForm::BuildToolbar(ui::VBox* pRoot)
     // single glyph in a 34px square was a small target for the two controls
     // used most.
     m_pBackButton = MakeToolButton(this, "←", "后退", kArrowW,
-                                  "system_24");
+                                  "system_20");
     m_pBackButton->AttachClick([this](const ui::EventArgs&) {
         NavigateBack();
         return true;
@@ -554,7 +556,7 @@ void FilesForm::BuildToolbar(ui::VBox* pRoot)
     pRow->AddItem(m_pBackButton);
 
     m_pForwardButton = MakeToolButton(this, "→", "前进", kArrowW,
-                                     "system_24");
+                                     "system_20");
     m_pForwardButton->AttachClick([this](const ui::EventArgs&) {
         NavigateForward();
         return true;
@@ -562,7 +564,7 @@ void FilesForm::BuildToolbar(ui::VBox* pRoot)
     pRow->AddItem(m_pForwardButton);
 
     ui::Button* pUp = MakeToolButton(this, "↑", "上一级", kArrowW,
-                                      "system_24");
+                                      "system_20");
     pUp->AttachClick([this](const ui::EventArgs&) {
         NavigateUp();
         return true;
