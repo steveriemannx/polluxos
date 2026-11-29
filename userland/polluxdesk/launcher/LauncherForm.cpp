@@ -95,6 +95,20 @@ std::string FindSessionScript(const char* name)
     return candidates[0];
 }
 
+// The compositor publishes this marker once the desktop shell and its dock have
+// painted (see server_update_desktop_ready_marker). The login page must stay up
+// until then: the compositor dims the screen for the login -> session swap, so
+// closing any earlier would expose the session painting itself in the clear.
+bool DesktopReadyMarkerSeen()
+{
+    const char* runtime = std::getenv("XDG_RUNTIME_DIR");
+    if (runtime == nullptr || runtime[0] == '\0') {
+        return false;
+    }
+    const std::string path = std::string(runtime) + "/polluxdesk-desktop-ready";
+    return access(path.c_str(), F_OK) == 0;
+}
+
 // ---------------------------------------------------------------------------
 // GDM-inspired light palette. The compositor still owns the wallpaper; this
 // surface supplies the readable login controls above it.
@@ -800,11 +814,19 @@ void LauncherForm::LaunchSession()
         perror("[launcher] execvp");
         _exit(127);
     }
-    // Parent: the greeter's job is done - close the window gracefully. The
-    // compositor keeps this screen's last frame on display until the desktop has
-    // painted, so the swap is seamless without holding this client open (waiting
-    // for the desktop here made the login screen linger after the session was
-    // already up).
+    // Parent: give the compositor's fade curtain time to go dark while the new
+    // session paints underneath the login page, then close. The curtain hides
+    // the session's own startup frames (wallpaper, dock and menu bar appearing
+    // one after the other) and fades the finished desktop in; closing earlier
+    // exposed that startup sequence -- the flash on login. The 400 ms cap is a
+    // backstop for a session whose desktop paint marker is late (for example
+    // because the login page still occludes its windows, which keeps them from
+    // committing a frame in the first place).
+    if (index == 0) {
+        for (int i = 0; i < 8 && !DesktopReadyMarkerSeen(); ++i) {
+            usleep(50 * 1000);
+        }
+    }
     CloseWnd(ui::kWindowCloseNormal);
 }
 
