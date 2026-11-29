@@ -286,6 +286,9 @@ ui::Label* ActivityForm::AddLegend(ui::Box* pParent, const U8String& colour,
     pDot->SetAttribute("width", "8");
     pDot->SetAttribute("height", "8");
     pDot->SetAttribute("margin", "0,0,6,0");
+    // The dot asks for its own centring: an HBox's child_align only moves the
+    // horizontal axis here, so a dot without valign rides at the top.
+    pDot->SetAttribute("valign", "center");
     pDot->SetBkColor(colour);
     SetRadius(pDot, 4, false);
     pDot->SetMouseEnabled(false);

@@ -3,19 +3,23 @@
 #include <fts.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
-#include <unordered_map>
+#include <climits>
 #include <unordered_set>
 
 namespace space {
 namespace {
 
-// A cap on what the window has to build.  The walk still totals every entry;
-// only the row list is shortened, and the window says when it was.
-const size_t kMaxItems = 4000;
+const size_t   kMaxRows  = 1000;
+// Entries read between two "live" publishes: small enough that the footer
+// moves while a big subtree is being read, large enough that the mutex is not
+// taken once per file.
+const uint64_t kLiveEvery = 64;
 
 uint64_t AllocatedBytes(const struct stat& st)
 {
@@ -56,6 +60,11 @@ std::string ErrnoText()
 
 }  // namespace
 
+size_t MaxRows()
+{
+    return kMaxRows;
+}
+
 Scanner::~Scanner()
 {
     Shutdown();
@@ -72,8 +81,13 @@ void Scanner::Start(const std::string& path)
         std::lock_guard<std::mutex> lock(m_mutex);
         m_result.reset();
         m_hasResult = false;
-        m_current.clear();
+        m_reading.clear();
+        m_live = Live();
+        m_completed.clear();
     }
+    m_all.clear();
+    m_current = Item();
+    m_haveCurrent = false;
     m_cancel.store(false);
     m_files.store(0);
     m_dirs.store(0);
@@ -104,9 +118,30 @@ Progress Scanner::GetProgress() const
     progress.running = m_running.load();
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        progress.current = m_current;
+        progress.current = m_reading;
     }
     return progress;
+}
+
+Live Scanner::GetLive() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_live;
+}
+
+size_t Scanner::TakeCompleted(std::vector<Item>& out)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_completed.empty()) {
+        return 0;
+    }
+    const size_t count = m_completed.size();
+    out.reserve(out.size() + count);
+    for (Item& item : m_completed) {
+        out.push_back(std::move(item));
+    }
+    m_completed.clear();
+    return count;
 }
 
 bool Scanner::TakeResult(Result& out)
@@ -121,19 +156,77 @@ bool Scanner::TakeResult(Result& out)
     return true;
 }
 
+void Scanner::PublishCurrent()
+{
+    if (!m_haveCurrent) {
+        return;
+    }
+    Item finished = std::move(m_current);
+    m_current = Item();
+    m_haveCurrent = false;
+
+    // dirs counts the directory itself; a row's "N 项" means what is below it.
+    if (finished.isDir) {
+        if (finished.dirs > 0) {
+            --finished.dirs;
+        }
+        finished.items = finished.files + finished.dirs;
+    } else {
+        finished.items = 0;
+    }
+
+    m_all.push_back(finished);
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_completed.push_back(finished);
+        m_live = Live();
+        m_reading.clear();
+    }
+}
+
+void Scanner::PublishLive(const std::string& reading)
+{
+    if (!m_haveCurrent) {
+        return;
+    }
+    Live live;
+    live.active = true;
+    live.name = m_current.name;
+    live.path = m_current.path;
+    live.isDir = m_current.isDir;
+    live.size = m_current.size;
+    live.files = m_current.files;
+    live.dirs = m_current.dirs;
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_live = std::move(live);
+    m_reading = reading;
+}
+
 void Scanner::Finish(Result& result)
 {
+    std::sort(m_all.begin(), m_all.end(), LargerFirst);
+    result.found = m_all.size();
+    if (m_all.size() > kMaxRows) {
+        m_all.resize(kMaxRows);
+        result.truncated = true;
+    }
+    result.items = std::move(m_all);
+    m_all.clear();
+
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_result = std::make_unique<Result>(std::move(result));
         m_hasResult = true;
-        m_current.clear();
+        m_reading.clear();
+        m_live = Live();
     }
     m_running.store(false);
 }
 
 void Scanner::ThreadMain(std::string path)
 {
+    const auto began = std::chrono::steady_clock::now();
     Result result;
     result.path = path;
 
@@ -149,7 +242,7 @@ void Scanner::ThreadMain(std::string path)
         return;
     }
 
-    char* paths[2] = { const_cast<char*>(path.c_str()), nullptr };
+    char* paths[2] = { path.data(), nullptr };
     FTS* fts = fts_open(paths, FTS_PHYSICAL | FTS_XDEV | FTS_NOCHDIR, nullptr);
     if (fts == nullptr) {
         result.error = "无法遍历 " + path + "：" + ErrnoText();
@@ -162,8 +255,6 @@ void Scanner::ThreadMain(std::string path)
         prefix += '/';
     }
 
-    std::unordered_map<std::string, size_t> index;
-    index.reserve(256);
     std::unordered_set<FileId, FileIdHash> countedLinks;
     uint64_t seen = 0;
 
@@ -206,22 +297,18 @@ void Scanner::ThreadMain(std::string path)
             continue;
         }
 
-        size_t itemIndex = 0;
-        auto found = index.find(top);
-        if (found == index.end()) {
-            Item item;
-            item.name = top;
-            item.path = prefix + top;
-            item.isDir = (info == FTS_D);
-            item.isSymlink = (info == FTS_SL || info == FTS_SLNONE);
-            item.mtime = static_cast<long long>(st->st_mtime);
-            itemIndex = result.items.size();
-            result.items.push_back(std::move(item));
-            index.emplace(top, itemIndex);
-        } else {
-            itemIndex = found->second;
+        // A new top-level name means the previous child's subtree is complete
+        // (fts walks depth-first), which is the point the window can show it.
+        if (!m_haveCurrent || m_current.name != top) {
+            PublishCurrent();
+            m_current = Item();
+            m_current.name = top;
+            m_current.path = prefix + top;
+            m_current.isDir = (info == FTS_D);
+            m_current.isSymlink = (info == FTS_SL || info == FTS_SLNONE);
+            m_current.mtime = static_cast<long long>(st->st_mtime);
+            m_haveCurrent = true;
         }
-        Item& item = result.items[itemIndex];
 
         bool countBytes = true;
         if (S_ISREG(st->st_mode) && st->st_nlink > 1) {
@@ -231,52 +318,47 @@ void Scanner::ThreadMain(std::string path)
             }
         }
         const uint64_t bytes = countBytes ? AllocatedBytes(*st) : 0ULL;
-        item.size += bytes;
+        m_current.size += bytes;
         if (countBytes) {
-            item.apparent += static_cast<uint64_t>(st->st_size > 0 ? st->st_size : 0);
+            m_current.apparent +=
+                static_cast<uint64_t>(st->st_size > 0 ? st->st_size : 0);
         }
-        if (S_ISDIR(st->st_mode)) {
-            ++item.dirs;
+
+        const bool isDir = S_ISDIR(st->st_mode);
+        if (isDir) {
+            ++m_current.dirs;
             ++result.dirs;
             m_dirs.fetch_add(1, std::memory_order_relaxed);
         } else {
-            ++item.files;
+            ++m_current.files;
             ++result.files;
             m_files.fetch_add(1, std::memory_order_relaxed);
         }
-        if (static_cast<long long>(st->st_mtime) > item.mtime) {
-            item.mtime = static_cast<long long>(st->st_mtime);
+        if (static_cast<long long>(st->st_mtime) > m_current.mtime) {
+            m_current.mtime = static_cast<long long>(st->st_mtime);
         }
         result.total += bytes;
         m_bytes.fetch_add(bytes, std::memory_order_relaxed);
 
-        if ((++seen & 0xFF) == 0) {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            m_current = full;
+        if (!isDir) {
+            // A *top-level* file or symlink is its own subtree and is finished
+            // on sight.  A file further down must NOT be published: its
+            // top-level parent is still being accumulated, and publishing here
+            // would turn every file in the tree into its own row.
+            if (slash == std::string::npos) {
+                PublishCurrent();
+            }
+        }
+        if ((++seen % kLiveEvery) == 0) {
+            PublishLive(full);
         }
     }
     fts_close(fts);
+    PublishCurrent();
 
-    if (!result.cancelled) {
-        for (Item& item : result.items) {
-            if (item.isDir) {
-                // dirs counted the directory itself; the row's "N items" and
-                // "N folders" mean what is below it.
-                if (item.dirs > 0) {
-                    --item.dirs;
-                }
-                item.items = item.files + item.dirs;
-            } else {
-                item.items = 0;
-            }
-        }
-        std::sort(result.items.begin(), result.items.end(), LargerFirst);
-        if (result.items.size() > kMaxItems) {
-            result.items.resize(kMaxItems);
-            result.truncated = true;
-        }
-    }
-
+    result.seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - began)
+            .count();
     Finish(result);
 }
 
@@ -289,6 +371,43 @@ bool LargerFirst(const Item& a, const Item& b)
         return a.isDir;
     }
     return a.name < b.name;
+}
+
+std::string NormalizePath(std::string path)
+{
+    if (path.empty()) {
+        return "/";
+    }
+    if (path.front() != '/') {
+        char cwd[PATH_MAX] = { 0 };
+        if (getcwd(cwd, sizeof(cwd)) != nullptr) {
+            path = std::string(cwd) + "/" + path;
+        } else {
+            path = "/" + path;
+        }
+    }
+
+    // Collapse runs of '/', drop "/./", and trim a trailing '/'.
+    std::string out;
+    out.reserve(path.size());
+    size_t i = 0;
+    while (i < path.size()) {
+        if (path[i] == '/') {
+            while (i < path.size() && path[i] == '/') {
+                ++i;
+            }
+            out += '/';
+        } else if (path[i] == '.' &&
+                   (i + 1 == path.size() || path[i + 1] == '/')) {
+            ++i;
+        } else {
+            out += path[i++];
+        }
+    }
+    while (out.size() > 1 && out.back() == '/') {
+        out.pop_back();
+    }
+    return out.empty() ? "/" : out;
 }
 
 }  // namespace space

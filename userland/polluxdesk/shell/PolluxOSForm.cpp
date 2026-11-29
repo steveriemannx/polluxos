@@ -1,4 +1,5 @@
 #include "PolluxOSForm.h"
+#include "PolluxAppIcons.h"
 #include "PolluxPaths.h"
 #include "PolluxPower.h"
 #include "WifiData.h"
@@ -170,6 +171,7 @@ const PolluxOSForm::MenuItem PolluxOSForm::kFileMenu[] = {
     { "新建编辑器",     "wayst -e vim", false, true },
     { "文件管理器",     "\"$HOME/projects-main/polluxos/build/polluxdesk/bin/polluxdesk_files\" 2>/dev/null || wayst -e sh -c 'echo 未安装 polluxdesk_files; read _'", false, true },
     { "磁盘管理器",       "\"" POLLUX_BIN "/polluxdesk_disks\" 2>/dev/null || wayst -e sh -c 'echo 未安装 polluxdesk_disks; read _'", false, true },
+    { "文件扫描",         "\"" POLLUX_BIN "/polluxdesk_space\" 2>/dev/null || wayst -e sh -c 'echo 未安装 polluxdesk_space; read _'", false, true },
     { "主目录",         "wayst -e sh -c 'cd \"$HOME\" && exec bash'", false, true },
     { "项目目录",       "wayst -e sh -c 'cd \"$HOME/projects-main/polluxos\" && exec bash'", false, true },
     { nullptr,          nullptr, true, false },
@@ -274,6 +276,7 @@ const RunningIcon kRunningIcons[] = {
     { "polluxdesk_settings", "polluxdesk/icons/settings.svg", "#FF9AA4B0", "#FF6B7580" },
     { "polluxdesk_files",    "polluxdesk/icons/files.svg",    "#FFF0A35C", "#FFC97A2B" },
     { "polluxdesk_disks",    "public/filesystem/drive-harddisk.svg", "#FF5AA9E6", "#FF2F6FAB" },
+    { "polluxdesk_space",    "public/filesystem/folder.svg",         "#FF4FB3A6", "#FF2F7D74" },
     { "polluxdesk_apps",     "polluxdesk/icons/apps.svg",     "#FF8E7CC3", "#FF5F4B8B" },
     { "wayst",               "polluxdesk/icons/terminal.svg", "#FF4C9FDB", "#FF2E6FA3" },
     { "vim",                 "polluxdesk/icons/editor.svg",   "#FF7FB069", "#FF4E7A3F" },
@@ -1201,9 +1204,9 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
     // to draw them exactly like a working connection. UpdateWifiGlyph() keeps
     // the slashed variant for that case; starting from the last reading means
     // a rebuild does not flash the wrong one.
-    ui::Button* pWifi = AddStatusGlyph(m_wifiUp ? "wifi" : "wifi_off", 36, 22);
+    ui::Button* pWifi = AddStatusGlyph(m_wifiUp ? "wifi" : "wifi_off", 36, 36);
     m_pWifiButton = pWifi;
-    ui::Button* pVolume = AddStatusGlyph("volume", 36, 30);
+    ui::Button* pVolume = AddStatusGlyph("volume", 36, 36);
     m_pVolumeButton = pVolume;
     UpdateVolumeGlyph();
     ui::Button* pBattery = AddStatusGlyph("battery", 38, 30);
@@ -3188,9 +3191,8 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
         pIcon->SetText(U8String(kDockApps[i].glyph));
         if (kDockApps[i].icon != nullptr) {
             pIcon->SetText("");
-            pIcon->SetBkImage(U8String("file='") + kDockApps[i].icon +
-                              "' width='" + Num(svgSize) + "' height='" +
-                              Num(svgSize) + "' halign='center' valign='center'");
+            pIcon->SetBkImage(U8String(
+                pollux::TileIconImage(kDockApps[i].icon, svgSize, iconPx).c_str()));
         }
         pIcon->SetAttribute("font", "system_bold_22");
         pIcon->SetStateTextColor(ui::kControlStateNormal, "#FFFFFFFF");
@@ -3306,9 +3308,8 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
             const U8String colour2(look != nullptr ? look->color2 : "#FF6B7580");
 
             ui::Button* pIcon = new ui::Button(this);
-            pIcon->SetBkImage(U8String("file='") + U8String(iconPath) +
-                              "' width='" + Num(svgSize) + "' height='" +
-                              Num(svgSize) + "' halign='center' valign='center'");
+            pIcon->SetBkImage(U8String(
+                pollux::TileIconImage(iconPath, svgSize, iconPx).c_str()));
             pIcon->SetAttribute("height", Num(iconPx));
             pIcon->SetAttribute("width", Num(iconPx));
             pIcon->SetAttribute("halign", "center");
@@ -3741,7 +3742,7 @@ void PolluxOSForm::UpdateWifiGlyph()
     m_pWifiButton->SetBkImage(
         U8String("file='polluxdesk/icons/status_") +
         (up ? "wifi_" : "wifi_off_") + g_pal.glyphVariant +
-        ".svg' width='22' height='19' halign='center' valign='center'");
+        ".svg' width='36' height='19' halign='center' valign='center'");
     m_pWifiButton->SetToolTipText(
         !haveRadio ? "没有无线网卡"
                    : (up ? "Wi-Fi 已连接" : "Wi-Fi 未连接"));
@@ -3757,7 +3758,7 @@ void PolluxOSForm::UpdateVolumeGlyph()
     m_pVolumeButton->SetBkImage(
         U8String("file='polluxdesk/icons/status_") +
         (muted ? "volume_mute_" : "volume_") + g_pal.glyphVariant +
-        ".svg' width='30' height='19' halign='center' valign='center'");
+        ".svg' width='36' height='19' halign='center' valign='center'");
     m_pVolumeButton->SetToolTipText(
         U8String(pollux::T(muted ? "静音" : "声音")));
 }

@@ -23,7 +23,6 @@ add_executable(${PROJECT_NAME}
     DisksData.cpp
     DisksForm.cpp
     DiskWidgets.cpp
-    SpaceData.cpp
     main.cpp
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE dui::app)

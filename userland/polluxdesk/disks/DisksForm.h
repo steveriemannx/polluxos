@@ -7,7 +7,6 @@
 #include "DisksData.h"
 #include "DiskWidgets.h"
 #include "PolluxSettings.h"
-#include "SpaceData.h"
 
 #include <memory>
 #include <string>
@@ -44,10 +43,6 @@ public:
 
     /** argv[1], when present, is a disk name ("da0") to select first. */
     void SetStartDisk(const U8String& name) { m_startDisk = name; }
-
-    /** argv[1] that starts with '/', when present, opens the file-space view
-     *  on that directory instead of the disk view. */
-    void SetStartPath(const U8String& path) { m_startPath = path; }
 
 private:
     struct Palette
@@ -95,11 +90,6 @@ private:
         std::string name;
     };
 
-    enum ViewMode {
-        kViewDisks = 0,
-        kViewFiles = 1
-    };
-
     // ---- construction ----------------------------------------------------
     void ApplyAppearance();
     void BuildUi();
@@ -111,7 +101,6 @@ private:
     void BuildTableCard(ui::VBox* pParent);
     void BuildStatusBar(ui::VBox* pRoot);
     void BuildActiveView();
-    void BuildFileView();
     void RebuildUi();
 
     // ---- data ------------------------------------------------------------
@@ -124,22 +113,7 @@ private:
     void UpdateActionBar();
     void UpdateStatus();
     void UpdateSelectionColors();
-    void SetView(int view);
-    void UpdateViewTabs();
     void OnTick();
-
-    // ---- file-space view -------------------------------------------------
-    void StartSpaceScan(const std::string& path);
-    void PollSpaceScan();
-    void StartScanTimer();
-    void StopScanTimer();
-    void NavigateSpace(const std::string& path, bool force = false);
-    void SpaceGoUp();
-    void SpaceRescan();
-    void ReloadSpaceTable();
-    void UpdateFileView();
-    void UpdateFileSidebarSelection();
-    static std::string NormalizeSpacePath(std::string path);
 
     // ---- selection -------------------------------------------------------
     void SelectDisk(const std::string& name);
@@ -163,9 +137,6 @@ private:
     static void SyncScrollRange(ui::VScrollBox* box);
     static void PrepareScrollBox(ui::VScrollBox* box);
     static void ShellQuote(U8String& arg);
-    /** Keep the tail of a long path, cut at a component boundary: the deepest
-     *  directory is what a scan is reading when the head no longer fits. */
-    static std::string ElideHead(const std::string& path, size_t chars);
     ui::Label* MakeLabel(ui::Box* parent, const U8String& text,
                          const U8String& font, const U8String& colour,
                          const U8String& align,
@@ -178,10 +149,6 @@ private:
     ui::ButtonHBox* MakeVolumeRow(const disks::Disk& disk,
                                   const disks::Partition& part,
                                   bool selected);
-    ui::ButtonHBox* MakeSpaceVolumeRow(const disks::Disk& disk,
-                                       const disks::Partition& part);
-    ui::ButtonHBox* MakePathRow(const U8String& title,
-                                const std::string& path, bool selected);
     ui::VBox* MakeDriveGlyph(int size, const U8String& body,
                              const U8String& slot);
     ui::VBox* MakeFolderGlyph(int size);
@@ -196,7 +163,6 @@ private:
     std::string m_selectedDisk;
     std::string m_selectedPart;
     std::string m_startDisk;
-    std::string m_startPath;
     std::string m_message;
     bool        m_messageError = false;
 
@@ -207,10 +173,6 @@ private:
     // Static parts of the tree (built once per appearance change).
     ui::Label*  m_pTitle = nullptr;
     ui::Button* m_pRefreshButton = nullptr;
-    ui::HBox*   m_pViewSwitch = nullptr;
-    ui::Button* m_pDiskTab = nullptr;
-    ui::Button* m_pFilesTab = nullptr;
-    int         m_view = kViewDisks;
 
     ui::VBox*   m_pViewHost = nullptr;
     ui::VBox*   m_pSidebar = nullptr;
@@ -236,17 +198,6 @@ private:
 
     ui::Label*  m_pStatusLabel = nullptr;
     ui::Label*  m_pMessageLabel = nullptr;
-
-    // File-space view.  The scanner walks on its own thread; m_spaceResult is
-    // the last finished walk and disappears when another path is opened.
-    std::string                     m_spacePath;
-    std::unique_ptr<space::Result>  m_spaceResult;
-    space::Scanner                  m_scanner;
-    size_t                          m_scanTimerId = 0;
-    ui::Label*      m_pSpacePath = nullptr;
-    ui::Label*      m_pSpaceStats = nullptr;
-    ui::VScrollBox* m_pSpaceTable = nullptr;
-    ui::Button*     m_pSpaceUpButton = nullptr;
 
     // Data-dependent rows.  Selection repaints these in place rather than
     // rebuilding the list from inside the row's own click handler.

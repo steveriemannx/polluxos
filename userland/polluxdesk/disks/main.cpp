@@ -21,17 +21,11 @@ public:
         return instance;
     }
 
-    /** argv[1], when present, either names the disk to select first ("da0")
-     *  or, when it starts with '/', opens the file-space view on that
-     *  directory. */
+    /** argv[1], when present, is the disk to select first ("da0"). */
     int Run(int argc, char** argv)
     {
         if (argc > 1 && argv[1] != nullptr && argv[1][0] != '\0') {
-            if (argv[1][0] == '/') {
-                m_startPath = U8String(argv[1]);
-            } else {
-                m_startDisk = U8String(argv[1]);
-            }
+            m_startDisk = U8String(argv[1]);
         }
         RunMessageLoop();
         return 0;
@@ -47,7 +41,6 @@ private:
 
         DisksForm* window = new DisksForm();
         window->SetStartDisk(m_startDisk);
-        window->SetStartPath(m_startPath);
         window->CreateWnd(nullptr, ui::WindowCreateParam("磁盘管理器", true));
         // Clicking the compositor's red traffic light sends an xdg close:
         // without this the window is destroyed but the process lingers
@@ -62,7 +55,6 @@ private:
     }
 
     U8String m_startDisk;
-    U8String m_startPath;
 };
 
 DUI_APP_ENTRY_ARGS(App)

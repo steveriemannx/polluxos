@@ -40,18 +40,15 @@ reserve takes.
 Sizes use binary units and one shared formatter, so 76 GB is "76 GB" in both
 windows rather than "76.0 GB" in one of them.
 
-## The file-space view
+## Where the file-space walk went
 
-The second tab ranks what is inside a folder, DiskSweeper-style (`du | sort`).
-The walk runs on its own thread and never follows a symlink or crosses a mount
-point, so scanning `/` does not wander into `/tmp` or `/dev`.
-
-There is no total to measure a walk against -- a directory's size is only known
-once the last entry has been read -- so while it runs the **bottom status bar
-counts what has been read so far** (files, folders, bytes) and names the entry
-being read on the right. The numbers climb on the same 250 ms timer that polls
-the scanner, which is what tells a person the window is working during a scan
-that takes a minute.
+Scanning a folder for what fills it is a separate application now:
+**文件扫描** / `polluxdesk_space` (`../space/`). It publishes each top-level
+child while the walk is still running, which is a slow operation with its own
+window and its own progress display; the disk manager stays a fast,
+millisecond-scale look at the disks themselves. The one thing they still share
+is the volume arithmetic and the size formatter
+(`../common/PolluxDiskUsage.h`), so the same volume reads the same in both.
 
 ## What it can change
 
@@ -110,8 +107,7 @@ dock gets a running-app tile automatically.
 | File | Role |
 | :--- | :--- |
 | `DisksData.h/.cpp` | inventory (`kern.disks`, `geom disk list`, `gpart list`, `getfsstat`, `fstyp`), mount/unmount, text formatting. No dui types: builds and runs standalone. |
-| `SpaceData.h/.cpp` | the `fts(3)` walk behind the file-space view: one thread, live counters, one result. |
 | `DiskWidgets.h/.cpp` | `PartitionMap` (capacity bar) and `UsageBar`, the two controls that paint themselves. |
-| `DisksForm.h/.cpp` | the window: sidebar, disk card, table, file-space view, status bar, actions, appearance timer. |
+| `DisksForm.h/.cpp` | the window: sidebar, disk card, table, status bar, actions, appearance timer. |
 | `main.cpp` | `DUI_APP_ENTRY_ARGS` wrapper. |
-| `../common/PolluxDiskUsage.h` | the shared definition of a volume's numbers (`IsPseudoFilesystem`, `DiskSpace`, `FormatSize`), used by this window and the activity monitor. |
+| `../common/PolluxDiskUsage.h` | the shared definition of a volume's numbers (`IsPseudoFilesystem`, `DiskSpace`, `FormatSize`), used by this window, the file scanner and the activity monitor. |

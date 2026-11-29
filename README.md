@@ -56,9 +56,15 @@ follows macOS:
   and Launchpad). Usage is `df -h`'s arithmetic -- `used / (used + avail)`, the
   root-only UFS reserve left out -- and shares its definition with the activity
   monitor (`userland/polluxdesk/common/PolluxDiskUsage.h`), so the two windows
-  agree about the same volume. Its file-space tab ranks what fills a folder,
-  with the live file/folder/byte counters climbing in the status bar while the
-  walk runs.
+  agree about the same volume.
+- **File scanner**: `文件扫描` (`polluxdesk_space`), the DiskSweeper-shaped
+  window that ranks what fills a folder (`userland/polluxdesk/space/`). It is a
+  separate app from the disk manager because a walk over a big tree takes
+  minutes: each top-level child is added to the table the moment its subtree is
+  read, the footer shows the child being read with its size climbing, and the
+  table is re-sorted by size when the walk ends. It never follows symlinks or
+  crosses a mount point, and at most 1000 rows are listed (the counts are
+  exact).
 
 ## Layout
 

@@ -58,6 +58,18 @@ CmdResult Run(const std::vector<std::string>& args)
         return result;
     }
 
+    // The child's argv is built *before* fork().  This process has other
+    // threads, and a child that allocates between fork() and exec() can
+    // deadlock on a malloc lock one of those threads held, or corrupt its own
+    // copy of the heap -- which is how a helper ends up dying on SIGSEGV and
+    // being reported under this app's name.
+    std::vector<char*> argv;
+    argv.reserve(args.size() + 1);
+    for (const std::string& arg : args) {
+        argv.push_back(const_cast<char*>(arg.c_str()));
+    }
+    argv.push_back(nullptr);
+
     const pid_t pid = fork();
     if (pid < 0) {
         close(pipefd[0]);
@@ -66,17 +78,12 @@ CmdResult Run(const std::vector<std::string>& args)
         return result;
     }
     if (pid == 0) {
+        // Nothing but async-signal-safe calls from here to execvp(); see the
+        // note where argv is built.
         close(pipefd[0]);
         dup2(pipefd[1], STDOUT_FILENO);
         dup2(pipefd[1], STDERR_FILENO);
         close(pipefd[1]);
-
-        std::vector<char*> argv;
-        argv.reserve(args.size() + 1);
-        for (const std::string& arg : args) {
-            argv.push_back(const_cast<char*>(arg.c_str()));
-        }
-        argv.push_back(nullptr);
         // execvp, not execv: Tool() falls back to a bare name so a tool
         // installed somewhere unusual is still found through PATH.
         execvp(argv[0], argv.data());

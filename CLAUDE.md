@@ -126,5 +126,14 @@ scripts/            fetch.sh, apply-patches.sh, build.sh, mkimage.sh, run-qemu.s
 - disks: `polluxdesk_disks` disk manager (`userland/polluxdesk/disks/`):
   disk/partition inventory from `geom`/`gpart`/`fstyp`, a to-scale capacity
   map, per-volume usage, and mount/unmount of the selected partition (needs a
-  passwordless `sudo -n`/`doas -n`; no format or partition editing by design)
+  passwordless `sudo -n`/`doas -n`; no format or partition editing by design).
+  Usage is df's arithmetic (`used / (used + avail)`), shared with the activity
+  monitor through `common/PolluxDiskUsage.h`
+- file scanner: `polluxdesk_space` (`userland/polluxdesk/space/`, 文件扫描):
+  the DiskSweeper-style walk that ranks what fills a folder. Separate from the
+  disk manager because a big tree takes minutes: the scanner publishes each
+  top-level child as its subtree finishes, so the table fills while the walk
+  runs (`POLLUX_SPACE_TRACE=1` prints the row count per tick), the footer shows
+  the child being read, and the table is re-sorted by size at the end. At most
+  1000 rows are built; the walk still totals everything
 - installer: none; dd-able image only (image-side only; plan: bsdinstall-based later)

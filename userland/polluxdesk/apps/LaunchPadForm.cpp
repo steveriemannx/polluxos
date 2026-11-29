@@ -1,4 +1,5 @@
 #include "LaunchPadForm.h"
+#include "PolluxAppIcons.h"
 #include "PolluxPaths.h"
 #include "PolluxSettings.h"
 
@@ -226,6 +227,7 @@ void LaunchPadForm::OnInitWindow()
     BuildUi();
     BaseClass::OnInitWindow();
 
+
     // Esc dismisses the pad.
     AttachWindowKeyDownMsg([this](const ui::EventArgs& args) {
         if (args.vkCode == ui::kVK_ESCAPE) {
@@ -351,6 +353,11 @@ void LaunchPadForm::ScanDesktopApps(std::vector<DesktopApp>& apps)
                              "/polluxdesk_disks\"";
         apps.push_back({ "磁盘管理器", disksExec,
                          "public/filesystem/drive-harddisk.svg" });
+
+        U8String spaceExec = U8String("\"") + POLLUX_BIN +
+                             "/polluxdesk_space\"";
+        apps.push_back({ "文件扫描", spaceExec,
+                         "public/filesystem/folder.svg" });
     }
     std::sort(apps.begin(), apps.end(),
               [](const DesktopApp& a, const DesktopApp& b) {
@@ -468,8 +475,8 @@ void LaunchPadForm::RefreshAndShow()
                 pIcon->SetBkColor2Direction("1");
                 if (!app.icon.empty()) {
                     pIcon->SetText("");
-                    pIcon->SetBkImage(U8String("file='") + app.icon +
-                                      "' width='52' height='52' halign='center' valign='center'");
+                    pIcon->SetBkImage(U8String(
+                        pollux::TileIconImage(app.icon.c_str(), 52, 56).c_str()));
                 }
                 pIcon->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(13, 13), false);
                 pIcon->SetStateColorRound(ui::kControlStateHot, ui::UiSize(13, 13), false);

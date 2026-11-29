@@ -569,6 +569,8 @@ void SpotlightForm::RefreshResults()
                         "\"" POLLUX_BIN "/polluxdesk_files\"" });
     actions.push_back({ "磁盘管理器", "操作",
                         "\"" POLLUX_BIN "/polluxdesk_disks\"" });
+    actions.push_back({ "文件扫描", "操作",
+                        "\"" POLLUX_BIN "/polluxdesk_space\"" });
     actions.push_back({ "终端", "操作", "wayst" });
     actions.push_back({ "启动台", "操作",
                         "\"" POLLUX_BIN "/polluxdesk_apps\"" });

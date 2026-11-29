@@ -104,8 +104,6 @@ DisksForm::~DisksForm()
         ui::GlobalManager::Instance().Timer().RemoveTimer(m_timerId);
         m_timerId = 0;
     }
-    StopScanTimer();
-    m_scanner.Shutdown();
 }
 
 U8String DisksForm::GetSkinFolder()
@@ -145,11 +143,6 @@ void DisksForm::OnInitWindow()
     m_settingsMtime = pollux::MtimeNs(pollux::ConfigPath());
     ApplyAppearance();
 
-    if (!m_startPath.empty()) {
-        m_view = kViewFiles;
-        m_spacePath = NormalizeSpacePath(m_startPath);
-    }
-
     // Read before building so the first paint already has the real inventory;
     // the window is not shown until the constructor returns anyway.
     RefreshData(false);
@@ -159,7 +152,7 @@ void DisksForm::OnInitWindow()
 
     // The table's scrollbar: the theme's bar starts hidden and only comes back
     // when it is not auto-hiding, so the range change can show it.
-    for (ui::VScrollBox* box : { m_pSidebarScroll, m_pTable, m_pSpaceTable }) {
+    for (ui::VScrollBox* box : { m_pSidebarScroll, m_pTable }) {
         if (box != nullptr) {
             ui::ScrollBar* bar = box->GetVScrollBar();
             if (bar != nullptr) {
@@ -169,11 +162,7 @@ void DisksForm::OnInitWindow()
         }
     }
 
-    UpdateViewTabs();
     RefreshUi();
-    if (m_view == kViewFiles) {
-        NavigateSpace(m_spacePath, true);
-    }
 
     // Rows added before the first layout pass have no rectangle yet, so their
     // scroll range is still zero.  One deferred pass, once the window has been
@@ -181,7 +170,6 @@ void DisksForm::OnInitWindow()
     ui::GlobalManager::Instance().Timer().AddTimer(GetWeakFlag(), [this]() {
         SyncScrollRange(m_pSidebarScroll);
         SyncScrollRange(m_pTable);
-        SyncScrollRange(m_pSpaceTable);
     }, 200, 1);
 
     constexpr int32_t kRepeatForSession = 0x7FFFFFFF;
@@ -209,9 +197,8 @@ void DisksForm::RebuildUi()
 {
     ApplyAppearance();
     BuildUi();
-    UpdateViewTabs();
 
-    for (ui::VScrollBox* box : { m_pSidebarScroll, m_pTable, m_pSpaceTable }) {
+    for (ui::VScrollBox* box : { m_pSidebarScroll, m_pTable }) {
         if (box != nullptr) {
             ui::ScrollBar* bar = box->GetVScrollBar();
             if (bar != nullptr) {
@@ -227,7 +214,6 @@ void DisksForm::RebuildUi()
     ui::GlobalManager::Instance().Timer().AddTimer(GetWeakFlag(), [this]() {
         SyncScrollRange(m_pSidebarScroll);
         SyncScrollRange(m_pTable);
-        SyncScrollRange(m_pSpaceTable);
     }, 200, 1);
 }
 
@@ -339,22 +325,6 @@ void DisksForm::ShellQuote(U8String& arg)
     arg = quoted;
 }
 
-std::string DisksForm::ElideHead(const std::string& path, size_t chars)
-{
-    if (path.size() <= chars || chars == 0) {
-        return path;
-    }
-    // Cut at the next component boundary rather than mid-byte: a path is not
-    // guaranteed to end a multibyte character exactly where the byte count
-    // does, and a slash is always one byte.
-    size_t cut = path.size() - chars;
-    const size_t slash = path.find('/', cut);
-    if (slash != std::string::npos && slash + 1 < path.size()) {
-        cut = slash + 1;
-    }
-    return "…" + path.substr(cut);
-}
-
 ui::Label* DisksForm::MakeLabel(ui::Box* parent, const U8String& text,
                                 const U8String& font, const U8String& colour,
                                 const U8String& align, const U8String& width,
@@ -390,7 +360,7 @@ ui::Button* DisksForm::MakeToolButton(const U8String& text,
 {
     ui::Button* button = new ui::Button(this);
     button->SetText(text);
-    button->SetAttribute("font", "system_13");
+    button->SetAttribute("font", "system_14");
     button->SetAttribute("width", "72");
     button->SetAttribute("height", "30");
     button->SetAttribute("text_align", "hcenter,vcenter");
@@ -409,7 +379,7 @@ ui::Button* DisksForm::MakeActionButton(const U8String& text, bool primary)
 {
     ui::Button* button = new ui::Button(this);
     button->SetText(text);
-    button->SetAttribute("font", "system_13");
+    button->SetAttribute("font", "system_14");
     button->SetAttribute("width", "76");
     button->SetAttribute("height", "30");
     button->SetAttribute("margin", "8,0,0,0");
@@ -524,9 +494,6 @@ void DisksForm::BuildUi()
 
     m_pTitle = nullptr;
     m_pRefreshButton = nullptr;
-    m_pViewSwitch = nullptr;
-    m_pDiskTab = nullptr;
-    m_pFilesTab = nullptr;
     m_pViewHost = nullptr;
     m_pSidebar = nullptr;
     m_pSidebarScroll = nullptr;
@@ -548,10 +515,6 @@ void DisksForm::BuildUi()
     m_pOpenButton = nullptr;
     m_pStatusLabel = nullptr;
     m_pMessageLabel = nullptr;
-    m_pSpacePath = nullptr;
-    m_pSpaceStats = nullptr;
-    m_pSpaceTable = nullptr;
-    m_pSpaceUpButton = nullptr;
 
     ui::VBox* pRoot = new ui::VBox(this);
     pRoot->SetBkColor(m_pal.windowBg);
@@ -586,48 +549,6 @@ void DisksForm::BuildHeader(ui::VBox* pRoot)
     m_pTitle = MakeLabel(pHeader, "磁盘管理器", "system_bold_20",
                          m_pal.textStrong, "left,vcenter", "auto", "stretch");
 
-    // The two views live in one window: the disk/partition inventory, and the
-    // DiskSweeper-style walk over what actually fills the volumes.
-    m_pViewSwitch = new ui::HBox(this);
-    m_pViewSwitch->SetAttribute("width", "auto");
-    m_pViewSwitch->SetAttribute("height", "30");
-    m_pViewSwitch->SetAttribute("margin", "16,0,0,0");
-    m_pViewSwitch->SetAttribute("padding", "2,2,2,2");
-    m_pViewSwitch->SetAttribute("child_align", "vcenter");
-    m_pViewSwitch->SetBkColor(m_pal.track);
-    SetRadius(m_pViewSwitch, 8, false);
-    pHeader->AddItem(m_pViewSwitch);
-
-    m_pDiskTab = new ui::Button(this);
-    m_pDiskTab->SetText("磁盘");
-    m_pDiskTab->SetAttribute("font", "system_12");
-    m_pDiskTab->SetAttribute("width", "62");
-    m_pDiskTab->SetAttribute("height", "26");
-    m_pDiskTab->SetAttribute("margin", "1,0,1,0");
-    m_pDiskTab->SetAttribute("text_align", "hcenter,vcenter");
-    m_pDiskTab->SetAttribute("cursor_type", "hand");
-    SetRadius(m_pDiskTab, 6, true);
-    m_pDiskTab->AttachClick([this](const ui::EventArgs&) {
-        SetView(kViewDisks);
-        return true;
-    });
-    m_pViewSwitch->AddItem(m_pDiskTab);
-
-    m_pFilesTab = new ui::Button(this);
-    m_pFilesTab->SetText("文件");
-    m_pFilesTab->SetAttribute("font", "system_12");
-    m_pFilesTab->SetAttribute("width", "62");
-    m_pFilesTab->SetAttribute("height", "26");
-    m_pFilesTab->SetAttribute("margin", "1,0,1,0");
-    m_pFilesTab->SetAttribute("text_align", "hcenter,vcenter");
-    m_pFilesTab->SetAttribute("cursor_type", "hand");
-    SetRadius(m_pFilesTab, 6, true);
-    m_pFilesTab->AttachClick([this](const ui::EventArgs&) {
-        SetView(kViewFiles);
-        return true;
-    });
-    m_pViewSwitch->AddItem(m_pFilesTab);
-
     ui::Control* pSpacer = new ui::Control(this);
     pSpacer->SetAttribute("width", "stretch");
     pSpacer->SetMouseEnabled(false);
@@ -635,10 +556,6 @@ void DisksForm::BuildHeader(ui::VBox* pRoot)
 
     m_pRefreshButton = MakeToolButton("刷新", "重新扫描磁盘与分区");
     m_pRefreshButton->AttachClick([this](const ui::EventArgs&) {
-        if (m_view == kViewFiles) {
-            SpaceRescan();
-            return true;
-        }
         RefreshData(true);
         RefreshUi();
         SetMessage("已重新扫描磁盘。", false);
@@ -725,10 +642,11 @@ void DisksForm::BuildDiskCard(ui::VBox* pParent)
     m_pDiskIconCell = new ui::HBox(this);
     m_pDiskIconCell->SetAttribute("width", "60");
     m_pDiskIconCell->SetAttribute("height", "52");
-    m_pDiskIconCell->SetAttribute("child_align", "hcenter,vcenter");
+    m_pDiskIconCell->SetAttribute("child_align", "hcenter");
     m_pDiskIconCell->SetMouseEnabled(false);
-    m_pDiskIconCell->AddItem(MakeDriveGlyph(40, m_pal.accent,
-                                            m_pal.cardBg));
+    ui::VBox* pBigDrive = MakeDriveGlyph(40, m_pal.accent, m_pal.cardBg);
+    pBigDrive->SetAttribute("valign", "center");
+    m_pDiskIconCell->AddItem(pBigDrive);
     pTop->AddItem(m_pDiskIconCell);
 
     ui::VBox* pInfo = new ui::VBox(this);
@@ -744,7 +662,7 @@ void DisksForm::BuildDiskCard(ui::VBox* pParent)
     m_pDiskMeta = MakeLabel(pInfo, "", "system_12", m_pal.textHint,
                             "left,vcenter", "stretch", "18");
 
-    m_pSchemePill = MakeLabel(pTop, "—", "system_11", m_pal.textHint,
+    m_pSchemePill = MakeLabel(pTop, "—", "system_12", m_pal.textHint,
                               "hcenter,vcenter", "64", "24");
     m_pSchemePill->SetBkColor(m_pal.track);
     SetRadius(m_pSchemePill, 6, false);
@@ -770,6 +688,7 @@ void DisksForm::BuildDiskCard(ui::VBox* pParent)
         pDot->SetAttribute("width", "8");
         pDot->SetAttribute("height", "8");
         pDot->SetAttribute("margin", "0,0,6,0");
+        pDot->SetAttribute("valign", "center");
         pDot->SetBkColor(colour);
         if (outlined) {
             pDot->SetBorderColor(m_pal.hairline);
@@ -779,7 +698,7 @@ void DisksForm::BuildDiskCard(ui::VBox* pParent)
         pDot->SetMouseEnabled(false);
         pLegend->AddItem(pDot);
 
-        MakeLabel(pLegend, text, "system_11", m_pal.textHint,
+        MakeLabel(pLegend, text, "system_12", m_pal.textHint,
                   "left,vcenter", "auto", "stretch");
 
         ui::Control* pGap = new ui::Control(this);
@@ -796,7 +715,7 @@ void DisksForm::BuildDiskCard(ui::VBox* pParent)
     pSpacer->SetMouseEnabled(false);
     pLegend->AddItem(pSpacer);
 
-    m_pMapTotalLabel = MakeLabel(pLegend, "", "system_11", m_pal.textHint,
+    m_pMapTotalLabel = MakeLabel(pLegend, "", "system_12", m_pal.textHint,
                                  "right,vcenter", "auto", "stretch");
 
     pParent->AddItem(m_pDiskCard);
@@ -823,7 +742,7 @@ void DisksForm::BuildTableCard(ui::VBox* pParent)
     auto addColumn = [this, pHeader](const char* text, int width,
                                      const char* align,
                                      const char* margin = "") {
-        return MakeLabel(pHeader, text, "system_11", m_pal.textHint, align,
+        return MakeLabel(pHeader, text, "system_12", m_pal.textHint, align,
                          width == 0 ? U8String("stretch") : Num(width),
                          "stretch", margin);
 
@@ -923,142 +842,9 @@ void DisksForm::BuildActiveView()
     m_pMountButton = nullptr;
     m_pUnmountButton = nullptr;
     m_pOpenButton = nullptr;
-    m_pSpacePath = nullptr;
-    m_pSpaceStats = nullptr;
-    m_pSpaceTable = nullptr;
-    m_pSpaceUpButton = nullptr;
 
-    if (m_view == kViewFiles) {
-        BuildFileView();
-    } else {
-        BuildDiskCard(m_pViewHost);
-        BuildTableCard(m_pViewHost);
-    }
-}
-
-void DisksForm::BuildFileView()
-{
-    // Path card: where the walk is, how to leave it, and how to redo it.
-    ui::VBox* pPathCard = new ui::VBox(this);
-    pPathCard->SetAttribute("width", "stretch");
-    pPathCard->SetAttribute("height", "auto");
-    pPathCard->SetAttribute("margin", "0,0,0,12");
-    pPathCard->SetAttribute("padding", "14,12,14,12");
-    pPathCard->SetBkColor(m_pal.cardBg);
-    pPathCard->SetBorderColor(m_pal.cardBorder);
-    pPathCard->SetAttribute("border_size", "1");
-    SetRadius(pPathCard, 12, false);
-    m_pViewHost->AddItem(pPathCard);
-
-    ui::HBox* pRow = new ui::HBox(this);
-    pRow->SetAttribute("width", "stretch");
-    pRow->SetAttribute("height", "30");
-    pRow->SetAttribute("child_align", "vcenter");
-    pPathCard->AddItem(pRow);
-
-    m_pSpaceUpButton = new ui::Button(this);
-    m_pSpaceUpButton->SetText("↑");
-    m_pSpaceUpButton->SetAttribute("font", "system_16");
-    m_pSpaceUpButton->SetAttribute("width", "34");
-    m_pSpaceUpButton->SetAttribute("height", "28");
-    m_pSpaceUpButton->SetAttribute("text_align", "hcenter,vcenter");
-    m_pSpaceUpButton->SetAttribute("cursor_type", "hand");
-    SetAllStateColors(m_pSpaceUpButton, m_pal.secondaryBg);
-    m_pSpaceUpButton->SetStateTextColor(ui::kControlStateNormal,
-                                        m_pal.textBody);
-    m_pSpaceUpButton->SetStateTextColor(ui::kControlStateHot, m_pal.textBody);
-    m_pSpaceUpButton->SetStateTextColor(ui::kControlStatePushed,
-                                        m_pal.textBody);
-    m_pSpaceUpButton->SetStateColor(ui::kControlStateDisabled,
-                                    m_pal.secondaryBgDisabled);
-    m_pSpaceUpButton->SetStateTextColor(ui::kControlStateDisabled,
-                                        m_pal.textHint);
-    SetRadius(m_pSpaceUpButton, 7, true);
-    m_pSpaceUpButton->SetToolTipText("上一级文件夹");
-    m_pSpaceUpButton->AttachClick([this](const ui::EventArgs&) {
-        SpaceGoUp();
-        return true;
-    });
-    pRow->AddItem(m_pSpaceUpButton);
-
-    m_pSpacePath = MakeLabel(pRow, "/", "system_bold_14", m_pal.textStrong,
-                             "left,vcenter", "stretch", "stretch",
-                             "0,0,10,0");
-    m_pSpacePath->SetToolTipText("/");
-
-    ui::Button* pRescan = new ui::Button(this);
-    pRescan->SetText("重新扫描");
-    pRescan->SetAttribute("font", "system_12");
-    pRescan->SetAttribute("width", "84");
-    pRescan->SetAttribute("height", "28");
-    pRescan->SetAttribute("text_align", "hcenter,vcenter");
-    pRescan->SetAttribute("cursor_type", "hand");
-    SetAllStateColors(pRescan, m_pal.secondaryBg);
-    pRescan->SetStateTextColor(ui::kControlStateNormal, m_pal.textBody);
-    pRescan->SetStateTextColor(ui::kControlStateHot, m_pal.textBody);
-    pRescan->SetStateTextColor(ui::kControlStatePushed, m_pal.textBody);
-    SetRadius(pRescan, 7, true);
-    pRescan->SetToolTipText("重新计算此文件夹下每一项占用的空间");
-    pRescan->AttachClick([this](const ui::EventArgs&) {
-        SpaceRescan();
-        return true;
-    });
-    pRow->AddItem(pRescan);
-
-    m_pSpaceStats = MakeLabel(pPathCard, "正在扫描…", "system_12",
-                              m_pal.textHint, "left,vcenter",
-                              "stretch", "22", "0,6,0,0");
-
-    // Table card: the ranked children.
-    ui::VBox* pTableCard = new ui::VBox(this);
-    pTableCard->SetAttribute("width", "stretch");
-    pTableCard->SetAttribute("height", "stretch");
-    pTableCard->SetBkColor(m_pal.cardBg);
-    pTableCard->SetBorderColor(m_pal.cardBorder);
-    pTableCard->SetAttribute("border_size", "1");
-    SetRadius(pTableCard, 12, false);
-    m_pViewHost->AddItem(pTableCard);
-
-    ui::HBox* pHeader = new ui::HBox(this);
-    pHeader->SetAttribute("width", "stretch");
-    pHeader->SetAttribute("height", Num(kHeaderHeight));
-    pHeader->SetAttribute("padding", "12,0,12,0");
-    pHeader->SetAttribute("child_align", "vcenter");
-    pHeader->SetBkColor(m_pal.headerBg);
-    pTableCard->AddItem(pHeader);
-
-    auto addColumn = [this, pHeader](const char* text, int width,
-                                     const char* align,
-                                     const char* margin = "") {
-        MakeLabel(pHeader, text, "system_11", m_pal.textHint, align,
-                  width == 0 ? U8String("stretch") : Num(width),
-                  "stretch", margin);
-    };
-    addColumn("名称", 0, "left,vcenter");
-    addColumn("大小", 110, "right,vcenter", "0,0,12,0");
-    addColumn("占比", 190, "left,vcenter");
-    addColumn("修改日期", 150, "right,vcenter");
-
-    ui::Control* pHairline = new ui::Control(this);
-    pHairline->SetAttribute("height", "1");
-    pHairline->SetAttribute("width", "stretch");
-    pHairline->SetBkColor(m_pal.hairline);
-    pHairline->SetMouseEnabled(false);
-    pTableCard->AddItem(pHairline);
-
-    m_pSpaceTable = new ui::VScrollBox(this);
-    m_pSpaceTable->SetAttribute("width", "stretch");
-    m_pSpaceTable->SetAttribute("height", "stretch");
-    PrepareScrollBox(m_pSpaceTable);
-    pTableCard->AddItem(m_pSpaceTable);
-
-    ui::Control* pBottomLine = new ui::Control(this);
-    pBottomLine->SetAttribute("height", "1");
-    pBottomLine->SetAttribute("width", "stretch");
-    pBottomLine->SetBkColor(m_pal.hairline);
-    pBottomLine->SetMouseEnabled(false);
-    pTableCard->AddItem(pBottomLine);
-
+    BuildDiskCard(m_pViewHost);
+    BuildTableCard(m_pViewHost);
 }
 
 void DisksForm::BuildStatusBar(ui::VBox* pRoot)
@@ -1078,10 +864,10 @@ void DisksForm::BuildStatusBar(ui::VBox* pRoot)
     pStatus->SetBkColor(m_pal.windowBg);
     pRoot->AddItem(pStatus);
 
-    m_pStatusLabel = MakeLabel(pStatus, "", "system_11", m_pal.textBody,
+    m_pStatusLabel = MakeLabel(pStatus, "", "system_12", m_pal.textBody,
                                "left,vcenter", "stretch", "stretch");
 
-    m_pMessageLabel = MakeLabel(pStatus, "", "system_11", m_pal.textHint,
+    m_pMessageLabel = MakeLabel(pStatus, "", "system_12", m_pal.textHint,
                                 "right,vcenter", "420", "stretch");
 }
 
@@ -1137,13 +923,6 @@ void DisksForm::RefreshData(bool keepSelection)
 
 void DisksForm::RefreshUi()
 {
-    if (m_view == kViewFiles) {
-        RebuildSidebar();
-        ReloadSpaceTable();
-        UpdateFileView();
-        UpdateStatus();
-        return;
-    }
     RebuildSidebar();
     ReloadTable();
     UpdateDiskCard();
@@ -1160,70 +939,7 @@ void DisksForm::RebuildSidebar()
     m_diskRows.clear();
     m_volumeRows.clear();
 
-    if (m_view == kViewFiles) {
-        MakeLabel(m_pSidebarScroll, "宗卷", "system_11", m_pal.textHint,
-                  "left,vcenter", "stretch", "24");
-
-        bool anyVolume = false;
-        for (const disks::Disk& disk : m_disks) {
-            for (const disks::Partition& part : disk.partitions) {
-                if (part.freeSpace || !part.mounted) {
-                    continue;
-                }
-                anyVolume = true;
-                ui::ButtonHBox* pRow = MakeSpaceVolumeRow(disk, part);
-                const std::string mountPoint = part.mountPoint;
-                pRow->AttachClick([this, mountPoint](const ui::EventArgs&) {
-                    NavigateSpace(mountPoint);
-                    return true;
-                });
-                m_pSidebarScroll->AddItem(pRow);
-                VolumeRowRef ref;
-                ref.button = pRow;
-                ref.disk = disk.name;
-                ref.part = part.name;
-                ref.mountPoint = part.mountPoint;
-                m_volumeRows.push_back(std::move(ref));
-            }
-        }
-        if (!anyVolume) {
-            ui::ButtonHBox* pRow = MakePathRow(
-                "文件系统", "/", m_spacePath == "/");
-            pRow->AttachClick([this](const ui::EventArgs&) {
-                NavigateSpace("/");
-                return true;
-            });
-            m_pSidebarScroll->AddItem(pRow);
-            VolumeRowRef ref;
-            ref.button = pRow;
-            ref.mountPoint = "/";
-            m_volumeRows.push_back(std::move(ref));
-        }
-
-        const char* home = std::getenv("HOME");
-        if (home != nullptr && home[0] != '\0') {
-            const std::string homePath = NormalizeSpacePath(home);
-            MakeLabel(m_pSidebarScroll, "快速访问", "system_11",
-                      m_pal.textHint, "left,vcenter", "stretch", "24",
-                      "10,4,0,0");
-            ui::ButtonHBox* pRow = MakePathRow(
-                "主目录", homePath, m_spacePath == homePath);
-            const std::string path = homePath;
-            pRow->AttachClick([this, path](const ui::EventArgs&) {
-                NavigateSpace(path);
-                return true;
-            });
-            m_pSidebarScroll->AddItem(pRow);
-            VolumeRowRef ref;
-            ref.button = pRow;
-            ref.mountPoint = path;
-            m_volumeRows.push_back(std::move(ref));
-        }
-        SyncScrollRange(m_pSidebarScroll);
-        return;
-    }
-
-    MakeLabel(m_pSidebarScroll, "磁盘", "system_11", m_pal.textHint,
+    MakeLabel(m_pSidebarScroll, "磁盘", "system_12", m_pal.textHint,
               "left,vcenter", "stretch", "24");
 
     if (m_disks.empty()) {
@@ -1267,7 +983,7 @@ void DisksForm::RebuildSidebar()
         return;
     }
 
-    MakeLabel(m_pSidebarScroll, "已装载的宗卷", "system_11",
+    MakeLabel(m_pSidebarScroll, "已装载的宗卷", "system_12",
               m_pal.textHint, "left,vcenter", "stretch", "24",
               "10,4,0,0");
 
@@ -1312,9 +1028,14 @@ ui::ButtonHBox* DisksForm::MakeDiskRow(const disks::Disk& disk, bool selected)
     ui::HBox* pIconCell = new ui::HBox(this);
     pIconCell->SetAttribute("width", "32");
     pIconCell->SetAttribute("height", "stretch");
-    pIconCell->SetAttribute("child_align", "hcenter,vcenter");
+    pIconCell->SetAttribute("child_align", "hcenter");
     pIconCell->SetMouseEnabled(false);
-    pIconCell->AddItem(MakeDriveGlyph(18, m_pal.textHint, m_pal.sidebarBg));
+    ui::VBox* pDrive = MakeDriveGlyph(18, m_pal.textHint, m_pal.sidebarBg);
+    // The icon's own valign, not the cell's child_align: dui centres a child
+    // inside a stretch-height cell only when the child asks for it, and an
+    // unasked icon ends up 17 px high with an invisible gap underneath.
+    pDrive->SetAttribute("valign", "center");
+    pIconCell->AddItem(pDrive);
     pRow->AddItem(pIconCell);
 
     MakeLabel(pRow, disk.name, "system_14", m_pal.textStrong,
@@ -1332,7 +1053,7 @@ ui::ButtonHBox* DisksForm::MakeDiskRow(const disks::Disk& disk, bool selected)
         pRow->AddItem(pDot);
     }
 
-    MakeLabel(pRow, disks::SizeText(disk.size), "system_11",
+    MakeLabel(pRow, disks::SizeText(disk.size), "system_12",
               m_pal.textHint, "right,vcenter", "62", "stretch");
     return pRow;
 }
@@ -1362,7 +1083,7 @@ ui::ButtonHBox* DisksForm::MakeVolumeRow(const disks::Disk& disk,
     MakeLabel(pRow, U8String(part.mountPoint.c_str()), "system_12",
               m_pal.textBody, "left,vcenter", "stretch", "stretch");
 
-    MakeLabel(pRow, PercentText(part.UsedFraction()), "system_10",
+    MakeLabel(pRow, PercentText(part.UsedFraction()), "system_12",
               m_pal.textHint, "right,vcenter", "40", "stretch");
     // The activity monitor prints exactly these three readings for the same
     // volume; the tooltip is where the disk manager shows them in full.
@@ -1371,37 +1092,6 @@ ui::ButtonHBox* DisksForm::MakeVolumeRow(const disks::Disk& disk,
                          disks::SizeText(part.used) + " · 可用 " +
                          disks::SizeText(part.avail) + "（" +
                          PercentText(part.UsedFraction()) + "）");
-    return pRow;
-}
-
-ui::ButtonHBox* DisksForm::MakeSpaceVolumeRow(const disks::Disk& disk,
-                                              const disks::Partition& part)
-{
-    return MakeVolumeRow(disk, part, part.mountPoint == m_spacePath);
-}
-
-ui::ButtonHBox* DisksForm::MakePathRow(const U8String& title,
-                                       const std::string& path, bool selected)
-{
-    ui::ButtonHBox* pRow = new ui::ButtonHBox(this);
-    pRow->SetAttribute("width", "stretch");
-    pRow->SetAttribute("height", "38");
-    pRow->SetAttribute("padding", "10,0,8,0");
-    pRow->SetAttribute("cursor_type", "hand");
-    SetAllStateColors(pRow, selected ? m_pal.selectionStrong : kTransparent);
-    SetRadius(pRow, 7, true);
-    pRow->SetToolTipText(path);
-
-    ui::HBox* pIconCell = new ui::HBox(this);
-    pIconCell->SetAttribute("width", "30");
-    pIconCell->SetAttribute("height", "stretch");
-    pIconCell->SetAttribute("child_align", "hcenter,vcenter");
-    pIconCell->SetMouseEnabled(false);
-    pIconCell->AddItem(MakeFolderGlyph(18));
-    pRow->AddItem(pIconCell);
-
-    MakeLabel(pRow, title, "system_13", m_pal.textBody,
-              "left,vcenter", "stretch", "stretch");
     return pRow;
 }
 
@@ -1459,22 +1149,22 @@ void DisksForm::ReloadTable()
         ui::VBox* pNameCell = new ui::VBox(this);
         pNameCell->SetAttribute("width", "stretch");
         pNameCell->SetAttribute("height", "stretch");
-        pNameCell->SetAttribute("padding", "0,6,0,0");
+        pNameCell->SetAttribute("padding", "0,5,0,0");
         pNameCell->SetMouseEnabled(false);
         pRow->AddItem(pNameCell);
 
         MakeLabel(pNameCell,
                   part.label.empty() ? part.name : U8String(part.label.c_str()),
-                  "system_13", m_pal.textStrong, "left,vcenter",
+                  "system_14", m_pal.textStrong, "left,vcenter",
                   "stretch", "20");
 
         MakeLabel(pNameCell, U8String("/dev/") + U8String(part.name.c_str()),
-                  "system_10", m_pal.textHint, "left,vcenter",
-                  "stretch", "13");
+                  "system_12", m_pal.textHint, "left,vcenter",
+                  "stretch", "16");
 
         ui::Label* pType = MakeLabel(pRow,
                                      U8String(disks::TypeText(part).c_str()),
-                                     "system_13", m_pal.textBody,
+                                     "system_14", m_pal.textBody,
                                      "left,vcenter", Num(kTypeW), "stretch",
                                      "0,0,8,0");
         std::string typeTip = part.type;
@@ -1485,7 +1175,7 @@ void DisksForm::ReloadTable()
             pType->SetToolTipText(typeTip);
         }
 
-        MakeLabel(pRow, disks::SizeText(part.size), "system_13",
+        MakeLabel(pRow, disks::SizeText(part.size), "system_14",
                   m_pal.textHint, "right,vcenter", Num(kSizeW), "stretch",
                   "0,0,12,0");
 
@@ -1507,7 +1197,7 @@ void DisksForm::ReloadTable()
         diskui::UsageBar* pBar = new diskui::UsageBar(this);
         pBar->SetAttribute("width", Num(kBarW));
         pBar->SetAttribute("height", "8");
-        pBar->SetAttribute("margin", "0,8,0,0");
+        pBar->SetAttribute("margin", "8,0,0,0");
         pBar->SetAttribute("valign", "center");
         pBar->SetColours(m_pal.track,
                          fraction >= 0.90 ? m_pal.danger : m_pal.accent);
@@ -1516,7 +1206,7 @@ void DisksForm::ReloadTable()
 
         ui::Label* pPercent =
             MakeLabel(pUsage, mounted ? PercentText(fraction) : U8String("—"),
-                      "system_11", m_pal.textHint, "right,vcenter",
+                      "system_12", m_pal.textHint, "right,vcenter",
                       "52", "stretch");
         if (mounted) {
             // The same two numbers the activity monitor prints for this
@@ -1713,34 +1403,7 @@ void DisksForm::UpdateStatus()
     }
 
     U8String status;
-    // The right-hand field is normally the last action's message; while a walk
-    // is reading the disk it names the entry being read instead, which is the
-    // one thing about a scan a person cannot already see in the list.
-    U8String message = U8String(m_message.c_str());
-    U8String messageColour = m_messageError ? m_pal.danger : m_pal.success;
-    std::string currentPath;
-
-    if (m_view == kViewFiles) {
-        if (m_scanner.Running()) {
-            // A walk has no total to measure progress against -- the size is
-            // only known once the last entry has been read -- so the status
-            // bar counts what has been read so far.  Those counters are what
-            // make the bottom of the window climb during a scan; before this,
-            // the bar sat on the hint line and the window looked frozen.
-            const space::Progress progress = m_scanner.GetProgress();
-            status = "正在扫描…  " +
-                     Num(static_cast<long long>(progress.files)) + " 个文件 · " +
-                     Num(static_cast<long long>(progress.dirs)) + " 个文件夹 · " +
-                     U8String(disks::SizeText(progress.bytes).c_str());
-            currentPath = progress.current;
-            message = progress.current.empty()
-                          ? U8String("正在读取目录…")
-                          : U8String(ElideHead(progress.current, 64).c_str());
-            messageColour = m_pal.textHint;
-        } else {
-            status = "双击文件夹进入 · 双击文件在文件管理器中显示";
-        }
-    } else if (m_disks.empty()) {
+    if (m_disks.empty()) {
         status = m_loadError.empty() ? U8String("未发现磁盘。")
                                      : U8String(m_loadError.c_str());
     } else {
@@ -1759,463 +1422,10 @@ void DisksForm::UpdateStatus()
     m_pStatusLabel->SetText(status);
 
     if (m_pMessageLabel != nullptr) {
-        m_pMessageLabel->SetText(message);
-        m_pMessageLabel->SetStateTextColor(ui::kControlStateNormal,
-                                           messageColour);
-        // The elided text is right-aligned and short; the tooltip carries the
-        // whole path while a scan is running.
-        m_pMessageLabel->SetToolTipText(currentPath);
-    }
-}
-
-// ---------------------------------------------------------------------------
-// View switching and the file-space walk
-// ---------------------------------------------------------------------------
-void DisksForm::SetView(int view)
-{
-    if (view == m_view) {
-        return;
-    }
-    m_view = view;
-
-    if (view == kViewFiles && m_spacePath.empty()) {
-        // Start where the person was already looking: the selected volume if
-        // it is mounted, otherwise the root filesystem.
-        const disks::Partition* selected = SelectedPartition();
-        if (selected != nullptr && selected->mounted &&
-            !selected->mountPoint.empty()) {
-            m_spacePath = selected->mountPoint;
-        } else {
-            m_spacePath = "/";
-            bool haveRoot = false;
-            for (const disks::Disk& disk : m_disks) {
-                for (const disks::Partition& part : disk.partitions) {
-                    if (!part.freeSpace && part.mounted &&
-                        part.mountPoint == "/") {
-                        haveRoot = true;
-                        break;
-                    }
-                }
-                if (haveRoot) {
-                    break;
-                }
-            }
-            if (!haveRoot) {
-                for (const disks::Disk& disk : m_disks) {
-                    bool found = false;
-                    for (const disks::Partition& part : disk.partitions) {
-                        if (!part.freeSpace && part.mounted &&
-                            !part.mountPoint.empty()) {
-                            m_spacePath = part.mountPoint;
-                            found = true;
-                            break;
-                        }
-                    }
-                    if (found) {
-                        break;
-                    }
-                }
-            }
-        }
-        m_spacePath = NormalizeSpacePath(m_spacePath);
-    }
-
-    BuildActiveView();
-    RebuildSidebar();
-    UpdateViewTabs();
-
-    if (view == kViewFiles) {
-        // A walk may have finished while the disk view was showing.
-        space::Result pending;
-        if (m_scanner.TakeResult(pending)) {
-            if (pending.path == m_spacePath && !pending.cancelled) {
-                m_spaceResult =
-                    std::make_unique<space::Result>(std::move(pending));
-            }
-        }
-        if (m_scanner.Running()) {
-            StartScanTimer();
-            ReloadSpaceTable();
-            UpdateFileView();
-        } else if (m_spaceResult != nullptr &&
-                   m_spaceResult->path == m_spacePath) {
-            ReloadSpaceTable();
-            UpdateFileView();
-        } else {
-            StartSpaceScan(m_spacePath);
-        }
-    } else {
-        StopScanTimer();
-        RefreshUi();
-    }
-
-    UpdateStatus();
-    InvalidateAll();
-
-    SyncScrollRange(m_pSidebarScroll);
-    SyncScrollRange(m_pTable);
-    SyncScrollRange(m_pSpaceTable);
-}
-
-void DisksForm::UpdateViewTabs()
-{
-    auto style = [this](ui::Button* tab, bool selected) {
-        if (tab == nullptr) {
-            return;
-        }
-        SetAllStateColors(tab, selected ? m_pal.accent : kTransparent);
-        const U8String colour = selected ? m_pal.onAccent : m_pal.textBody;
-        tab->SetStateTextColor(ui::kControlStateNormal, colour);
-        tab->SetStateTextColor(ui::kControlStateHot, colour);
-        tab->SetStateTextColor(ui::kControlStatePushed, colour);
-        tab->SetStateTextColor(ui::kControlStateDisabled, m_pal.textHint);
-    };
-    style(m_pDiskTab, m_view == kViewDisks);
-    style(m_pFilesTab, m_view == kViewFiles);
-
-    if (m_pRefreshButton != nullptr) {
-        m_pRefreshButton->SetToolTipText(
-            m_view == kViewFiles ? "重新扫描当前文件夹"
-                                 : "重新扫描磁盘与分区");
-    }
-}
-
-std::string DisksForm::NormalizeSpacePath(std::string path)
-{
-    if (path.empty()) {
-        return "/";
-    }
-    while (path.size() > 1 && path.back() == '/') {
-        path.pop_back();
-    }
-    if (path.front() != '/') {
-        path.insert(path.begin(), '/');
-    }
-    // Resolve symlinks so /home/shxu and /usr/home/shxu are the same place:
-    // the sidebar highlights a shortcut by prefix, and a path reached through
-    // the other spelling would otherwise look like a different volume.
-    char* resolved = realpath(path.c_str(), nullptr);
-    if (resolved != nullptr) {
-        std::string output(resolved);
-        std::free(resolved);
-        return output;
-    }
-    return path;
-}
-
-void DisksForm::StartScanTimer()
-{
-    if (m_scanTimerId > 0) {
-        return;
-    }
-    constexpr int32_t kRepeatForScan = 0x7FFFFFFF;
-    m_scanTimerId = ui::GlobalManager::Instance().Timer().AddTimer(
-        GetWeakFlag(), [this]() { PollSpaceScan(); }, 250, kRepeatForScan);
-}
-
-void DisksForm::StopScanTimer()
-{
-    if (m_scanTimerId > 0) {
-        ui::GlobalManager::Instance().Timer().RemoveTimer(m_scanTimerId);
-        m_scanTimerId = 0;
-    }
-}
-
-void DisksForm::PollSpaceScan()
-{
-    if (m_view != kViewFiles) {
-        StopScanTimer();
-        return;
-    }
-    space::Result result;
-    if (m_scanner.TakeResult(result)) {
-        StopScanTimer();
-        if (result.path == m_spacePath && !result.cancelled) {
-            m_spaceResult =
-                std::make_unique<space::Result>(std::move(result));
-            ReloadSpaceTable();
-            UpdateFileView();
-        }
-        // Also for a cancelled or stale walk: the bar must stop saying it is
-        // reading the disk the moment nothing is reading it.
-        UpdateStatus();
-        return;
-    }
-    if (m_scanner.Running()) {
-        UpdateFileView();
-        // The status bar is part of the scan's progress display: without this
-        // call it would be written only when the walk starts or the selection
-        // changes, and the numbers at the bottom would sit still while the
-        // walk climbed.
-        UpdateStatus();
-    } else {
-        StopScanTimer();
-        UpdateFileView();
-        UpdateStatus();
-    }
-}
-
-void DisksForm::StartSpaceScan(const std::string& path)
-{
-    m_spacePath = NormalizeSpacePath(path);
-    m_spaceResult.reset();
-    m_scanner.Start(m_spacePath);
-    StartScanTimer();
-
-    if (m_pSpacePath != nullptr) {
-        m_pSpacePath->SetText(U8String(m_spacePath.c_str()));
-        m_pSpacePath->SetToolTipText(m_spacePath);
-    }
-    ReloadSpaceTable();
-    UpdateFileView();
-    UpdateFileSidebarSelection();
-    UpdateStatus();
-    SyncScrollRange(m_pSpaceTable);
-}
-
-void DisksForm::NavigateSpace(const std::string& path, bool force)
-{
-    const std::string normalized = NormalizeSpacePath(path);
-    if (m_view != kViewFiles) {
-        m_spacePath = normalized;
-        return;
-    }
-    if (!force && normalized == m_spacePath &&
-        (m_spaceResult != nullptr || m_scanner.Running())) {
-        ReloadSpaceTable();
-        UpdateFileView();
-        return;
-    }
-    StartSpaceScan(normalized);
-}
-
-void DisksForm::SpaceGoUp()
-{
-    if (m_spacePath.empty() || m_spacePath == "/") {
-        return;
-    }
-    const size_t slash = m_spacePath.find_last_of('/');
-    NavigateSpace(slash == 0 ? "/" : m_spacePath.substr(0, slash));
-}
-
-void DisksForm::SpaceRescan()
-{
-    if (m_spacePath.empty()) {
-        return;
-    }
-    NavigateSpace(m_spacePath, true);
-}
-
-void DisksForm::UpdateFileView()
-{
-    if (m_pSpacePath != nullptr) {
-        m_pSpacePath->SetText(U8String(m_spacePath.c_str()));
-        m_pSpacePath->SetToolTipText(m_spacePath);
-    }
-    if (m_pSpaceUpButton != nullptr) {
-        m_pSpaceUpButton->SetEnabled(m_spacePath != "/" &&
-                                     !m_spacePath.empty());
-    }
-    if (m_pSpaceStats == nullptr) {
-        return;
-    }
-
-    if (m_scanner.Running()) {
-        const space::Progress progress = m_scanner.GetProgress();
-        U8String text = "正在扫描…  " +
-                        Num(static_cast<long long>(progress.files)) +
-                        " 个文件 · " +
-                        Num(static_cast<long long>(progress.dirs)) +
-                        " 个文件夹 · " +
-                        U8String(disks::SizeText(progress.bytes).c_str());
-        m_pSpaceStats->SetText(text);
-        return;
-    }
-    if (m_spaceResult == nullptr) {
-        m_pSpaceStats->SetText("尚未扫描。");
-        return;
-    }
-
-    const space::Result& result = *m_spaceResult;
-    if (!result.error.empty()) {
-        m_pSpaceStats->SetText(U8String(result.error.c_str()));
-        return;
-    }
-    U8String text = "总计 " +
-                    U8String(disks::SizeText(result.total).c_str()) + " · " +
-                    Num(static_cast<long long>(result.files)) + " 个文件 · " +
-                    Num(static_cast<long long>(result.dirs)) + " 个文件夹";
-    if (result.denied > 0) {
-        text += " · " + Num(static_cast<long long>(result.denied)) +
-                " 项无法读取";
-    }
-    if (result.truncated) {
-        text += " · 仅列出最大的 4000 项";
-    }
-    m_pSpaceStats->SetText(text);
-}
-
-void DisksForm::ReloadSpaceTable()
-{
-    if (m_pSpaceTable == nullptr) {
-        return;
-    }
-    m_pSpaceTable->RemoveAllItems();
-
-    auto addMessage = [this](const U8String& text) {
-        ui::HBox* pLine = new ui::HBox(this);
-        pLine->SetAttribute("width", "stretch");
-        pLine->SetAttribute("height", "48");
-        pLine->SetAttribute("padding", "14,0,14,0");
-        MakeLabel(pLine, text, "system_12", m_pal.textHint,
-                  "left,vcenter", "stretch", "stretch");
-        m_pSpaceTable->AddItem(pLine);
-    };
-
-    if (m_scanner.Running() && m_spaceResult == nullptr) {
-        addMessage("正在扫描…");
-        SyncScrollRange(m_pSpaceTable);
-        return;
-    }
-    if (m_spaceResult == nullptr) {
-        addMessage("尚未扫描。");
-        SyncScrollRange(m_pSpaceTable);
-        return;
-    }
-
-    const space::Result& result = *m_spaceResult;
-    if (!result.error.empty()) {
-        addMessage(U8String(result.error.c_str()));
-        SyncScrollRange(m_pSpaceTable);
-        return;
-    }
-    if (result.items.empty()) {
-        addMessage("此文件夹为空。");
-        SyncScrollRange(m_pSpaceTable);
-        return;
-    }
-
-    for (const space::Item& item : result.items) {
-        ui::ButtonHBox* pRow = new ui::ButtonHBox(this);
-        pRow->SetAttribute("width", "stretch");
-        pRow->SetAttribute("height", Num(kRowHeight));
-        pRow->SetAttribute("padding", "12,0,12,0");
-        pRow->SetAttribute("cursor_type", "hand");
-        SetAllStateColors(pRow, kTransparent);
-        SetRadius(pRow, 6, true);
-        pRow->SetToolTipText(item.path);
-
-        ui::HBox* pIconCell = new ui::HBox(this);
-        pIconCell->SetAttribute("width", "30");
-        pIconCell->SetAttribute("height", "stretch");
-        pIconCell->SetAttribute("child_align", "hcenter,vcenter");
-        pIconCell->SetMouseEnabled(false);
-        pIconCell->AddItem(item.isDir ? MakeFolderGlyph(18)
-                                      : MakeFileGlyph(16));
-        pRow->AddItem(pIconCell);
-
-        ui::VBox* pNameCell = new ui::VBox(this);
-        pNameCell->SetAttribute("width", "stretch");
-        pNameCell->SetAttribute("height", "stretch");
-        pNameCell->SetAttribute("padding", "0,5,0,0");
-        pNameCell->SetMouseEnabled(false);
-        pRow->AddItem(pNameCell);
-
-        MakeLabel(pNameCell, U8String(item.name.c_str()), "system_13",
-                  m_pal.textStrong, "left,vcenter", "stretch", "20");
-
-        MakeLabel(pNameCell,
-                  item.isDir
-                      ? Num(static_cast<long long>(item.items)) + " 项"
-                      : U8String("文件"),
-                  "system_10", m_pal.textHint, "left,vcenter",
-                  "stretch", "13");
-
-        U8String sizeText(disks::SizeText(item.size).c_str());
-        ui::Label* pSize = MakeLabel(pRow, sizeText, "system_13",
-                                     m_pal.textHint, "right,vcenter",
-                                     "108", "stretch", "0,0,12,0");
-        pSize->SetToolTipText(
-            "占用 " + disks::SizeText(item.size) +
-            (item.apparent != item.size
-                 ? "  ·  表观 " + disks::SizeText(item.apparent)
-                 : std::string()));
-
-        ui::HBox* pShare = new ui::HBox(this);
-        pShare->SetAttribute("width", "190");
-        pShare->SetAttribute("height", "stretch");
-        pShare->SetAttribute("child_align", "vcenter");
-        pShare->SetMouseEnabled(false);
-        pRow->AddItem(pShare);
-
-        const double fraction =
-            result.total > 0
-                ? static_cast<double>(item.size) /
-                      static_cast<double>(result.total)
-                : 0.0;
-        diskui::UsageBar* pBar = new diskui::UsageBar(this);
-        pBar->SetAttribute("width", "110");
-        pBar->SetAttribute("height", "8");
-        pBar->SetAttribute("margin", "0,8,0,0");
-        pBar->SetAttribute("valign", "center");
-        pBar->SetColours(m_pal.track,
-                         item.isDir ? m_pal.accent : m_pal.mapInactive);
-        pBar->SetFraction(static_cast<float>(fraction));
-        pShare->AddItem(pBar);
-
-        MakeLabel(pShare, ShareText(fraction), "system_11", m_pal.textHint,
-                  "right,vcenter", "60", "stretch");
-
-        MakeLabel(pRow, U8String(TimeText(item.mtime).c_str()), "system_11",
-                  m_pal.textHint, "right,vcenter", "150", "stretch");
-
-        const bool isDir = item.isDir;
-        const std::string path = item.path;
-        pRow->AttachDoubleClick([this, isDir, path](const ui::EventArgs&) {
-            if (isDir) {
-                // Deferred: navigating rebuilds this table, and the row whose
-                // handler is running must not be deleted underneath it.
-                ui::GlobalManager::Instance().Timer().AddTimer(
-                    GetWeakFlag(), [this, path]() { NavigateSpace(path); },
-                    10, 1);
-            } else if (m_spaceResult != nullptr) {
-                LaunchFiles(m_spaceResult->path);
-            }
-            return true;
-        });
-
-        m_pSpaceTable->AddItem(pRow);
-    }
-    SyncScrollRange(m_pSpaceTable);
-}
-
-void DisksForm::UpdateFileSidebarSelection()
-{
-    // Highlight the most specific place that contains the current directory:
-    // the home shortcut while walking under $HOME, otherwise the volume's
-    // mount point.
-    const VolumeRowRef* best = nullptr;
-    size_t bestLength = 0;
-    for (const VolumeRowRef& row : m_volumeRows) {
-        if (row.mountPoint.empty()) {
-            continue;
-        }
-        const std::string prefix = row.mountPoint == "/"
-                                       ? std::string("/")
-                                       : row.mountPoint + "/";
-        const bool contains =
-            m_spacePath == row.mountPoint ||
-            (m_spacePath.size() > prefix.size() &&
-             m_spacePath.compare(0, prefix.size(), prefix) == 0);
-        if (contains && row.mountPoint.size() >= bestLength) {
-            best = &row;
-            bestLength = row.mountPoint.size();
-        }
-    }
-    for (const VolumeRowRef& row : m_volumeRows) {
-        const bool selected = &row == best;
-        SetAllStateColors(row.button,
-                          selected ? m_pal.selectionStrong : kTransparent);
+        m_pMessageLabel->SetText(U8String(m_message.c_str()));
+        m_pMessageLabel->SetStateTextColor(
+            ui::kControlStateNormal,
+            m_messageError ? m_pal.danger : m_pal.success);
     }
 }
 
