@@ -87,6 +87,8 @@ void BuildPalette(const pollux::Settings& settings)
     g_pal.dockCanEdge  = dark ? "#8CFFFFFF" : "#5E000000";
     g_pal.danger       = "#FFFF453A";
     // Same accent, washed out -- one source of truth for the highlight colour.
+    // The 文件/编辑 buttons, the status items and the app menu all use it, so
+    // the whole bar lights up with the same wash.
     g_pal.barHot       = AccentWash(accent, "22");
     g_pal.menuItemHot  = AccentWash(accent, "33");
     g_pal.chipHot      = AccentWash(accent, "33");
@@ -142,17 +144,18 @@ const int kPopoverRowH  = 26;
 // The glyph *updaters* (Wi-Fi, volume) rewrite the image later, so they use
 // these same numbers -- when they had their own (36), the bar changed shape
 // the first time the Wi-Fi state was polled.
+//
+// Every status glyph uses this one size, Wi-Fi and the control centre
+// included. Those two used to be drawn smaller (26x16 and 27x17) because their
+// artwork fills more of the 44x28 box, but a row of icons with different widths
+// reads as hand-spaced; the glyphs are equal-sized now and the button centres
+// them.
 const int kStatusGlyphImageW = 30;
 const int kStatusGlyphImageH = 19;
 // One width for every status button, so the cluster's spacing is even: the
 // glyphs are centred inside the button, and a 36/38/34 mix left the gaps
 // visibly uneven next to each other.
 const int kStatusButtonW = 36;
-// The Wi-Fi arcs are drawn a size smaller than the rest of the cluster: the
-// fan of arcs covers more of its box than the speaker or the battery do, so at
-// the same size it reads as the heaviest icon in the bar.
-const int kWifiGlyphImageW = 26;
-const int kWifiGlyphImageH = 16;
 
 // Width of a menu-bar dropdown. The panel and the status popovers share the
 // same floating control, so this has to be set explicitly every time a menu
@@ -1205,6 +1208,14 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
         pButton->SetAttribute("border_round",
                               ui::StringUtil::Printf("%d,%d", radius, radius));
         pButton->SetAttribute("cursor_type", "hand");
+        // No fade on hover: 文件/编辑 switch to the wash instantly, and a
+        // fading item must look the same.  dui's fade-hot animation also
+        // paints the state colour with its own alpha as the *opacity* (see
+        // StateColorMap::PaintStateColor()), so a translucent wash ramps up to
+        // fully opaque accent before snapping back to the 13% wash -- a dark
+        // blue flash.  Setting a Hot text colour anywhere on the button
+        // switches that animation on, hence the explicit off.
+        pButton->SetFadeHot(false);
     };
 
     auto AddStatusGlyph = [this, pTopBar, &StyleBarItem](
@@ -1236,13 +1247,11 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
     // to draw them exactly like a working connection. UpdateWifiGlyph() keeps
     // the slashed variant for that case; starting from the last reading means
     // a rebuild does not flash the wrong one.
-    // The glyphs are 44x28 SVGs drawn at 19 px tall, so they are 30 px wide
-    // when their proportions are kept -- the same width the battery and the
-    // search glyphs use.  Drawing them 36 px wide (as this used to) stretched
-    // them sideways and made the pair look crowded next to the rest.
+    // The glyphs are 44x28 SVGs drawn at 19 px tall and 30 px wide, the same
+    // size for every status item, so the row reads as one evenly spaced set.
     ui::Button* pWifi = AddStatusGlyph(m_wifiUp ? "wifi" : "wifi_off",
-                                       kStatusButtonW, kWifiGlyphImageW,
-                                       kWifiGlyphImageH);
+                                       kStatusButtonW, kStatusGlyphImageW,
+                                       kStatusGlyphImageH);
     m_pWifiButton = pWifi;
     ui::Button* pVolume = AddStatusGlyph("volume", kStatusButtonW,
                                          kStatusGlyphImageW);
@@ -1310,8 +1319,10 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
     pInput->SetAttribute("font", "system_bold_14");
     pInput->SetAttribute("text_align", "hcenter,vcenter");
     pInput->SetAttribute("height", "24");
-    pInput->SetAttribute("width", "34");
-    pInput->SetAttribute("margin", "2,3,2,3");
+    // Same slot width and margins as the glyph buttons: the 拼/A indicator is
+    // one item in the status row, not a narrow exception to it.
+    pInput->SetAttribute("width", Num(kStatusButtonW));
+    pInput->SetAttribute("margin", "0,3,0,3");
     StyleBarItem(pInput, 5);
     pInput->SetToolTipText("输入源");
     pInput->AttachClick([this, pInput](const ui::EventArgs&) {
@@ -1325,12 +1336,18 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
 
     ui::Button* controlCenter = new ui::Button(this);
     controlCenter->SetAttribute("height", "24");
-    controlCenter->SetAttribute("width", "40");
-    controlCenter->SetAttribute("margin", "4,3,4,3");
+    // The control-centre glyphs ship in the same 44x28 box as the rest, so it
+    // gets the same slot and the same drawn size; it only used to be a wider
+    // 40 px button with a 27x17 image, which left one gap in the row larger
+    // than the others.
+    controlCenter->SetAttribute("width", Num(kStatusButtonW));
+    controlCenter->SetAttribute("margin", "0,3,0,3");
     controlCenter->SetBkImage(U8String("file='polluxdesk/icons/status_controlcenter_") +
-                              g_pal.glyphVariant +
-                              ".svg' width='27' height='17' halign='center' valign='center'");
-    StyleBarItem(controlCenter, 8);
+                              g_pal.glyphVariant + ".svg' width='" +
+                              Num(kStatusGlyphImageW) + "' height='" +
+                              Num(kStatusGlyphImageH) +
+                              "' halign='center' valign='center'");
+    StyleBarItem(controlCenter, 5);
     controlCenter->SetToolTipText("控制中心");
     controlCenter->AttachClick([this, controlCenter](const ui::EventArgs&) {
         const ui::UiRect rc = controlCenter->GetRect();
@@ -1342,13 +1359,18 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
 
     // The clock is last, at the very right edge, as on macOS -- and it is a
     // button, because clicking it opens Notification Centre there too.
+    // Its width follows its text (like the 文件/编辑 buttons) and it carries
+    // the same 6 px text padding, so its hover wash hugs the label instead of
+    // painting a 200 px block across the bar.  The right edge stays put either
+    // way because the HBox spacer takes up the slack.
     ui::Button* pClock = new ui::Button(this);
     m_pClockButton = pClock;
     pClock->SetAttribute("font", "system_14");
     pClock->SetStateTextColor(ui::kControlStateNormal, g_pal.textDark);
     pClock->SetStateTextColor(ui::kControlStateHot, g_pal.textDark);
     pClock->SetAttribute("text_align", "hcenter,vcenter");
-    pClock->SetAttribute("width", "200");
+    pClock->SetAttribute("width", "auto");
+    pClock->SetAttribute("text_padding", "6,0,6,0");
     pClock->SetAttribute("height", "24");
     pClock->SetAttribute("margin", "0,3,0,3");
     pClock->SetText("--月--日 周- --:--");
@@ -2043,6 +2065,11 @@ void PolluxOSForm::UpdateInputButton()
                                           g_pal.textDark);
         m_pInputButton->SetStateTextColor(ui::kControlStateHot,
                                           g_pal.textDark);
+        // SetStateTextColor(Hot) switches on dui's fade-hot animation as a
+        // side effect; the bar must hover instantly (and the fade would paint
+        // the wash opaque first), so turn it straight back off.  StyleBarItem()
+        // does the same for the buttons it styles; this path runs after it.
+        m_pInputButton->SetFadeHot(false);
     }
 }
 
@@ -3852,8 +3879,8 @@ void PolluxOSForm::UpdateWifiGlyph()
     m_pWifiButton->SetBkImage(
         U8String("file='polluxdesk/icons/status_") +
         (up ? "wifi_" : "wifi_off_") + g_pal.glyphVariant +
-        ".svg' width='" + Num(kWifiGlyphImageW) + "' height='" +
-        Num(kWifiGlyphImageH) + "' halign='center' valign='center'");
+        ".svg' width='" + Num(kStatusGlyphImageW) + "' height='" +
+        Num(kStatusGlyphImageH) + "' halign='center' valign='center'");
     m_pWifiButton->SetToolTipText(
         !haveRadio ? "没有无线网卡"
                    : (up ? "Wi-Fi 已连接" : "Wi-Fi 未连接"));
