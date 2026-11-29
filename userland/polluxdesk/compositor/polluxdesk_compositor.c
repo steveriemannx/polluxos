@@ -5696,12 +5696,15 @@ static void xdg_toplevel_decoration_destroy(struct wl_listener *listener, void *
 	struct polluxdesk_toplevel *toplevel =
 		wl_container_of(listener, toplevel, decoration_destroy);
 	(void)data;
+	/* Do not arrange here: the decoration is normally destroyed while its
+	 * toplevel is being torn down (a client that disconnects or crashes hits
+	 * this path), and touching the scene tree of a window that is on its way
+	 * out crashed the compositor. The toplevel teardown arranges what is left;
+	 * a client that keeps the window simply requests a mode again. */
 	wl_list_remove(&toplevel->decoration_request_mode.link);
 	wl_list_remove(&toplevel->decoration_destroy.link);
 	toplevel->decoration = NULL;
-	/* No negotiation object any more: fall back to the compositor titlebar. */
 	toplevel->client_side_decorated = false;
-	arrange_toplevel(toplevel);
 }
 
 static void server_new_xdg_decoration(struct wl_listener *listener, void *data) {
