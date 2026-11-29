@@ -366,9 +366,14 @@ ui::Button* DisksForm::MakeToolButton(const U8String& text,
     button->SetAttribute("text_align", "hcenter,vcenter");
     button->SetAttribute("cursor_type", "hand");
     SetAllStateColors(button, m_pal.secondaryBg);
+    // Hovering or pressing fills the button with the accent colour (blue by
+    // default) and turns the text white, the same way the file scanner's
+    // tool buttons behave; the idle look stays quiet.
+    button->SetStateColor(ui::kControlStateHot, m_pal.accent);
+    button->SetStateColor(ui::kControlStatePushed, m_pal.accent);
     button->SetStateTextColor(ui::kControlStateNormal, m_pal.textBody);
-    button->SetStateTextColor(ui::kControlStateHot, m_pal.textBody);
-    button->SetStateTextColor(ui::kControlStatePushed, m_pal.textBody);
+    button->SetStateTextColor(ui::kControlStateHot, m_pal.onAccent);
+    button->SetStateTextColor(ui::kControlStatePushed, m_pal.onAccent);
     button->SetStateTextColor(ui::kControlStateDisabled, m_pal.textHint);
     SetRadius(button, 7, true);
     button->SetToolTipText(tip);
