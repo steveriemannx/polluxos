@@ -138,6 +138,13 @@ const int kPopoverWidth = 300;
 const int kPopoverPad   = 10;
 const int kPopoverRowH  = 26;
 
+// Menu-bar status glyphs: the SVGs are 44x28, so 19 px tall means 30 px wide.
+// The glyph *updaters* (Wi-Fi, volume) rewrite the image later, so they use
+// these same numbers -- when they had their own (36), the bar changed shape
+// the first time the Wi-Fi state was polled.
+const int kStatusGlyphImageW = 30;
+const int kStatusGlyphImageH = 19;
+
 // Width of a menu-bar dropdown. The panel and the status popovers share the
 // same floating control, so this has to be set explicitly every time a menu
 // opens -- otherwise the menu inherits the width the last popover left behind.
@@ -1186,7 +1193,8 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
         pButton->SetBkImage(U8String("file='polluxdesk/icons/status_") + glyph +
                             "_" + g_pal.glyphVariant +
                             ".svg' width='" + Num(imageWidth) +
-                            "' height='19' halign='center' valign='center'");
+                            "' height='" + Num(kStatusGlyphImageH) +
+                            "' halign='center' valign='center'");
         pButton->SetStateColor(ui::kControlStateNormal, g_pal.transparent);
         pButton->SetStateColor(ui::kControlStateHot, g_pal.barHot);
         pButton->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(5, 5), false);
@@ -1208,12 +1216,13 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
     // when their proportions are kept -- the same width the battery and the
     // search glyphs use.  Drawing them 36 px wide (as this used to) stretched
     // them sideways and made the pair look crowded next to the rest.
-    ui::Button* pWifi = AddStatusGlyph(m_wifiUp ? "wifi" : "wifi_off", 36, 30);
+    ui::Button* pWifi = AddStatusGlyph(m_wifiUp ? "wifi" : "wifi_off", 36,
+                                       kStatusGlyphImageW);
     m_pWifiButton = pWifi;
-    ui::Button* pVolume = AddStatusGlyph("volume", 36, 30);
+    ui::Button* pVolume = AddStatusGlyph("volume", 36, kStatusGlyphImageW);
     m_pVolumeButton = pVolume;
     UpdateVolumeGlyph();
-    ui::Button* pBattery = AddStatusGlyph("battery", 38, 30);
+    ui::Button* pBattery = AddStatusGlyph("battery", 38, kStatusGlyphImageW);
     // Each handler opens its panel directly rather than through a shared
     // helper: the click callbacks outlive this function, so anything they
     // captured by reference would dangle the moment it returned.
@@ -1256,7 +1265,7 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
     // The magnifier is Spotlight, not the Launchpad: macOS keeps the two
     // separate, and the app grid already has its own Dock tile. Spotlight is
     // its own window because the shell never receives the keyboard.
-    ui::Button* pSearch = AddStatusGlyph("search", 38, 30);
+    ui::Button* pSearch = AddStatusGlyph("search", 38, kStatusGlyphImageW);
     pSearch->SetToolTipText("聚焦搜索（Alt+Space）");
     pSearch->AttachClick([this](const ui::EventArgs&) {
         HideMenuPanel();
@@ -3346,7 +3355,13 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
             // tile.  The embedded PolluxOS icons win for our own apps.
             U8String desktopIcon;
             if (look == nullptr) {
-                desktopIcon = pollux::DesktopIconForExe(info.exe);
+                // The app_id names the .desktop file for most toolkits; the
+                // executable name is the fallback (and the only thing a raw
+                // client such as an Electron wrapper gives us).
+                desktopIcon = pollux::DesktopIconForAppId(info.appId);
+                if (desktopIcon.empty()) {
+                    desktopIcon = pollux::DesktopIconForExe(info.exe);
+                }
             }
             const U8String iconPath =
                 look != nullptr
@@ -3529,7 +3544,20 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
         for (size_t i = 0; i < m_dockItems.size(); ++i) {
             if (!m_dockItems[i].exe.empty() &&
                 ExeListHas(m_dockItems[i].exe.c_str(), exe)) {
-                StartDockBounce(static_cast<int>(i), true);
+                // Deferred by a frame or two: the tiles were just created and
+                // have no rectangle yet, and StartDockBounce() refuses a tile
+                // it cannot measure.  The executable is used rather than the
+                // index so a rebuild in between cannot bounce the wrong tile.
+                ui::GlobalManager::Instance().Timer().AddTimer(
+                    GetWeakFlag(), [this, exe]() {
+                        for (size_t j = 0; j < m_dockItems.size(); ++j) {
+                            if (!m_dockItems[j].exe.empty() &&
+                                ExeListHas(m_dockItems[j].exe.c_str(), exe)) {
+                                StartDockBounce(static_cast<int>(j), true);
+                                break;
+                            }
+                        }
+                    }, 60, 1);
                 break;
             }
         }
@@ -3811,7 +3839,8 @@ void PolluxOSForm::UpdateWifiGlyph()
     m_pWifiButton->SetBkImage(
         U8String("file='polluxdesk/icons/status_") +
         (up ? "wifi_" : "wifi_off_") + g_pal.glyphVariant +
-        ".svg' width='36' height='19' halign='center' valign='center'");
+        ".svg' width='" + Num(kStatusGlyphImageW) + "' height='" +
+        Num(kStatusGlyphImageH) + "' halign='center' valign='center'");
     m_pWifiButton->SetToolTipText(
         !haveRadio ? "没有无线网卡"
                    : (up ? "Wi-Fi 已连接" : "Wi-Fi 未连接"));
@@ -3827,7 +3856,8 @@ void PolluxOSForm::UpdateVolumeGlyph()
     m_pVolumeButton->SetBkImage(
         U8String("file='polluxdesk/icons/status_") +
         (muted ? "volume_mute_" : "volume_") + g_pal.glyphVariant +
-        ".svg' width='36' height='19' halign='center' valign='center'");
+        ".svg' width='" + Num(kStatusGlyphImageW) + "' height='" +
+        Num(kStatusGlyphImageH) + "' halign='center' valign='center'");
     m_pVolumeButton->SetToolTipText(
         U8String(pollux::T(muted ? "静音" : "声音")));
 }

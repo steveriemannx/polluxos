@@ -36,6 +36,8 @@ struct DesktopApp
     U8String name;   // Name= (display name)
     U8String exec;   // Exec= with field codes stripped
     U8String icon;   // resolved resource path or file path
+    U8String id;     // file name without ".desktop"; Wayland clients often
+                     // use it as their app_id ("dsh-desktop", ...)
 };
 
 /** Parse one key=value line of a .desktop file into @p value. */
@@ -269,8 +271,10 @@ inline void ScanDesktopApps(std::vector<DesktopApp>& apps)
             }
             StripExecFieldCodes(exec);
             UseDefaultTerminal(exec);
+            U8String appId(name, len - 8);   // drop ".desktop"
             apps.push_back({ displayName, exec,
-                             ResolveDesktopIcon(displayName, exec, icon) });
+                             ResolveDesktopIcon(displayName, exec, icon),
+                             appId });
         }
         closedir(dp);
     }
@@ -301,6 +305,26 @@ inline U8String DesktopExecProgram(const U8String& exec)
     }
     const size_t slash = token.find_last_of('/');
     return slash == U8String::npos ? token : token.substr(slash + 1);
+}
+
+/** The icon for a Wayland client's app_id, which for most toolkits is the
+ *  .desktop file's name ("dsh-desktop", "firefox").  Empty when none matches. */
+inline U8String DesktopIconForAppId(const std::string& appId)
+{
+    if (appId.empty()) {
+        return U8String();
+    }
+    static const std::vector<DesktopApp> kApps = []() {
+        std::vector<DesktopApp> apps;
+        ScanDesktopApps(apps);
+        return apps;
+    }();
+    for (const DesktopApp& app : kApps) {
+        if (app.id == appId) {
+            return app.icon;
+        }
+    }
+    return U8String();
 }
 
 /** The icon a running program should show, matched on its executable name.
