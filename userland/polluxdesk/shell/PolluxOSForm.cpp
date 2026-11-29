@@ -1204,9 +1204,13 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
     // to draw them exactly like a working connection. UpdateWifiGlyph() keeps
     // the slashed variant for that case; starting from the last reading means
     // a rebuild does not flash the wrong one.
-    ui::Button* pWifi = AddStatusGlyph(m_wifiUp ? "wifi" : "wifi_off", 36, 36);
+    // The glyphs are 44x28 SVGs drawn at 19 px tall, so they are 30 px wide
+    // when their proportions are kept -- the same width the battery and the
+    // search glyphs use.  Drawing them 36 px wide (as this used to) stretched
+    // them sideways and made the pair look crowded next to the rest.
+    ui::Button* pWifi = AddStatusGlyph(m_wifiUp ? "wifi" : "wifi_off", 36, 30);
     m_pWifiButton = pWifi;
-    ui::Button* pVolume = AddStatusGlyph("volume", 36, 36);
+    ui::Button* pVolume = AddStatusGlyph("volume", 36, 30);
     m_pVolumeButton = pVolume;
     UpdateVolumeGlyph();
     ui::Button* pBattery = AddStatusGlyph("battery", 38, 30);
