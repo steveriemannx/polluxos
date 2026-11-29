@@ -14,6 +14,7 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <algorithm>
+#include <utility>
 
 namespace {
 
@@ -1635,7 +1636,12 @@ void FilesForm::ShowEntryMenu(size_t index, const ui::UiPoint& pt)
     actions.push_back({ "在终端中打开", kTerminal, false });
     actions.push_back({ "新建文件夹", kNewFolder, false });
     actions.push_back({ "属性", kProperties, false });
-    actions.push_back({ "移到废纸篓", kTrash, true });
+    // Nothing to move onto: the trash cannot hold the trash, and the same
+    // row inside the window that *is* the trash would only rename an item
+    // onto itself.  It is left out there rather than shown doing nothing.
+    if (!IsInTrash()) {
+        actions.push_back({ "移到废纸篓", kTrash, true });
+    }
 
     const size_t row = index;
     for (const Action& action : actions) {
@@ -2237,35 +2243,222 @@ U8String FilesForm::UniqueTargetPath(const U8String& dir, const U8String& name,
                     Num(static_cast<int>(std::time(nullptr))) + extension);
 }
 
+U8String FilesForm::UniqueTrashPath(const U8String& dir, const U8String& name,
+                                    const std::vector<U8String>& reserved)
+{
+    // Finder's rule rather than the paste rule: a trashed item is not a copy
+    // of the one before it, so a clash becomes "notes 2.txt", not
+    // "notes - 副本.txt".  A file still keeps its extension, so an item in the
+    // trash opens as the kind of file it is; a directory keeps its whole name.
+    struct stat st;
+    const U8String direct = JoinPath(dir, name);
+    const auto planned = [&reserved](const U8String& path) {
+        return std::find(reserved.begin(), reserved.end(), path) !=
+               reserved.end();
+    };
+    if (lstat(direct.c_str(), &st) != 0 && !planned(direct)) {
+        return direct;
+    }
+
+    U8String stem = name;
+    U8String extension;
+    const bool isDir = lstat(direct.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+    if (!isDir) {
+        const size_t dot = name.find_last_of('.');
+        if (dot != U8String::npos && dot != 0 && dot + 1 < name.size()) {
+            stem = name.substr(0, dot);
+            extension = name.substr(dot);
+        }
+    }
+    for (int n = 2; n < 10000; ++n) {
+        const U8String path = JoinPath(dir, stem + " " + Num(n) + extension);
+        if (!planned(path) && lstat(path.c_str(), &st) != 0) {
+            return path;
+        }
+    }
+    // Nothing sensible left; the timestamp almost certainly is free.
+    return JoinPath(dir, stem + " " +
+                    Num(static_cast<int>(std::time(nullptr))) + extension);
+}
+
+U8String FilesForm::TrashDirectory()
+{
+    const char* home = std::getenv("HOME");
+    if (home == nullptr || *home == '\0') {
+        return U8String();
+    }
+    return U8String(home) + "/.Trash";
+}
+
+bool FilesForm::IsInTrash() const
+{
+    // A path that cannot be resolved -- an empty trash that was never made,
+    // a directory that went away under the window -- is not in the trash.
+    const U8String trashDir = TrashDirectory();
+    return !trashDir.empty() && IsPathAtOrUnder(trashDir, m_curDir);
+}
+
 void FilesForm::TrashEntry(size_t index)
 {
     if (index >= m_entries.size()) {
         return;
     }
-    const char* home = std::getenv("HOME");
-    if (home == nullptr) {
+    const U8String trashDir = TrashDirectory();
+    if (trashDir.empty()) {
+        ShowStatusNote("无法移到废纸篓：找不到主目录");
         return;
     }
-    U8String source = m_curDir;
-    if (!source.empty() && source.back() != '/') {
-        source += '/';
+    // Made here rather than by the shell child that used to do it: the move
+    // has to have a directory to land in before it can run.
+    if (::mkdir(trashDir.c_str(), 0700) != 0 && errno != EEXIST) {
+        ShowStatusNote(U8String("无法创建废纸篓：") + std::strerror(errno));
+        return;
     }
-    source += m_entries[index].name;
-    U8String trashDir(home);
-    trashDir += "/.Trash";
-    U8String target = trashDir + "/" + m_entries[index].name;
 
-    U8String quotedSource = source;
-    U8String quotedTarget = target;
-    U8String quotedTrashDir = trashDir;
-    ShellQuote(quotedSource);
-    ShellQuote(quotedTarget);
-    ShellQuote(quotedTrashDir);
+    // What the click acts on: the whole selection when the clicked row is part
+    // of it, the one row otherwise -- the rule Cut and Copy follow.
+    std::vector<U8String> names;
+    if (IsSelected(index)) {
+        names = m_selected;
+    } else {
+        names.push_back(m_entries[index].name);
+    }
 
-    // Never clobber something already in the trash: a plain mv would.
-    LaunchCommand(U8String("mkdir -p ") + quotedTrashDir + " && mv -n " +
-                  quotedSource + " " + quotedTarget);
+    // What could not be renamed and has to be copied instead (another file
+    // system), by source and target.
+    std::vector<std::pair<U8String, U8String>> crossDevice;
+    std::vector<U8String> reserved;   // targets planned by this same click
+    std::vector<U8String> moved;      // the names the items now have there
+    U8String failure;                 // the first reason a move was refused
+    int failed = 0;
+
+    for (const U8String& name : names) {
+        const U8String source = JoinPath(m_curDir, name);
+        // Never overwrite what is already in the trash: "新建文件夹" is
+        // trashed again every day, and mv -n would have skipped the second
+        // one in silence.
+        const U8String target = UniqueTrashPath(trashDir, name, reserved);
+        reserved.push_back(target);
+        // rename(2), not mv(1).  The listing is re-read when this returns,
+        // and a fork+exec child would not have reached mv by then -- which is
+        // why the row used to stay in the window after a successful move.
+        if (::rename(source.c_str(), target.c_str()) == 0) {
+            // The name it took in the trash: a clash was numbered, and the
+            // status bar should say what the item is called now.
+            moved.push_back(BaseName(target));
+            continue;
+        }
+        const int error = errno;
+        if (error == EXDEV) {
+            // Another file system: mv copies the tree instead of renaming
+            // it, which takes as long as the copy does.  It runs in a child
+            // and PollTrashMove() refreshes once the sources are gone.
+            crossDevice.emplace_back(source, target);
+            continue;
+        }
+        ++failed;
+        if (failure.empty()) {
+            failure = std::strerror(error);
+        }
+    }
+
+    if (!crossDevice.empty()) {
+        U8String script;
+        for (const auto& item : crossDevice) {
+            U8String quotedSource = item.first;
+            U8String quotedTarget = item.second;
+            ShellQuote(quotedSource);
+            ShellQuote(quotedTarget);
+            // "--" ends the options, so a name that starts with "-" is not
+            // read as a flag.  Each line stands alone: one refusal must not
+            // leave the rest unmoved.
+            script += "mv -- " + quotedSource + " " + quotedTarget + "\n";
+        }
+        // The child touches this after the last mv, so PollTrashMove() learns
+        // that it has finished -- including when mv refused -- instead of
+        // waiting out its whole budget.  /tmp keeps it out of the directory
+        // being listed.
+        static unsigned int s_trashSeq = 0;
+        m_trashMarker = ui::StringUtil::Printf(
+            "/tmp/.polluxdesk-files-trash-%ld-%u",
+            static_cast<long>(getpid()), ++s_trashSeq);
+        U8String quotedMarker = m_trashMarker;
+        ShellQuote(quotedMarker);
+        script += "touch " + quotedMarker + "\n";
+
+        LaunchCommand(script);
+        m_trashSources.clear();
+        for (const auto& item : crossDevice) {
+            m_trashSources.push_back(item.first);
+        }
+        m_trashTriesLeft = 400;   // 400 x 300 ms, the paste poll's cap
+        m_trashTimerId = ui::GlobalManager::Instance().Timer().AddTimer(
+            GetWeakFlag(), [this]() { PollTrashMove(); }, 300, 0x7FFFFFFF);
+    }
+
+    if (!moved.empty() || failed > 0) {
+        Refresh();
+    }
+    if (!crossDevice.empty()) {
+        // The rows for these are still listed; PollTrashMove() reports the
+        // outcome once the child is done.
+        ShowStatusNote("正在移到废纸篓…");
+        return;
+    }
+    if (moved.empty()) {
+        ShowStatusNote(U8String("无法移到废纸篓：") + failure);
+        return;
+    }
+    U8String note = moved.size() == 1
+                        ? U8String("已移到废纸篓 ") + moved.front()
+                        : U8String("已把 ") +
+                              Num(static_cast<int>(moved.size())) +
+                              " 项移到废纸篓";
+    if (failed > 0) {
+        note += "，" + Num(failed) + " 项未能移动";
+    }
+    ShowStatusNote(note);
+}
+
+void FilesForm::PollTrashMove()
+{
+    // The child is done once its marker is there; until then the copy may
+    // still be under way and the sources are expected to remain.
+    const bool childDone = !m_trashMarker.empty() &&
+        ::access(m_trashMarker.c_str(), F_OK) == 0;
+    if (!childDone && --m_trashTriesLeft > 0) {
+        return;
+    }
+
+    if (m_trashTimerId != 0) {
+        ui::GlobalManager::Instance().Timer().RemoveTimer(m_trashTimerId);
+        m_trashTimerId = 0;
+    }
+    if (!m_trashMarker.empty()) {
+        ::unlink(m_trashMarker.c_str());
+        m_trashMarker.clear();
+    }
+
+    // A source that is gone was moved; one that is still there was refused
+    // (a read-only directory, a full disk, a name it could not write).
+    int missed = 0;
+    for (const U8String& source : m_trashSources) {
+        if (::access(source.c_str(), F_OK) == 0) {
+            ++missed;
+        }
+    }
+    const int count = static_cast<int>(m_trashSources.size());
+    m_trashSources.clear();
+    // The listing is the authority on what is left, and Refresh() also drops
+    // the moved names from the selection.
     Refresh();
+    if (missed == 0) {
+        ShowStatusNote(count == 1 ? U8String("已移到废纸篓")
+                                  : U8String("已把 ") + Num(count) +
+                                        " 项移到废纸篓");
+    } else {
+        ShowStatusNote(U8String("有 ") + Num(missed) + " 项未能移到废纸篓");
+    }
 }
 
 void FilesForm::NewFolder()

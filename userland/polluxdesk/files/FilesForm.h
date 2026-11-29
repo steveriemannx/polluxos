@@ -112,7 +112,15 @@ private:
     void CommitRename();
     /** Size and place the rename panel at a click, kept inside the window. */
     void PlaceRenamePanelAt(const ui::UiPoint& pt);
+    /** Move the row at @p index to the trash: the whole selection when that
+     *  row is part of it, the one row otherwise.  A move on the same file
+     *  system is rename(2) and has finished before this returns, so the
+     *  listing can be re-read straight away; an item on another file system
+     *  goes through a child, and PollTrashMove() waits for it.  A name already
+     *  in the trash is given a fresh one rather than skipped. */
     void TrashEntry(size_t index);
+    /** Wait for the trash child's sources to disappear, then refresh. */
+    void PollTrashMove();
     void NewFolder();
     void SetIconView(bool icons);
 
@@ -148,6 +156,11 @@ private:
 
     /** "dir/name" with exactly one slash between the parts. */
     static U8String JoinPath(const U8String& dir, const U8String& name);
+    /** The trash directory, $HOME/.Trash; empty when HOME is not set. */
+    static U8String TrashDirectory();
+    /** True when the window is showing the trash or something inside it,
+     *  where "move to the trash" would only move an item onto itself. */
+    bool IsInTrash() const;
     /** Last path component of an absolute path (no trailing slash). */
     static U8String BaseName(const U8String& path);
     /** True when path is ancestor itself or lies beneath it.  Both are
@@ -160,6 +173,11 @@ private:
      *  exist on disk yet. */
     static U8String UniqueTargetPath(const U8String& dir, const U8String& name,
                                      const std::vector<U8String>& reserved);
+    /** The same for the trash, with Finder's numbering: a clash becomes
+     *  "name 2", "name 3", ... rather than "name - 副本" -- what sits in the
+     *  trash is not a copy of the item that came before it. */
+    static U8String UniqueTrashPath(const U8String& dir, const U8String& name,
+                                    const std::vector<U8String>& reserved);
 
     void ShowProperties(size_t index);
     bool IsSelected(size_t index) const;
@@ -203,6 +221,14 @@ private:
     size_t   m_pasteTimerId = 0;
     int      m_pasteTriesLeft = 0;
     bool     m_pasteCut = false;   // this paste is a move
+    // The trash move that had to run in a shell child -- an item on another
+    // file system -- the sources it is expected to take away, and the marker
+    // whose arrival means the child has finished.  Only meaningful while
+    // m_trashTimerId is non-zero.
+    std::vector<U8String> m_trashSources;
+    U8String m_trashMarker;
+    size_t   m_trashTimerId = 0;
+    int      m_trashTriesLeft = 0;
     // A message that temporarily replaces the path in the status bar.  The
     // sequence number keeps an older message's expiry from clearing a newer
     // one that was shown before it fired.
