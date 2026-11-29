@@ -382,11 +382,12 @@ void PolluxOSForm::UpdateDockHitArea()
         return;
     }
     const int iconPx = pollux::DockIconPx(m_settings);
-    const int cornerRadius = iconPx * 18 / 56;
+    const int barHeight = iconPx + 18;   // keep in sync with BuildDock()
+    const int cornerRadius = barHeight * 3 / 10;
     // The client box carries transparent bounce headroom above the bar; the
     // compositor's glass plate and input region cover only the bottom band.
     ui::UiRect bar = rc;
-    bar.top = rc.bottom - (iconPx + 12);
+    bar.top = rc.bottom - barHeight;
     if (bar.top < rc.top) {
         bar.top = rc.top;
     }
@@ -1104,6 +1105,7 @@ void PolluxOSForm::RebuildUi()
 void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
 {
     ui::HBox* pTopBar = new ui::HBox(this);
+    // 30px: the native macOS menu bar height (measured on this machine).
     pTopBar->SetAttribute("height", "30");
     pTopBar->SetBkColor(g_pal.barBg);
     pTopBar->SetBorderColor(g_pal.barBorder);
@@ -3213,8 +3215,11 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
     // the 36px default keeps the compact dock balanced.
     const int iconPx     = pollux::DockIconPx(m_settings);
     const int dotSize    = std::max(3, iconPx / 14);
-    const int barHeight  = iconPx + 12; // 48 at the default, with 6px top/bottom
-    const int barRadius  = iconPx * 18 / 56;   // 11 at the default
+    // Dock height matches macOS: 63px from the screen bottom, i.e. a 54px plate
+    // (icon + 18, 9px above and below at the default icon size) plus the 9px gap
+    // under it. The corner radius keeps the macOS proportions.
+    const int barHeight  = iconPx + 18;
+    const int barRadius  = barHeight * 3 / 10;
     const int iconGap    = 6;
     const int iconRadius = iconPx * 14 / 56;   // 9
     const int svgSize    = std::max(1, iconPx - 12); // 24, with 6px inset
@@ -3226,18 +3231,18 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
     // macOS-style translucent icon dock (no labels), centered across the
     // bottom of the screen.
     ui::HBox* pDockRow = new ui::HBox(this);
-    // Keep the existing six-pixel inset from the bottom edge.
+    // The macOS dock floats 9px above the screen edge.
     pDockRow->SetAttribute("height", Num(rowHeight));
     pDockRow->SetAttribute("width", "stretch");
     pDockRow->SetAttribute("child_align", "hcenter,vbottom");
-    pDockRow->SetAttribute("margin", "0,0,0,6");
+    pDockRow->SetAttribute("margin", "0,0,0,9");
     pRoot->AddItem(pDockRow);
 
     ui::HBox* pDock = new ui::HBox(this);
     m_pDockBar = pDock;
     pDock->SetAttribute("height", Num(rowHeight));
     pDock->SetAttribute("width", "auto");
-    pDock->SetAttribute("padding", "6,6,6,6");
+    pDock->SetAttribute("padding", "6,9,6,9");
     pDock->SetAttribute("child_align", "hcenter,vbottom");
     pDock->SetAttribute("valign", "bottom");
     // The compositor supplies the translucent glass plate behind this client

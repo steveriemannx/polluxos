@@ -58,11 +58,13 @@
 #include "PolluxPowerC.h"
 
 /* For brevity's sake, struct members are annotated where they are used. */
-#define POLLUXDESK_TITLEBAR_HEIGHT 28
+/* Native macOS metrics (measured on an NSWindow): 32pt tall title bar, 14pt
+ * traffic lights whose centers sit at x = 16 / 39 / 62 (left edges 9 + i*23). */
+#define POLLUXDESK_TITLEBAR_HEIGHT 32
 #define POLLUXDESK_TITLE_TEXT_HEIGHT 13
 #define POLLUXDESK_TITLE_TEXT_SIDE_PADDING 18
 #define POLLUXDESK_TITLE_TEXT_LEFT_RESERVED 82
-#define POLLUXDESK_BUTTON_SIZE 16
+#define POLLUXDESK_BUTTON_SIZE 14
 #define POLLUXDESK_WINDOW_RADIUS 14     /* rounded window corner radius */
 #define POLLUXDESK_MENU_WIDTH 224
 #define POLLUXDESK_MENU_ITEM_HEIGHT 30
@@ -495,12 +497,14 @@ struct polluxdesk_text_input {
 
 /* macOS traffic-light colors (red / yellow / green). */
 static const float kButtonColors[3][4] = {
-	{ 1.00f, 0.37f, 0.34f, 1.0f },
-	{ 1.00f, 0.74f, 0.18f, 1.0f },
-	{ 0.16f, 0.79f, 0.25f, 1.0f },
+	/* macOS #FF5F57 / #FEBC2E / #28C840 */
+	{ 0xFF / 255.0f, 0x5F / 255.0f, 0x57 / 255.0f, 1.0f },
+	{ 254.0f / 255.0f, 188.0f / 255.0f, 46.0f / 255.0f, 1.0f },
+	{ 40.0f / 255.0f, 200.0f / 255.0f, 64.0f / 255.0f, 1.0f },
 };
 static const float kInactiveButtonColor[4] = {
-	0.68f, 0.69f, 0.71f, 1.0f,
+	/* macOS #C9C9C9 */
+	201.0f / 255.0f, 201.0f / 255.0f, 201.0f / 255.0f, 1.0f,
 };
 
 /* Frosted titlebar / light Big Sur gradient. */
@@ -1222,17 +1226,20 @@ static struct wlr_buffer *titlebar_button_glyph_buffer_create(int button) {
 	}
 	const uint32_t black = 0xFF000000u;
 	uint32_t *pixels = buf->pixels;
+	/* The symbols were authored for a 16px button; scale them with the actual
+	 * size so the smaller macOS button keeps the same proportions. */
+	const double s = (double)size / 16.0;
 	if (button == POLLUXDESK_BUTTON_CLOSE) {
-		cursor_draw_line(pixels, size, 5, 5, 10, 10, 2, black);
-		cursor_draw_line(pixels, size, 10, 5, 5, 10, 2, black);
+		cursor_draw_line(pixels, size, 5 * s, 5 * s, 10 * s, 10 * s, 2, black);
+		cursor_draw_line(pixels, size, 10 * s, 5 * s, 5 * s, 10 * s, 2, black);
 	} else if (button == POLLUXDESK_BUTTON_MINIMIZE) {
-		cursor_draw_line(pixels, size, 5, 8, 10, 8, 2, black);
+		cursor_draw_line(pixels, size, 5 * s, 8 * s, 10 * s, 8 * s, 2, black);
 	} else {
 		/* Two centered solid triangles, mirrored around the button center. */
 		cursor_fill_triangle_antialiased(pixels, size,
-			4.5, 4.5, 4.5, 8.5, 8.5, 4.5);
+			4.5 * s, 4.5 * s, 4.5 * s, 8.5 * s, 8.5 * s, 4.5 * s);
 		cursor_fill_triangle_antialiased(pixels, size,
-			10.5, 10.5, 10.5, 6.5, 6.5, 10.5);
+			10.5 * s, 10.5 * s, 10.5 * s, 6.5 * s, 6.5 * s, 10.5 * s);
 	}
 	wlr_buffer_init(&buf->base, &shadow_buffer_impl, size, size);
 	return &buf->base;
@@ -2634,8 +2641,7 @@ static void toplevel_update_title_text(struct polluxdesk_toplevel *toplevel,
 		wlr_scene_node_set_enabled(&toplevel->title_text->node, false);
 		return;
 	}
-	int max_width = width - POLLUXDESK_TITLE_TEXT_LEFT_RESERVED -
-		POLLUXDESK_TITLE_TEXT_SIDE_PADDING;
+	int max_width = width - 2 * POLLUXDESK_TITLE_TEXT_SIDE_PADDING;
 	if (max_width < 1) {
 		wlr_scene_node_set_enabled(&toplevel->title_text->node, false);
 		return;
@@ -2667,10 +2673,12 @@ static void toplevel_update_title_text(struct polluxdesk_toplevel *toplevel,
 		toplevel->title_text_max_width = max_width;
 		toplevel->title_text_valid = true;
 	}
-	int usable_width = width - POLLUXDESK_TITLE_TEXT_LEFT_RESERVED -
-		POLLUXDESK_TITLE_TEXT_SIDE_PADDING;
-	int x = POLLUXDESK_TITLE_TEXT_LEFT_RESERVED +
-		(usable_width - toplevel->title_text_width) / 2;
+	/* macOS centers the window title over the whole title bar; keep it clear of
+	 * the traffic lights on very narrow windows. */
+	int x = (width - toplevel->title_text_width) / 2;
+	if (x < POLLUXDESK_TITLE_TEXT_LEFT_RESERVED) {
+		x = POLLUXDESK_TITLE_TEXT_LEFT_RESERVED;
+	}
 	int y = (POLLUXDESK_TITLEBAR_HEIGHT - toplevel->title_text_height) / 2;
 	wlr_scene_node_set_position(&toplevel->title_text->node, x, y);
 	wlr_scene_node_set_enabled(&toplevel->title_text->node, true);
@@ -2773,7 +2781,7 @@ static void arrange_toplevel(struct polluxdesk_toplevel *toplevel) {
 	if (show_titlebar) {
 		wlr_scene_rect_set_size(toplevel->titlebar, width, POLLUXDESK_TITLEBAR_HEIGHT);
 		for (int i = 0; i < 3; ++i) {
-			int button_x = 14 + i * 22;
+			int button_x = 9 + i * 23;
 			int button_y = chrome_y +
 				(POLLUXDESK_TITLEBAR_HEIGHT - POLLUXDESK_BUTTON_SIZE) / 2;
 			wlr_scene_node_set_position(&toplevel->titlebar_buttons[i]->node,
@@ -4181,10 +4189,10 @@ static bool titlebar_button_group_at(struct polluxdesk_toplevel *toplevel,
 		return false;
 	}
 	int chrome_y = toplevel->fullscreen ? POLLUXDESK_MENU_BAR_HEIGHT : 0;
-	double left = toplevel->scene_tree->node.x + 14;
+	double left = toplevel->scene_tree->node.x + 9;
 	double top = toplevel->scene_tree->node.y + chrome_y +
 		(POLLUXDESK_TITLEBAR_HEIGHT - POLLUXDESK_BUTTON_SIZE) / 2;
-	double right = left + 2 * 22 + POLLUXDESK_BUTTON_SIZE;
+	double right = left + 2 * 23 + POLLUXDESK_BUTTON_SIZE;
 	double bottom = top + POLLUXDESK_BUTTON_SIZE;
 	return lx >= left && lx < right && ly >= top && ly < bottom;
 }
