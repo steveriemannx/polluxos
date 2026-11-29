@@ -1,6 +1,7 @@
 #include "DisksForm.h"
 
 #include "DiskWidgets.h"
+#include "PolluxAppIcons.h"
 #include "PolluxPaths.h"
 #include "PolluxSettings.h"
 
@@ -411,28 +412,20 @@ ui::Button* DisksForm::MakeActionButton(const U8String& text, bool primary)
     return button;
 }
 
-ui::VBox* DisksForm::MakeDriveGlyph(int size, const U8String& body,
-                                    const U8String& slotColour)
+/** The disk icon: the same artwork the Dock and the Launchpad show for this
+ *  app (`public/filesystem/drive-harddisk.svg`, with the offset correction in
+ *  common/PolluxAppIcons.h).  The window used to paint its own flat drive out
+ *  of boxes, so the icon inside the app did not look like the app's icon. */
+ui::Control* DisksForm::MakeDriveIcon(int size)
 {
-    ui::VBox* glyph = new ui::VBox(this);
-    glyph->SetAttribute("width", Num(size));
-    glyph->SetAttribute("height", Num(size * 3 / 4));
-    glyph->SetBkColor(body);
-    glyph->SetBkColor2(WithAlpha(body, "CC"));
-    glyph->SetBkColor2Direction("1");
-    SetRadius(glyph, (std::max)(2, size / 8), false);
-    glyph->SetMouseEnabled(false);
-
-    ui::Control* slot = new ui::Control(this);
-    slot->SetAttribute("width", Num(size * 7 / 10));
-    slot->SetAttribute("height", Num((std::max)(2, size / 8)));
-    slot->SetAttribute("margin", "0," + Num(size / 5) + ",0,0");
-    slot->SetAttribute("halign", "center");
-    slot->SetBkColor(slotColour);
-    SetRadius(slot, (std::max)(1, size / 20), false);
-    slot->SetMouseEnabled(false);
-    glyph->AddItem(slot);
-    return glyph;
+    ui::Control* pIcon = new ui::Control(this);
+    pIcon->SetAttribute("width", Num(size));
+    pIcon->SetAttribute("height", Num(size));
+    pIcon->SetAttribute("valign", "center");
+    pIcon->SetMouseEnabled(false);
+    pIcon->SetBkImage(U8String(pollux::TileIconImage(
+        "public/filesystem/drive-harddisk.svg", size, size).c_str()));
+    return pIcon;
 }
 
 ui::VBox* DisksForm::MakeFolderGlyph(int size)
@@ -649,9 +642,7 @@ void DisksForm::BuildDiskCard(ui::VBox* pParent)
     m_pDiskIconCell->SetAttribute("height", "52");
     m_pDiskIconCell->SetAttribute("child_align", "hcenter");
     m_pDiskIconCell->SetMouseEnabled(false);
-    ui::VBox* pBigDrive = MakeDriveGlyph(40, m_pal.accent, m_pal.cardBg);
-    pBigDrive->SetAttribute("valign", "center");
-    m_pDiskIconCell->AddItem(pBigDrive);
+    m_pDiskIconCell->AddItem(MakeDriveIcon(40));
     pTop->AddItem(m_pDiskIconCell);
 
     ui::VBox* pInfo = new ui::VBox(this);
@@ -1035,12 +1026,10 @@ ui::ButtonHBox* DisksForm::MakeDiskRow(const disks::Disk& disk, bool selected)
     pIconCell->SetAttribute("height", "stretch");
     pIconCell->SetAttribute("child_align", "hcenter");
     pIconCell->SetMouseEnabled(false);
-    ui::VBox* pDrive = MakeDriveGlyph(18, m_pal.textHint, m_pal.sidebarBg);
     // The icon's own valign, not the cell's child_align: dui centres a child
     // inside a stretch-height cell only when the child asks for it, and an
     // unasked icon ends up 17 px high with an invisible gap underneath.
-    pDrive->SetAttribute("valign", "center");
-    pIconCell->AddItem(pDrive);
+    pIconCell->AddItem(MakeDriveIcon(18));
     pRow->AddItem(pIconCell);
 
     MakeLabel(pRow, disk.name, "system_14", m_pal.textStrong,

@@ -149,8 +149,7 @@ private:
     ui::ButtonHBox* MakeVolumeRow(const disks::Disk& disk,
                                   const disks::Partition& part,
                                   bool selected);
-    ui::VBox* MakeDriveGlyph(int size, const U8String& body,
-                             const U8String& slot);
+    ui::Control* MakeDriveIcon(int size);
     ui::VBox* MakeFolderGlyph(int size);
     ui::VBox* MakeFileGlyph(int size);
 
