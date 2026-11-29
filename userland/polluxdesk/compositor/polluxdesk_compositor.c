@@ -3038,53 +3038,13 @@ static void set_resize_cursor(struct polluxdesk_server *server, uint32_t edges) 
 	}
 }
 
-/* Hide every client buffer under a scene node. The surface's buffer is nested
- * inside the window's content tree (wlroots wraps it in a scene tree of its
- * own), so a flat walk over the direct children misses the very buffer the
- * window is made of -- which is why a hidden window used to stay on screen. */
-static void scene_node_set_buffer_opacity(struct wlr_scene_node *node,
-		float opacity) {
-	if (node->type == WLR_SCENE_NODE_BUFFER) {
-		wlr_scene_buffer_set_opacity(wlr_scene_buffer_from_node(node),
-			opacity);
-	} else if (node->type == WLR_SCENE_NODE_TREE) {
-		struct wlr_scene_tree *tree = wlr_scene_tree_from_node(node);
-		struct wlr_scene_node *child;
-		wl_list_for_each(child, &tree->children, link) {
-			scene_node_set_buffer_opacity(child, opacity);
-		}
-	}
-}
-
-/* Hide a window's client content without disabling its scene node: a disabled
- * node gets no frame callbacks, so a window shown too early would stay on its
- * bare background frame forever. Opacity keeps it rendering (and therefore
- * committing real frames) while it is invisible. */
-static void toplevel_set_client_opacity(struct polluxdesk_toplevel *toplevel,
-		float opacity) {
-	if (toplevel == NULL || toplevel->content_tree == NULL) {
-		return;
-	}
-	struct wlr_scene_node *node;
-	wl_list_for_each(node, &toplevel->content_tree->children, link) {
-		scene_node_set_buffer_opacity(node, opacity);
-	}
-}
-
-/* The login screen is opaque and covers the whole output, so it may hide the
- * session behind it. Prefer its second frame (the first is the bare dui
- * background), but accept the first one after a short grace period: the timer
- * polls this, so a launcher that only ever commits one frame -- or that takes
- * the output-sized configure and then idles -- still becomes visible instead of
- * leaving the screen on the bare wallpaper forever. */
 static bool login_shell_ready(struct polluxdesk_toplevel *toplevel) {
-	if (!toplevel_has_buffer(toplevel)) {
-		return false;
-	}
-	if (toplevel->frames_painted >= 2) {
-		return true;
-	}
-	return toplevel_first_buffer_age(toplevel) > 0.5;
+	/* Show it as soon as it has painted anything. dui's first frame is its
+	 * bare window background and the real login page follows once the window
+	 * is visible (it paints on the frame callbacks that visibility supplies),
+	 * so holding it back only delays the page: it never composes while it is
+	 * hidden. The bare frame is on screen for well under a second. */
+	return toplevel != NULL && toplevel->frames_painted >= 1;
 }
 
 static void server_raise_shell_layers(struct polluxdesk_server *server) {
@@ -3099,16 +3059,11 @@ static void server_raise_shell_layers(struct polluxdesk_server *server) {
 	if (login_shell != NULL) {
 		/* The login screen is fullscreen and opaque, and it is up both while the
 		 * desktop shell is still starting (login) and while it is shutting down
-		 * (logout). Keep it above the session chrome instead of hiding the
-		 * chrome: the desktop windows stay mapped, so they keep receiving frame
-		 * callbacks and are already fully painted when the login screen goes
-		 * away (disabling them made the first thing shown after the switch their
-		 * last -- possibly unfinished -- frame). Do not show it until it has
-		 * painted, or its bare background frame is the dark flash on logout. */
-		/* Show the login screen as soon as it has painted at output size, even
-		 * while a desktop is still mapped: the login is opaque and full-screen,
-		 * so it covers the session that is shutting down instead of leaving a
-		 * bare wallpaper (or black) gap while waiting for it. */
+		 * (logout). Show it as soon as it has painted its first frame -- even
+		 * while a desktop is still mapped, so it covers the session that is
+		 * shutting down instead of leaving a bare wallpaper gap. Do not take the
+		 * chrome down before that: the desktop stays visible until the login
+		 * really has something on screen. */
 		bool login_shown = login_shell_ready(login_shell);
 		if (!login_shown && login_shell->frames_painted <= 1) {
 			wlr_log(WLR_INFO, "login waiting for its first painted frames (%d)",
@@ -3136,9 +3091,17 @@ static void server_raise_shell_layers(struct polluxdesk_server *server) {
 					toplevel == login_shell);
 			}
 		}
-		toplevel_set_client_opacity(login_shell, login_shown ? 1.0f : 0.0f);
 		if (login_shown) {
 			wlr_scene_node_raise_to_top(&login_shell->scene_tree->node);
+		} else {
+			/* Hide it behind the opaque wallpaper instead of at opacity 0:
+			 * wlr_scene_buffer_set_opacity() has no effect on an xdg
+			 * surface's buffer (it is a scene surface, not a plain buffer),
+			 * so the login's bare dark first frame stayed on screen. Lowering
+			 * it keeps the node rendered -- frame callbacks keep coming, so
+			 * the client still paints its real UI -- while the wallpaper
+			 * covers it. */
+			wlr_scene_node_lower_to_bottom(&login_shell->scene_tree->node);
 		}
 		server_update_login_timer(server);
 		return;
@@ -3206,6 +3169,11 @@ static void server_raise_shell_layers(struct polluxdesk_server *server) {
  * 2s cap), and an idle client sends nothing for them to run on. */
 static int login_transition_timer_cb(void *data) {
 	struct polluxdesk_server *server = data;
+	/* While the login screen is hidden behind the wallpaper it is occluded,
+	 * and wlroots stops sending it frame callbacks. dui only paints when it
+	 * gets one, so without this nudge the client would never compose its real
+	 * login page -- the screen would keep the bare wallpaper (or fall back to
+	 * the bare background frame) until the timeout. */
 	server_raise_shell_layers(server);
 	server_update_desktop_ready_marker(server);
 	return 0;
