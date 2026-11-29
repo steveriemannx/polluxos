@@ -24,6 +24,7 @@
 #include <libinput.h>
 #include <wayland-server-core.h>
 #include <wlr/backend.h>
+#include <wlr/backend/drm.h>
 #include <wlr/backend/libinput.h>
 #include <wlr/interfaces/wlr_buffer.h>
 #include <wlr/render/allocator.h>
@@ -6413,6 +6414,25 @@ int main(int argc, char *argv[]) {
 
 	/* Test hook: resize the outputs before any client connects. */
 	apply_test_output_size(&server);
+
+	/* A DRM node with no connected display (this laptop's NVIDIA GPU, for
+	 * example) starts fine but has no output: the login client then draws into
+	 * nothing and the greeter waits on a black screen. Exit with an error so
+	 * the greeter moves on to the next card instead of hanging here. */
+	bool has_enabled_output = false;
+	struct polluxdesk_output *startup_output;
+	wl_list_for_each(startup_output, &server.outputs, link) {
+		if (startup_output->wlr_output->enabled) {
+			has_enabled_output = true;
+			break;
+		}
+	}
+	if (!has_enabled_output && wlr_backend_is_drm(server.backend)) {
+		wlr_log(WLR_ERROR, "no enabled output on this backend, exiting");
+		wlr_backend_destroy(server.backend);
+		wl_display_destroy(server.wl_display);
+		return 1;
+	}
 
 	/* Start the idle clock once the backend is running: outputs and inputs
 	 * exist, and the first tick should not race device enumeration. */
