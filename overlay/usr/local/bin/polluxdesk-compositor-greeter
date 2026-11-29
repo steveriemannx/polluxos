@@ -132,11 +132,13 @@ run_session() {
 
     # A process name only tells us that polluxdesk has started, not that its
     # desktop, dock and menu-bar surfaces are ready. Keep the greeter alive
-    # until the compositor publishes the mapped-surface handshake.
+    # until the compositor publishes the mapped-surface handshake. Five seconds
+    # is a backstop for a session that never gets ready; the compositor's own
+    # one-second grace already covers a client that paints once and idles.
     wait_for_desktop_ready() {
         candidate_pid="$1"
         waited=0
-        while [ ! -e "$DESKTOP_READY_MARKER" ] && [ "$waited" -lt 300 ]; do
+        while [ ! -e "$DESKTOP_READY_MARKER" ] && [ "$waited" -lt 50 ]; do
             if ! kill -0 "$candidate_pid" 2>/dev/null ||
                ! kill -0 "$compositor_pid" 2>/dev/null; then
                 return 1
@@ -229,9 +231,15 @@ run_gpu() {
     run_session pixman "$drm_device"
 }
 
-# Prefer NVIDIA when both GPUs are present (card1 on the current laptop), then
-# fall back to the other DRM card. On a single-GPU host, card0 is tried alone.
-DRM_DEVICES="${POLLUX_DRM_DEVICES:-/dev/dri/card1 /dev/dri/card0}"
+# Try the DRM cards in an order that puts the display first. On FreeBSD the
+# integrated GPU (amdgpu, the laptop panel) enumerates as card0 and the NVIDIA
+# GPU as card1; a card with no connected display cannot show the login screen at
+# all, and trying it first used to mean several failed compositors (each one
+# costing a DRM setup and a visible retry) before the login screen appeared --
+# which is what forced users to switch VTs by hand after boot. The compositor
+# now exits on a backend with no enabled output, so the fallback is cheap, but
+# still start with the likely display. POLLUX_DRM_DEVICES overrides the order.
+DRM_DEVICES="${POLLUX_DRM_DEVICES:-/dev/dri/card0 /dev/dri/card1}"
 tried=0
 for drm_device in $DRM_DEVICES; do
     [ -c "$drm_device" ] || continue
