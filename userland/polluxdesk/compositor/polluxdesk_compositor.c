@@ -4,6 +4,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <assert.h>
+#include <execinfo.h>
 #include <getopt.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -176,6 +177,17 @@ struct polluxdesk_server {
 	struct wl_listener cursor_frame;
 	struct polluxdesk_toplevel *hovered_titlebar_toplevel;
 	int hovered_titlebar_button;
+	/* Whether the login screen is the surface currently on screen. The login
+	 * surface is transparent (the compositor paints the wallpaper), so the
+	 * moment it becomes visible has to hide whatever the previous session still
+	 * has mapped, or those windows show through the login page. */
+	bool login_shell_visible;
+	/* The login screen decides when to appear from wall-clock time (a client
+	 * that only ever commits one frame still has to be shown), but commits used
+	 * to be the only event that re-ran that check. A client that idled left the
+	 * login hidden on the bare wallpaper forever. This timer re-runs the login
+	 * check while it is pending and is stopped once the login is on screen. */
+	struct wl_event_source *login_transition_timer;
 
 	struct wlr_seat *seat;
 	struct wlr_virtual_pointer_manager_v1 *virtual_pointer_mgr;
@@ -434,6 +446,16 @@ struct polluxdesk_toplevel {
 	bool overlay_positioned;
 	bool client_side_decorated;
 	bool alpha_debugged;
+	/* Commits that carried a buffer. dui's first frame after a window maps is
+	 * its bare window background (flat dark #2D2D30) before the controls are
+	 * laid out - showing a shell window at that point is the dark flash when
+	 * logging in or out. */
+	int frames_painted;
+	/* When the first buffer arrived. The transition rules fall back to this
+	 * after a grace period, so a client that paints once and then idles can
+	 * never hold the compositor on the bare wallpaper. */
+	struct timespec first_buffer_at;
+	bool has_first_buffer;
 	bool minimized;
 	bool activated;
 	/* Set between a minimize and the shell reporting that it has grabbed
@@ -2563,23 +2585,59 @@ static void desktop_ready_marker_set(bool ready) {
 	}
 }
 
+/* Whether the window ever committed a frame. surface->current.buffer cannot be
+ * used for this: a client that acknowledges a configure with attach(NULL)
+ * (dui does this between paints) clears it, while the committed frame is still
+ * what the scene renders. */
 static bool toplevel_has_buffer(struct polluxdesk_toplevel *toplevel) {
-	if (toplevel == NULL || toplevel->xdg_toplevel == NULL) {
+	return toplevel != NULL && toplevel->frames_painted >= 1;
+}
+
+static double toplevel_stamp_age(const struct timespec *stamp) {
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (double)(now.tv_sec - stamp->tv_sec) +
+		(double)((long)now.tv_nsec - (long)stamp->tv_nsec) / 1e9;
+}
+
+/* Time since the window's first buffer, or a large value before one arrives. */
+static double toplevel_first_buffer_age(struct polluxdesk_toplevel *toplevel) {
+	if (toplevel == NULL || !toplevel->has_first_buffer) {
+		return 1e9;
+	}
+	return toplevel_stamp_age(&toplevel->first_buffer_at);
+}
+
+/* A window is "painted" once it committed a second frame: the first one is
+ * usually just the bare window background (a flat dark frame), which is exactly
+ * the flash that used to appear when logging in or out. The first frame is
+ * accepted after a grace period anyway: a client that paints once and then
+ * idles must not keep the transition (and the greeter, which waits for this
+ * marker) waiting forever. */
+static bool toplevel_painted(struct polluxdesk_toplevel *toplevel) {
+	if (!toplevel_has_buffer(toplevel)) {
 		return false;
 	}
-	struct wlr_surface *surface = toplevel->xdg_toplevel->base->surface;
-	return surface != NULL && surface->current.buffer != NULL;
+	if (toplevel->frames_painted >= 2) {
+		return true;
+	}
+	return toplevel_first_buffer_age(toplevel) > 1.0;
 }
 
 static void server_update_desktop_ready_marker(
 		struct polluxdesk_server *server) {
 	/* The greeter wrapper kills the login client once this marker appears, so
-	 * require a painted frame from all three shell windows: swapping to a
-	 * desktop whose windows exist but have nothing on screen yet is what made
-	 * the login -> desktop transition flash. */
-	bool desktop_ready = toplevel_has_buffer(server_get_desktop(server)) &&
-		toplevel_has_buffer(server_get_dock(server)) &&
-		toplevel_has_buffer(server_get_menu_bar(server));
+	 * require the desktop, dock and menu bar to be painted: swapping to a
+	 * desktop whose windows only have their bare background on screen is what
+	 * made the login -> desktop transition flash. */
+	struct polluxdesk_toplevel *desktop = server_get_desktop(server);
+	struct polluxdesk_toplevel *dock = server_get_dock(server);
+	struct polluxdesk_toplevel *menu_bar = server_get_menu_bar(server);
+	bool desktop_ready = toplevel_painted(desktop) &&
+		toplevel_painted(dock) && toplevel_painted(menu_bar);
+	if (desktop_ready) {
+		wlr_log(WLR_INFO, "desktop ready marker set");
+	}
 	desktop_ready_marker_set(desktop_ready);
 }
 
@@ -2603,6 +2661,19 @@ static struct polluxdesk_toplevel *server_get_fullscreen(
 		}
 	}
 	return NULL;
+}
+
+/* Arm the transition timer only while the login screen has not been shown yet
+ * (0 = disarmed), so a settled login screen does not wake the event loop ten
+ * times a second for the whole session. */
+static void server_update_login_timer(struct polluxdesk_server *server) {
+	if (server->login_transition_timer == NULL) {
+		return;
+	}
+	bool waiting_for_login = server_get_login_shell(server) != NULL &&
+		!server->login_shell_visible;
+	wl_event_source_timer_update(server->login_transition_timer,
+		waiting_for_login ? 100 : 0);
 }
 
 static void server_raise_shell_layers(struct polluxdesk_server *server);
@@ -2967,6 +3038,55 @@ static void set_resize_cursor(struct polluxdesk_server *server, uint32_t edges) 
 	}
 }
 
+/* Hide every client buffer under a scene node. The surface's buffer is nested
+ * inside the window's content tree (wlroots wraps it in a scene tree of its
+ * own), so a flat walk over the direct children misses the very buffer the
+ * window is made of -- which is why a hidden window used to stay on screen. */
+static void scene_node_set_buffer_opacity(struct wlr_scene_node *node,
+		float opacity) {
+	if (node->type == WLR_SCENE_NODE_BUFFER) {
+		wlr_scene_buffer_set_opacity(wlr_scene_buffer_from_node(node),
+			opacity);
+	} else if (node->type == WLR_SCENE_NODE_TREE) {
+		struct wlr_scene_tree *tree = wlr_scene_tree_from_node(node);
+		struct wlr_scene_node *child;
+		wl_list_for_each(child, &tree->children, link) {
+			scene_node_set_buffer_opacity(child, opacity);
+		}
+	}
+}
+
+/* Hide a window's client content without disabling its scene node: a disabled
+ * node gets no frame callbacks, so a window shown too early would stay on its
+ * bare background frame forever. Opacity keeps it rendering (and therefore
+ * committing real frames) while it is invisible. */
+static void toplevel_set_client_opacity(struct polluxdesk_toplevel *toplevel,
+		float opacity) {
+	if (toplevel == NULL || toplevel->content_tree == NULL) {
+		return;
+	}
+	struct wlr_scene_node *node;
+	wl_list_for_each(node, &toplevel->content_tree->children, link) {
+		scene_node_set_buffer_opacity(node, opacity);
+	}
+}
+
+/* The login screen is opaque and covers the whole output, so it may hide the
+ * session behind it. Prefer its second frame (the first is the bare dui
+ * background), but accept the first one after a short grace period: the timer
+ * polls this, so a launcher that only ever commits one frame -- or that takes
+ * the output-sized configure and then idles -- still becomes visible instead of
+ * leaving the screen on the bare wallpaper forever. */
+static bool login_shell_ready(struct polluxdesk_toplevel *toplevel) {
+	if (!toplevel_has_buffer(toplevel)) {
+		return false;
+	}
+	if (toplevel->frames_painted >= 2) {
+		return true;
+	}
+	return toplevel_first_buffer_age(toplevel) > 0.5;
+}
+
 static void server_raise_shell_layers(struct polluxdesk_server *server) {
 	struct polluxdesk_toplevel *shell = server_get_desktop(server);
 	struct polluxdesk_toplevel *dock = server_get_dock(server);
@@ -2983,20 +3103,57 @@ static void server_raise_shell_layers(struct polluxdesk_server *server) {
 		 * chrome: the desktop windows stay mapped, so they keep receiving frame
 		 * callbacks and are already fully painted when the login screen goes
 		 * away (disabling them made the first thing shown after the switch their
-		 * last -- possibly unfinished -- frame), and the raised login screen
-		 * still covers the dock the moment a logout starts it. */
+		 * last -- possibly unfinished -- frame). Do not show it until it has
+		 * painted, or its bare background frame is the dark flash on logout. */
+		/* Show the login screen as soon as it has painted at output size, even
+		 * while a desktop is still mapped: the login is opaque and full-screen,
+		 * so it covers the session that is shutting down instead of leaving a
+		 * bare wallpaper (or black) gap while waiting for it. */
+		bool login_shown = login_shell_ready(login_shell);
+		if (!login_shown && login_shell->frames_painted <= 1) {
+			wlr_log(WLR_INFO, "login waiting for its first painted frames (%d)",
+				login_shell->frames_painted);
+		}
+		if (login_shown && !server->login_shell_visible) {
+			wlr_log(WLR_INFO, "login screen shown");
+			/* The login surface is transparent: the session it replaced (the
+			 * dock, the menu bar, application windows that are still closing)
+			 * would show through it. Hide what is on screen at the moment the
+			 * login comes up; windows that map later belong to the session being
+			 * started and must keep painting underneath the login screen. */
+			struct polluxdesk_toplevel *other;
+			wl_list_for_each(other, &server->toplevels, link) {
+				if (other == login_shell || other->is_login_shell) {
+					continue;
+				}
+				wlr_scene_node_set_enabled(&other->scene_tree->node, false);
+			}
+		}
+		server->login_shell_visible = login_shown;
 		wl_list_for_each(toplevel, &server->toplevels, link) {
 			if (toplevel->is_login_shell) {
 				wlr_scene_node_set_enabled(&toplevel->scene_tree->node,
 					toplevel == login_shell);
 			}
 		}
-		wlr_scene_node_raise_to_top(&login_shell->scene_tree->node);
+		toplevel_set_client_opacity(login_shell, login_shown ? 1.0f : 0.0f);
+		if (login_shown) {
+			wlr_scene_node_raise_to_top(&login_shell->scene_tree->node);
+		}
+		server_update_login_timer(server);
 		return;
 	}
+	server->login_shell_visible = false;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
 		if (toplevel->is_login_shell) {
 			wlr_scene_node_set_enabled(&toplevel->scene_tree->node, false);
+		} else if (!toplevel->minimized) {
+			/* The login takeover disables the session while the login screen
+			 * is on top (logout). Re-enable it when the login goes away: a
+			 * window that mapped during the takeover would otherwise stay
+			 * disabled -- visible nowhere, and not even painted -- for the
+			 * rest of the session. */
+			wlr_scene_node_set_enabled(&toplevel->scene_tree->node, true);
 		}
 	}
 	if (dock != NULL) {
@@ -3041,6 +3198,17 @@ static void server_raise_shell_layers(struct polluxdesk_server *server) {
 	if (server->window_menu_open && server->window_menu_tree != NULL) {
 		wlr_scene_node_raise_to_top(&server->window_menu_tree->node);
 	}
+	server_update_login_timer(server);
+}
+
+/* Re-check the login/splash transitions even when no client commits: both
+ * decisions have wall-clock fallbacks (the login's paint grace, the splash's
+ * 2s cap), and an idle client sends nothing for them to run on. */
+static int login_transition_timer_cb(void *data) {
+	struct polluxdesk_server *server = data;
+	server_raise_shell_layers(server);
+	server_update_desktop_ready_marker(server);
+	return 0;
 }
 
 static void server_update_fullscreen_chrome(struct polluxdesk_server *server) {
@@ -5445,6 +5613,22 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 		toplevel->restore_geometry_pending = false;
 	}
 	arrange_toplevel(toplevel);
+
+	struct wlr_surface *surface = toplevel->xdg_toplevel->base->surface;
+	if (surface->current.buffer != NULL) {
+		if (!toplevel->has_first_buffer) {
+			toplevel->has_first_buffer = true;
+			clock_gettime(CLOCK_MONOTONIC, &toplevel->first_buffer_at);
+		}
+		toplevel->frames_painted++;
+		if (toplevel->frames_painted <= 2) {
+			/* The second frame is the first one with real content: re-evaluate
+			 * the login/desktop transition rules now (the marker and the shell
+			 * layer visibility both depend on it). */
+			server_raise_shell_layers(toplevel->server);
+			server_update_desktop_ready_marker(toplevel->server);
+		}
+	}
 }
 
 static void xdg_toplevel_destroy(struct wl_listener *listener, void *data) {
@@ -5921,8 +6105,26 @@ static void server_xwayland_ready(struct wl_listener *listener, void *data) {
 	}
 }
 
+/* A compositor that segfaults takes the whole session with it. The greeter
+ * restarts it (so the screen does not stay black), but the cause is only in
+ * this process: write the stack to the log before dying. The greeter rotates
+ * that log, so the trace survives the restart. */
+static void compositor_fatal_signal(int signal_number) {
+	void *frames[64];
+	int count = backtrace(frames, 64);
+	dprintf(STDERR_FILENO,
+		"\n*** polluxdesk-compositor: fatal signal %d, backtrace:\n",
+		signal_number);
+	backtrace_symbols_fd(frames, count, STDERR_FILENO);
+	signal(signal_number, SIG_DFL);
+	raise(signal_number);
+}
+
 int main(int argc, char *argv[]) {
 	wlr_log_init(WLR_DEBUG, NULL);
+	signal(SIGSEGV, compositor_fatal_signal);
+	signal(SIGBUS, compositor_fatal_signal);
+	signal(SIGABRT, compositor_fatal_signal);
 	desktop_ready_marker_set(false);
 	signal(SIGUSR1, settings_signal_handler);
 	/* Alt+Space spawns Spotlight and the startup command is forked too; no
@@ -6219,6 +6421,12 @@ int main(int argc, char *argv[]) {
 		wl_event_source_timer_update(server.power_timer, 1000);
 	}
 
+	/* Login/splash transitions: armed only while a login screen or splash is
+	 * waiting for its wall-clock fallback, so a client that stops committing
+	 * cannot strand the screen on the bare wallpaper. */
+	server.login_transition_timer = wl_event_loop_add_timer(
+		wl_display_get_event_loop(server.wl_display),
+		login_transition_timer_cb, &server);
 
 	/* Set the WAYLAND_DISPLAY environment variable to our socket and run the
 	 * startup command if requested. */

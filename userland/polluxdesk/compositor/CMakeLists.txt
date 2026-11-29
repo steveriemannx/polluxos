@@ -54,10 +54,14 @@ target_include_directories(polluxdesk-compositor PRIVATE
 
 target_link_directories(polluxdesk-compositor PRIVATE /usr/local/lib)
 
+# backtrace() lives in libexecinfo on FreeBSD; the fatal-signal handler prints
+# the stack of a crash into the session log.
+find_library(EXECINFO_LIBRARY NAMES execinfo)
 # The FreeBSD host's wlroots package was built against a newer protocol mix;
 # /usr/local/lib/libwlfixes.so provides the missing generated wl_fixes symbol.
 target_link_libraries(polluxdesk-compositor PRIVATE
     "${WLROOTS_LIBRARY}"
+    ${EXECINFO_LIBRARY}
     wlfixes
     ${WAYLAND_SERVER_LIBRARIES}
     ${PIXMAN_LIBRARIES}
