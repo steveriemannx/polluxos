@@ -95,10 +95,11 @@ std::string FindSessionScript(const char* name)
     return candidates[0];
 }
 
-// The compositor publishes this marker once the desktop shell and its dock have
-// painted (see server_update_desktop_ready_marker). The login page must stay up
-// until then: the compositor dims the screen for the login -> session swap, so
-// closing any earlier would expose the session painting itself in the clear.
+// The compositor publishes this marker once the desktop shell, its dock and the
+// menu bar have painted (see server_update_desktop_ready_marker). The login page
+// must stay up until then: the compositor paints the session under the raised
+// wallpaper while it waits, so closing any earlier would expose the session
+// painting itself in the clear.
 bool DesktopReadyMarkerSeen()
 {
     const char* runtime = std::getenv("XDG_RUNTIME_DIR");
@@ -814,14 +815,12 @@ void LauncherForm::LaunchSession()
         perror("[launcher] execvp");
         _exit(127);
     }
-    // Parent: give the compositor's fade curtain time to go dark while the new
-    // session paints underneath the login page, then close. The curtain hides
-    // the session's own startup frames (wallpaper, dock and menu bar appearing
-    // one after the other) and fades the finished desktop in; closing earlier
-    // exposed that startup sequence -- the flash on login. The 400 ms cap is a
-    // backstop for a session whose desktop paint marker is late (for example
-    // because the login page still occludes its windows, which keeps them from
-    // committing a frame in the first place).
+    // Parent: give the compositor time to paint the new session behind the
+    // raised wallpaper, then close. The login page does not change at all while
+    // that happens; the compositor swaps the finished desktop in within one
+    // commit (a hard cut, no brightness change). Closing earlier exposed the
+    // session's own startup frames -- the flash on login. The 400 ms cap is a
+    // backstop for a session whose paint marker never arrives.
     if (index == 0) {
         for (int i = 0; i < 8 && !DesktopReadyMarkerSeen(); ++i) {
             usleep(50 * 1000);
