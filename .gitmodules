@@ -5,4 +5,4 @@
 [submodule "userland/dui"]
 	path = userland/dui
 	url = https://github.com/steveriemannx/dui.git
-	branch = dev-polluxos
+	branch = main
