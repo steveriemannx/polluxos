@@ -1450,6 +1450,19 @@ void PolluxOSForm::PollWindowState()
         info.exe       = ExeNameForPid(info.pid);
         m_windows.push_back(info);
     }
+
+    // The compositor writes its toplevel list in stacking order -- the window
+    // that was raised or focused last comes first.  Anything that reads this
+    // list to *lay something out* (the Dock's running tiles, the minimized
+    // shelf) wants launch order instead: the oldest application on the left,
+    // a newly started one appended at the back, the way the Dock behaves on
+    // macOS.  The pid is the only stable creation key the file carries (the
+    // id is a pointer), so sort by it and keep the file order within one
+    // process.
+    std::stable_sort(m_windows.begin(), m_windows.end(),
+                     [](const WindowInfo& a, const WindowInfo& b) {
+                         return a.pid < b.pid;
+                     });
     ApplyRunningIndicators();
     UpdateMinimizedShelf();
     UpdateRunningApps();
