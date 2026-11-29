@@ -158,4 +158,12 @@ scripts/            fetch.sh, apply-patches.sh, build.sh, mkimage.sh, run-qemu.s
   runs (`POLLUX_SPACE_TRACE=1` prints the row count per tick), the footer shows
   the child being read, and the table is re-sorted by size at the end. At most
   1000 rows are built; the walk still totals everything
+- build chain gaps (as of this commit): `make userland` builds only the
+  `userland/polluxdesk` cmake tree, and that tree has no `install()` rules, so
+  `cmake --install` puts no desktop binaries in `build/prefix`; the compositor
+  (`userland/polluxdesk/compositor`) is not part of that tree at all and is
+  configured/built separately (`cmake -S userland/polluxdesk/compositor
+  -B build/polluxdesk/compositor -DDUI_ROOT=<abs>/build/polluxdesk`), landing
+  `build/polluxdesk/bin/polluxdesk-compositor`. Until those are wired in,
+  `make image` cannot produce a bootable desktop without manual steps.
 - installer: none; dd-able image only (image-side only; plan: bsdinstall-based later)
