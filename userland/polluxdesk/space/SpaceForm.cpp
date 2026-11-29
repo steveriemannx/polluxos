@@ -423,6 +423,7 @@ ui::Button* SpaceForm::MakeToolButton(const U8String& text,
     button->SetAttribute("width", "84");
     button->SetAttribute("height", "30");
     button->SetAttribute("text_align", "hcenter,vcenter");
+    button->SetAttribute("valign", "center");
     button->SetAttribute("cursor_type", "hand");
     SetAllStateColors(button, m_pal.secondaryBg);
     // The selection look under the pointer and while pressed: accent fill,

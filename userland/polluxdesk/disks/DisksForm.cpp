@@ -365,6 +365,11 @@ ui::Button* DisksForm::MakeToolButton(const U8String& text,
     button->SetAttribute("width", "72");
     button->SetAttribute("height", "30");
     button->SetAttribute("text_align", "hcenter,vcenter");
+    // The header row centres its children by the child's own valign -- the
+    // row's child_align does not move a 30 px button inside a 56 px bar -- so
+    // the button sits 13 px below the top instead of hugging it, on the same
+    // centre line as the title beside it.
+    button->SetAttribute("valign", "center");
     button->SetAttribute("cursor_type", "hand");
     SetAllStateColors(button, m_pal.secondaryBg);
     // Hovering or pressing fills the button with the accent colour (blue by
