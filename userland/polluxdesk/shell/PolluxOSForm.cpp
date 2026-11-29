@@ -144,6 +144,15 @@ const int kPopoverRowH  = 26;
 // the first time the Wi-Fi state was polled.
 const int kStatusGlyphImageW = 30;
 const int kStatusGlyphImageH = 19;
+// One width for every status button, so the cluster's spacing is even: the
+// glyphs are centred inside the button, and a 36/38/34 mix left the gaps
+// visibly uneven next to each other.
+const int kStatusButtonW = 36;
+// The Wi-Fi arcs are drawn a size smaller than the rest of the cluster: the
+// fan of arcs covers more of its box than the speaker or the battery do, so at
+// the same size it reads as the heaviest icon in the bar.
+const int kWifiGlyphImageW = 26;
+const int kWifiGlyphImageH = 16;
 
 // Width of a menu-bar dropdown. The panel and the status popovers share the
 // same floating control, so this has to be set explicitly every time a menu
@@ -1180,8 +1189,9 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
     // Status glyphs, as macOS has them: small monochrome icons rather than
     // words. dui cannot tint an SVG, so each ships in a light and a dark
     // version and the palette says which to load.
-    auto AddStatusGlyph = [this, pTopBar](const char* glyph,
-                                          int buttonWidth, int imageWidth) {
+    auto AddStatusGlyph = [this, pTopBar](const char* glyph, int buttonWidth,
+                                          int imageWidth,
+                                          int imageHeight = kStatusGlyphImageH) {
         ui::Button* pButton = new ui::Button(this);
         pButton->SetAttribute("width", Num(buttonWidth));
         pButton->SetAttribute("height", "24");
@@ -1193,7 +1203,7 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
         pButton->SetBkImage(U8String("file='polluxdesk/icons/status_") + glyph +
                             "_" + g_pal.glyphVariant +
                             ".svg' width='" + Num(imageWidth) +
-                            "' height='" + Num(kStatusGlyphImageH) +
+                            "' height='" + Num(imageHeight) +
                             "' halign='center' valign='center'");
         pButton->SetStateColor(ui::kControlStateNormal, g_pal.transparent);
         pButton->SetStateColor(ui::kControlStateHot, g_pal.barHot);
@@ -1216,13 +1226,16 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
     // when their proportions are kept -- the same width the battery and the
     // search glyphs use.  Drawing them 36 px wide (as this used to) stretched
     // them sideways and made the pair look crowded next to the rest.
-    ui::Button* pWifi = AddStatusGlyph(m_wifiUp ? "wifi" : "wifi_off", 36,
-                                       kStatusGlyphImageW);
+    ui::Button* pWifi = AddStatusGlyph(m_wifiUp ? "wifi" : "wifi_off",
+                                       kStatusButtonW, kWifiGlyphImageW,
+                                       kWifiGlyphImageH);
     m_pWifiButton = pWifi;
-    ui::Button* pVolume = AddStatusGlyph("volume", 36, kStatusGlyphImageW);
+    ui::Button* pVolume = AddStatusGlyph("volume", kStatusButtonW,
+                                         kStatusGlyphImageW);
     m_pVolumeButton = pVolume;
     UpdateVolumeGlyph();
-    ui::Button* pBattery = AddStatusGlyph("battery", 38, kStatusGlyphImageW);
+    ui::Button* pBattery = AddStatusGlyph("battery", kStatusButtonW,
+                                          kStatusGlyphImageW);
     // Each handler opens its panel directly rather than through a shared
     // helper: the click callbacks outlive this function, so anything they
     // captured by reference would dangle the moment it returned.
@@ -1265,7 +1278,8 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
     // The magnifier is Spotlight, not the Launchpad: macOS keeps the two
     // separate, and the app grid already has its own Dock tile. Spotlight is
     // its own window because the shell never receives the keyboard.
-    ui::Button* pSearch = AddStatusGlyph("search", 38, kStatusGlyphImageW);
+    ui::Button* pSearch = AddStatusGlyph("search", kStatusButtonW,
+                                         kStatusGlyphImageW);
     pSearch->SetToolTipText("聚焦搜索（Alt+Space）");
     pSearch->AttachClick([this](const ui::EventArgs&) {
         HideMenuPanel();
@@ -3839,8 +3853,8 @@ void PolluxOSForm::UpdateWifiGlyph()
     m_pWifiButton->SetBkImage(
         U8String("file='polluxdesk/icons/status_") +
         (up ? "wifi_" : "wifi_off_") + g_pal.glyphVariant +
-        ".svg' width='" + Num(kStatusGlyphImageW) + "' height='" +
-        Num(kStatusGlyphImageH) + "' halign='center' valign='center'");
+        ".svg' width='" + Num(kWifiGlyphImageW) + "' height='" +
+        Num(kWifiGlyphImageH) + "' halign='center' valign='center'");
     m_pWifiButton->SetToolTipText(
         !haveRadio ? "没有无线网卡"
                    : (up ? "Wi-Fi 已连接" : "Wi-Fi 未连接"));
