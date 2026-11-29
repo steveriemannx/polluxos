@@ -6088,6 +6088,38 @@ static void compositor_fatal_signal(int signal_number) {
 	raise(signal_number);
 }
 
+/* Test hook: headless verification runs need the real screen's size instead
+ * of the backend's 1280x720 default (the login page is laid out for
+ * 1920x1080, and 720p clips its lower part). Accepts "WxH". */
+static void apply_test_output_size(struct polluxdesk_server *server) {
+	const char *spec = getenv("POLLUX_TEST_OUTPUT");
+	if (spec == NULL || spec[0] == '\0') {
+		return;
+	}
+	int width = 0;
+	int height = 0;
+	if (sscanf(spec, "%dx%d", &width, &height) != 2 ||
+			width < 1 || height < 1) {
+		wlr_log(WLR_ERROR, "POLLUX_TEST_OUTPUT: expected WxH, got '%s'", spec);
+		return;
+	}
+	struct polluxdesk_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		struct wlr_output_state state;
+		wlr_output_state_init(&state);
+		wlr_output_state_set_custom_mode(&state, width, height, 0);
+		if (!wlr_output_commit_state(output->wlr_output, &state)) {
+			wlr_log(WLR_ERROR,
+				"POLLUX_TEST_OUTPUT: failed to set %dx%d on %s",
+				width, height, output->wlr_output->name);
+		} else {
+			wlr_log(WLR_INFO, "POLLUX_TEST_OUTPUT: %s is now %dx%d",
+				output->wlr_output->name, width, height);
+		}
+		wlr_output_state_finish(&state);
+	}
+}
+
 int main(int argc, char *argv[]) {
 	wlr_log_init(WLR_DEBUG, NULL);
 	signal(SIGSEGV, compositor_fatal_signal);
@@ -6378,6 +6410,9 @@ int main(int argc, char *argv[]) {
 		wl_display_destroy(server.wl_display);
 		return 1;
 	}
+
+	/* Test hook: resize the outputs before any client connects. */
+	apply_test_output_size(&server);
 
 	/* Start the idle clock once the backend is running: outputs and inputs
 	 * exist, and the first tick should not race device enumeration. */
