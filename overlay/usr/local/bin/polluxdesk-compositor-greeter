@@ -243,6 +243,13 @@ fi
 # bring the login screen back and try again. The previous log is rotated by
 # run_session, so the failure is still there to read.
 while :; do
+    # Keep the first crash with a stack trace: the next attempt rotates the
+    # fixed-name log away.
+    if [ -f "/tmp/polluxdesk-greeter.log" ] &&
+       grep -q "fatal signal" "/tmp/polluxdesk-greeter.log" 2>/dev/null; then
+        cp "/tmp/polluxdesk-greeter.log" \
+            "/tmp/polluxdesk-greeter-crash-$(date +%s).log" 2>/dev/null || true
+    fi
     sleep 2
     tried=0
     for drm_device in $DRM_DEVICES; do
