@@ -248,8 +248,14 @@ void LaunchPadForm::RefreshAndShow()
                 pIcon->SetAttribute("width", "56");
                 pIcon->SetAttribute("height", "56");
                 pIcon->SetAttribute("margin", "14,0,14,0");
-                pIcon->SetBkColor(kTileColors[colorIndex][0]);
-                pIcon->SetBkColor2(kTileColors[colorIndex][1]);
+                // The disk manager keeps the yellow it has always had in the
+                // launchpad; the dock's running tile reads the same pair, so
+                // opening it no longer switches the tile to blue.
+                const bool diskTile = pollux::IsDiskTile(app.icon.c_str());
+                pIcon->SetBkColor(diskTile ? U8String(pollux::kDiskTileColor)
+                                           : kTileColors[colorIndex][0]);
+                pIcon->SetBkColor2(diskTile ? U8String(pollux::kDiskTileColor2)
+                                            : kTileColors[colorIndex][1]);
                 pIcon->SetBkColor2Direction("1");
                 if (!app.icon.empty()) {
                     pIcon->SetText("");

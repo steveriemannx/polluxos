@@ -25,6 +25,26 @@
 namespace pollux
 {
 
+/** The disk manager's tile gradient: the yellow the launchpad gives it.
+ *
+ *  The launchpad paints its tiles from a palette chosen by position, and the
+ *  disk manager's place in the sorted grid lands on this pair.  The dock's
+ *  running-icon table used a different blue, so the same application changed
+ *  colour the moment it opened.  Both now take the pair from here, and the
+ *  launchpad applies it by icon rather than by position, so installing or
+ *  removing an application cannot move the disk manager off this colour.
+ */
+constexpr const char* kDiskTileColor  = "#FFF0A35C";
+constexpr const char* kDiskTileColor2 = "#FFC97A2B";
+
+/** Whether @p icon is the disk manager's -- the one tile whose gradient does
+ *  not come from the caller's palette. */
+inline bool IsDiskTile(const char* icon)
+{
+    return icon != nullptr &&
+           std::string(icon) == "public/filesystem/drive-harddisk.svg";
+}
+
 /** The bkimage attribute string for one app tile.
  *
  *  @param icon      resource path, e.g. "public/filesystem/drive-harddisk.svg"

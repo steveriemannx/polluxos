@@ -295,7 +295,10 @@ const RunningIcon kRunningIcons[] = {
     { "polluxdesk_activity", "polluxdesk/icons/activity.svg", "#FF8E7CC3", "#FF5F4B8B" },
     { "polluxdesk_settings", "polluxdesk/icons/settings.svg", "#FF9AA4B0", "#FF6B7580" },
     { "polluxdesk_files",    "polluxdesk/icons/files.svg",    "#FFF0A35C", "#FFC97A2B" },
-    { "polluxdesk_disks",    "public/filesystem/drive-harddisk.svg", "#FF5AA9E6", "#FF2F6FAB" },
+    // The launchpad paints the disk manager yellow; the running tile must not
+    // turn it blue when the app opens (see PolluxAppIcons.h).
+    { "polluxdesk_disks",    "public/filesystem/drive-harddisk.svg",
+                             pollux::kDiskTileColor, pollux::kDiskTileColor2 },
     { "polluxdesk_space",    "public/filesystem/folder.svg",         "#FF4FB3A6", "#FF2F7D74" },
     { "polluxdesk_apps",     "polluxdesk/icons/apps.svg",     "#FF8E7CC3", "#FF5F4B8B" },
     { "wayst",               "polluxdesk/icons/terminal.svg", "#FF4C9FDB", "#FF2E6FA3" },
