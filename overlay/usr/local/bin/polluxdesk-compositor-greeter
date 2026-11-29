@@ -49,6 +49,15 @@ unset WAYLAND_DISPLAY DISPLAY
 run_session() {
     renderer="$1"
     drm_device="$2"
+    # Timestamped attempt log: when the login screen is slow to appear, this
+    # shows which renderer/card was being tried and for how long.
+    attempts="/tmp/polluxdesk-greeter-attempts.log"
+    printf '%s try renderer=%s device=%s\n' "$(date +%H:%M:%S)" "$renderer" \
+        "${drm_device:-auto}" >> "$attempts" 2>/dev/null || true
+    if [ -f "$attempts" ]; then
+        tail -n 200 "$attempts" > "$attempts.tmp" 2>/dev/null && \
+            mv "$attempts.tmp" "$attempts" 2>/dev/null || true
+    fi
     # A compositor that died leaves its clients running against a dead socket.
     # The adoption logic below matches them by process name, so a ghost shell
     # (or a second dock drawn by it) would be picked up instead of the session
@@ -250,7 +259,7 @@ while :; do
         cp "/tmp/polluxdesk-greeter.log" \
             "/tmp/polluxdesk-greeter-crash-$(date +%s).log" 2>/dev/null || true
     fi
-    sleep 2
+    sleep 1
     tried=0
     for drm_device in $DRM_DEVICES; do
         [ -c "$drm_device" ] || continue
