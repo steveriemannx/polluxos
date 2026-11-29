@@ -2,6 +2,11 @@
 # The desktop binaries may be installed (/usr/local/bin, the default) or come
 # from a development build tree, which the environment can name instead.
 BINDIR="${POLLUXDESK_BINDIR:-/usr/local/bin}"
+# The dev machines run the binaries straight from the build tree.
+if [ ! -x "$BINDIR/polluxdesk-compositor" ] &&
+   [ -x "$HOME/projects-main/polluxos/build/polluxdesk/bin/polluxdesk-compositor" ]; then
+    BINDIR="$HOME/projects-main/polluxos/build/polluxdesk/bin"
+fi
 # PolluxOS login session: the wlroots compositor runs the dui macOS-style
 # login screen as its startup client.
 BIN="$BINDIR/polluxdesk-compositor"
@@ -44,9 +49,20 @@ unset WAYLAND_DISPLAY DISPLAY
 run_session() {
     renderer="$1"
     drm_device="$2"
+    # A compositor that died leaves its clients running against a dead socket.
+    # The adoption logic below matches them by process name, so a ghost shell
+    # (or a second dock drawn by it) would be picked up instead of the session
+    # this attempt is starting. Clear them before every attempt.
+    pkill -x launcher 2>/dev/null || true
+    pkill -x polluxdesk 2>/dev/null || true
     # Do not leak the socket selected by a failed renderer attempt into the
     # next attempt; that would make the fallback compositor nest on Wayland.
     unset WAYLAND_DISPLAY DISPLAY
+    # Keep the previous attempt's log: if the compositor died, its last words
+    # (and a crash backtrace) are the only diagnostic left.
+    if [ -f "/tmp/polluxdesk-greeter.log" ]; then
+        mv -f "/tmp/polluxdesk-greeter.log" "/tmp/polluxdesk-greeter.log.prev" 2>/dev/null || true
+    fi
     if [ -n "$drm_device" ]; then
         WLR_DRM_DEVICES="$drm_device" WLR_RENDERER="$renderer" \
             dbus-run-session -- "$BIN" >"/tmp/polluxdesk-greeter.log" 2>&1 &
@@ -132,15 +148,30 @@ run_session() {
         next_pid="$(other_client)"
         if [ -n "$next_pid" ] && [ "$next_pid" != "$client_pid" ] &&
            kill -0 "$next_pid" 2>/dev/null; then
-            if [ "$client_name" != "launcher" ] ||
-               wait_for_desktop_ready "$next_pid"; then
-                kill "$client_pid" 2>/dev/null || true
-                client_pid="$next_pid"
-                if [ "$client_name" = "launcher" ]; then
-                    client_name=polluxdesk
-                else
-                    client_name=launcher
+            if [ "$client_name" = "launcher" ]; then
+                # Login: the launcher waits for the same marker before it
+                # exits, so hold the login screen until the desktop has painted.
+                # A marker that never appears must not leave the machine stuck
+                # on the login screen after a successful login: switch anyway.
+                if ! wait_for_desktop_ready "$next_pid"; then
+                    echo "greeter: no desktop-ready marker, switching anyway" >&2
                 fi
+            else
+                # Logout: polluxdesk started the login client and then closes
+                # itself; give it its close sequence instead of SIGTERMing it
+                # mid-teardown (that made the logout look unfinished).
+                waited=0
+                while kill -0 "$client_pid" 2>/dev/null && [ "$waited" -lt 30 ]; do
+                    sleep 0.1
+                    waited=$((waited + 1))
+                done
+            fi
+            kill "$client_pid" 2>/dev/null || true
+            client_pid="$next_pid"
+            if [ "$client_name" = "launcher" ]; then
+                client_name=polluxdesk
+            else
+                client_name=launcher
             fi
         fi
         if ! kill -0 "$client_pid" 2>/dev/null; then
@@ -203,10 +234,24 @@ done
 
 # Preserve wlroots' normal device discovery if no explicit DRM node exists.
 if [ "$tried" -eq 0 ]; then
-    if run_session gles2 ""; then
-        exit 0
-    fi
-    run_session pixman ""
-    exit $?
+    run_session gles2 "" && exit 0
+    run_session pixman "" && exit 0
 fi
-exit 1
+
+# Never leave the machine on a black console: whatever killed the compositor
+# (a crash, a VRAM/DRM race on a cold boot, a seatd session already taken),
+# bring the login screen back and try again. The previous log is rotated by
+# run_session, so the failure is still there to read.
+while :; do
+    sleep 2
+    tried=0
+    for drm_device in $DRM_DEVICES; do
+        [ -c "$drm_device" ] || continue
+        tried=1
+        run_gpu "$drm_device" && exit 0
+    done
+    if [ "$tried" -eq 0 ]; then
+        run_session gles2 "" && exit 0
+        run_session pixman "" && exit 0
+    fi
+done
