@@ -436,6 +436,8 @@ struct polluxdesk_toplevel {
 	bool pending_thumb;
 	struct timespec thumb_since;
 	struct wlr_xdg_toplevel_decoration_v1 *decoration;
+	struct wl_listener decoration_request_mode;
+	struct wl_listener decoration_destroy;
 	bool maximized;
 	bool restore_geometry_pending;
 	bool fullscreen;
@@ -2582,15 +2584,7 @@ static struct polluxdesk_toplevel *server_get_fullscreen(
 }
 
 static void server_raise_shell_layers(struct polluxdesk_server *server);
-
-/* Temporary client-side decoration hook: the dui client does not speak the
- * xdg-decoration protocol yet, so use the example window title to identify
- * windows that draw their own title bar. The compositor still provides the
- * system shadow for these windows, but no server-side traffic-light row. */
-static bool toplevel_is_client_side_decorated(struct polluxdesk_toplevel *toplevel) {
-	const char *title = toplevel->xdg_toplevel->title;
-	return title != NULL && strcmp(title, "basic") == 0;
-}
+static void xdg_toplevel_decoration_apply(struct polluxdesk_toplevel *toplevel);
 
 static void toplevel_update_shell_flags(struct polluxdesk_toplevel *toplevel) {
 	toplevel->is_desktop = toplevel_is_desktop_shell(toplevel);
@@ -2601,8 +2595,10 @@ static void toplevel_update_shell_flags(struct polluxdesk_toplevel *toplevel) {
 	toplevel->is_borderless = toplevel->is_desktop || toplevel->is_dock ||
 		toplevel->is_menu_bar ||
 		toplevel->is_overlay || toplevel->is_login_shell;
-	toplevel->client_side_decorated =
-		toplevel_is_client_side_decorated(toplevel);
+	/* Whether the window draws its own titlebar is negotiated through
+	 * xdg-decoration and tracked by xdg_toplevel_decoration_apply(); it starts
+	 * out server-side, which is also what a client that never asks for
+	 * client-side decoration expects. */
 }
 
 static void toplevel_update_shadow(struct polluxdesk_toplevel *toplevel,
@@ -5413,10 +5409,7 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 	}
 
 	if (toplevel->decoration != NULL && toplevel->xdg_toplevel->base->initialized) {
-		wlr_xdg_toplevel_decoration_v1_set_mode(toplevel->decoration,
-			toplevel->client_side_decorated
-				? WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
-				: WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+		xdg_toplevel_decoration_apply(toplevel);
 	}
 	if (toplevel->restore_geometry_pending &&
 			toplevel->xdg_toplevel->base->geometry.width ==
@@ -5448,6 +5441,11 @@ static void xdg_toplevel_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&toplevel->request_resize.link);
 	wl_list_remove(&toplevel->request_maximize.link);
 	wl_list_remove(&toplevel->request_fullscreen.link);
+	if (toplevel->decoration != NULL) {
+		wl_list_remove(&toplevel->decoration_request_mode.link);
+		wl_list_remove(&toplevel->decoration_destroy.link);
+		toplevel->decoration = NULL;
+	}
 	if (!wl_list_empty(&toplevel->link)) {
 		wl_list_remove(&toplevel->link);
 	}
@@ -5654,18 +5652,72 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	wl_signal_add(&xdg_toplevel->events.request_fullscreen, &toplevel->request_fullscreen);
 }
 
+/* Answer the decoration mode the client asked for. CLIENT_SIDE is what a dui
+ * window with a self-drawn titlebar requests: the compositor then skips its own
+ * titlebar/traffic lights and only draws the drop shadow (see arrange_toplevel).
+ * SERVER_SIDE keeps the compositor titlebar, which is what the desktop shell
+ * windows and any client that does not negotiate expect. */
+static void xdg_toplevel_decoration_apply(struct polluxdesk_toplevel *toplevel) {
+	struct wlr_xdg_toplevel_decoration_v1 *decoration = toplevel->decoration;
+	if (decoration == NULL) {
+		return;
+	}
+	enum wlr_xdg_toplevel_decoration_v1_mode mode = decoration->requested_mode;
+	if (mode != WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE) {
+		mode = WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
+	}
+	wlr_xdg_toplevel_decoration_v1_set_mode(decoration, mode);
+	toplevel->client_side_decorated =
+		(mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+}
+
+static void xdg_toplevel_decoration_request_mode(struct wl_listener *listener, void *data) {
+	struct polluxdesk_toplevel *toplevel =
+		wl_container_of(listener, toplevel, decoration_request_mode);
+	(void)data;
+	if (toplevel->xdg_toplevel->base->initialized) {
+		xdg_toplevel_decoration_apply(toplevel);
+		arrange_toplevel(toplevel);
+	}
+}
+
+static void xdg_toplevel_decoration_destroy(struct wl_listener *listener, void *data) {
+	struct polluxdesk_toplevel *toplevel =
+		wl_container_of(listener, toplevel, decoration_destroy);
+	(void)data;
+	wl_list_remove(&toplevel->decoration_request_mode.link);
+	wl_list_remove(&toplevel->decoration_destroy.link);
+	toplevel->decoration = NULL;
+	/* No negotiation object any more: fall back to the compositor titlebar. */
+	toplevel->client_side_decorated = false;
+	arrange_toplevel(toplevel);
+}
+
 static void server_new_xdg_decoration(struct wl_listener *listener, void *data) {
-	/* All windows use compositor-drawn (server-side) decorations: the
-	 * titlebar and traffic lights belong to the compositor, and the client
-	 * surface is strictly the application content area. The mode is applied
-	 * after the xdg surface is initialized (setting it here would schedule a
-	 * configure on an uninitialized surface and crash). */
+	/* The client creates a decoration object to negotiate who draws the
+	 * titlebar. The mode is applied once the xdg surface is initialized
+	 * (setting it here would schedule a configure on an uninitialized surface
+	 * and crash), so the request is remembered and applied from the commit
+	 * handler and from request_mode. */
+	(void)listener;
 	struct wlr_xdg_toplevel_decoration_v1 *decoration = data;
 	struct wlr_xdg_toplevel *xdg_toplevel = decoration->toplevel;
-	if (xdg_toplevel->base->data != NULL) {
-		struct wlr_scene_tree *content = xdg_toplevel->base->data;
-		struct polluxdesk_toplevel *toplevel = content->node.data;
-		toplevel->decoration = decoration;
+	if (xdg_toplevel->base->data == NULL) {
+		return;
+	}
+	struct wlr_scene_tree *content = xdg_toplevel->base->data;
+	struct polluxdesk_toplevel *toplevel = content->node.data;
+	if (toplevel->decoration != NULL) {
+		return;
+	}
+	toplevel->decoration = decoration;
+	toplevel->decoration_request_mode.notify = xdg_toplevel_decoration_request_mode;
+	wl_signal_add(&decoration->events.request_mode,
+		&toplevel->decoration_request_mode);
+	toplevel->decoration_destroy.notify = xdg_toplevel_decoration_destroy;
+	wl_signal_add(&decoration->events.destroy, &toplevel->decoration_destroy);
+	if (xdg_toplevel->base->initialized) {
+		xdg_toplevel_decoration_apply(toplevel);
 	}
 }
 
