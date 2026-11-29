@@ -2979,17 +2979,16 @@ static void server_raise_shell_layers(struct polluxdesk_server *server) {
 	if (login_shell != NULL) {
 		/* The login screen is fullscreen and opaque, and it is up both while the
 		 * desktop shell is still starting (login) and while it is shutting down
-		 * (logout). Show only it: hiding the session chrome means the login ->
-		 * desktop transition is a single hard cut to the fully painted desktop,
-		 * and the dock cannot linger on the login screen after a logout. */
+		 * (logout). Keep it above the session chrome instead of hiding the
+		 * chrome: the desktop windows stay mapped, so they keep receiving frame
+		 * callbacks and are already fully painted when the login screen goes
+		 * away (disabling them made the first thing shown after the switch their
+		 * last -- possibly unfinished -- frame), and the raised login screen
+		 * still covers the dock the moment a logout starts it. */
 		wl_list_for_each(toplevel, &server->toplevels, link) {
 			if (toplevel->is_login_shell) {
 				wlr_scene_node_set_enabled(&toplevel->scene_tree->node,
 					toplevel == login_shell);
-			}
-			else if (toplevel->is_desktop || toplevel->is_dock ||
-					toplevel->is_menu_bar || toplevel->is_overlay) {
-				wlr_scene_node_set_enabled(&toplevel->scene_tree->node, false);
 			}
 		}
 		wlr_scene_node_raise_to_top(&login_shell->scene_tree->node);
