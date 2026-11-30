@@ -88,6 +88,14 @@ scripts/            fetch.sh, apply-patches.sh, build.sh, mkimage.sh, run-qemu.s
   the login screen is `polluxdesk_launcher` (`userland/polluxdesk/launcher/`),
   a standalone dui client the greeter compositor runs as its startup client.
   Logout always goes through it (`--logout` in the shell)
+- dui themes: PolluxOS is a FreeBSD distribution, so the target product is
+  selected with dui's `DUI_OS_POLLUXOS` CMake option rather than by the OS
+  (it also controls the caption-bar default). With it, dui's runtime default
+  theme is `themes/polluxos` instead of `themes/freebsd` and the examples embed
+  `themes/polluxos` too; a plain FreeBSD build keeps `themes/freebsd`. `make dui`
+  passes `-DDUI_OS_POLLUXOS=ON`, and the PolluxOS components additionally select
+  the theme explicitly (`userland/polluxdesk/common/PolluxTheme.h`, embedded
+  `themes/polluxos`).
 - login transitions: the compositor swaps login <-> session as a hard cut at
   constant brightness. The incoming side paints out of view (the session windows
   disabled, the login page lowered behind the wallpaper) while a

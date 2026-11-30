@@ -59,8 +59,12 @@ BACKEND =
 .endif
 
 dui:
+	# DUI_OS_POLLUXOS tells dui this FreeBSD build targets the PolluxOS desktop:
+	# windows default to the compositor-drawn caption bar and the runtime/example
+	# default theme is themes/polluxos instead of themes/freebsd.
 	$(CMAKE) -S userland/dui -G "$(GENERATOR)" -B $(BUILD)/dui -DCMAKE_BUILD_TYPE=Release \
 	    -DDUI_ENABLE_WAYLAND=ON \
+	    -DDUI_OS_POLLUXOS=ON \
 	    -DDUI_BUILD_EXAMPLES=OFF $(BACKEND)
 	$(CMAKE) --build $(BUILD)/dui -j$(JOBS)
 	$(CMAKE) --install $(BUILD)/dui --prefix $(PREFIX)
