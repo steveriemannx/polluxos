@@ -2596,6 +2596,31 @@ static struct polluxdesk_toplevel *server_get_menu_bar(
 	return NULL;
 }
 
+/* The compositor writes this once the login page is on screen. The logout path
+ * in the shell waits for it before closing its window: the session is only taken
+ * out of the picture together with the login page appearing, so closing earlier
+ * left a bare wallpaper between the two. */
+static void login_ready_marker_set(bool ready) {
+	const char *runtime_dir = getenv("XDG_RUNTIME_DIR");
+	if (runtime_dir == NULL || runtime_dir[0] == '\0') {
+		return;
+	}
+	char path[1024];
+	int length = snprintf(path, sizeof(path),
+		"%s/polluxdesk-login-ready", runtime_dir);
+	if (length < 0 || (size_t)length >= sizeof(path)) {
+		return;
+	}
+	if (!ready) {
+		unlink(path);
+		return;
+	}
+	int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+	if (fd >= 0) {
+		close(fd);
+	}
+}
+
 static void desktop_ready_marker_set(bool ready) {
 	const char *runtime_dir = getenv("XDG_RUNTIME_DIR");
 	if (runtime_dir == NULL || runtime_dir[0] == '\0') {
@@ -3225,6 +3250,7 @@ static void server_raise_shell_layers(struct polluxdesk_server *server) {
 				server->transition_started = false;
 				wlr_scene_node_raise_to_top(&login_shell->scene_tree->node);
 				server->login_shell_visible = true;
+				login_ready_marker_set(true);
 				wlr_log(WLR_INFO, "login screen shown");
 			} else {
 				/* Still painting: keep it out of view and ask it for frames.
@@ -3249,6 +3275,7 @@ static void server_raise_shell_layers(struct polluxdesk_server *server) {
 		return;
 	}
 	server->login_shell_visible = false;
+	login_ready_marker_set(false);
 	if (server->session_covered) {
 		server_set_session_covered(server, false);
 	}
@@ -5578,9 +5605,11 @@ static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
 	/* Called when the surface is mapped, or ready to display on-screen. */
 	struct polluxdesk_toplevel *toplevel = wl_container_of(listener, toplevel, map);
 
-	/* The session is starting under the login page: keep the new window out of
-	 * the picture until the swap (see server_set_session_covered). */
-	if (toplevel->server->session_covered && !toplevel->is_login_shell) {
+	/* The session is starting under the login page, or the login page is on
+	 * screen while the session shuts down: keep the new window out of the
+	 * picture until the swap (see server_set_session_covered). */
+	if (!toplevel->is_login_shell && (toplevel->server->session_covered ||
+			toplevel->server->login_shell_visible)) {
 		wlr_scene_node_set_enabled(&toplevel->scene_tree->node, false);
 	}
 	/* The login page paints out of view until it has its real page, and a new
@@ -6335,6 +6364,7 @@ int main(int argc, char *argv[]) {
 	server.sleep_ac_min = 0;
 	/* The Wayland display is managed by libwayland. It handles accepting
 	 * clients from the Unix socket, managing Wayland globals, and so on. */
+	login_ready_marker_set(false);
 	server.wl_display = wl_display_create();
 	/* The backend is a wlroots feature which abstracts the underlying input and
 	 * output hardware. The autocreate option will choose the most suitable

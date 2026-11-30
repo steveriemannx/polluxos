@@ -627,13 +627,29 @@ void PolluxOSForm::LaunchApp(const char* cmdline)
         /* This call can come from the dock or the menu bar overlay, and those
          * windows do not quit the app: close the main desktop window instead,
          * so the shell (and its dock/menu bar) cannot linger over the login
-         * screen. Keep the desktop up until the login client has painted and
-         * the compositor raised it above us; the compositor keeps the login
-         * hidden for up to half a second while it waits for a painted frame,
-         * so closing earlier left the desktop gone before the login screen
-         * appeared (a wallpaper flash). */
+         * screen.
+         *
+         * Wait for the compositor to report that the login page is on screen
+         * (`polluxdesk-login-ready`, written when the compositor swaps it in).
+         * The compositor keeps this session visible and takes it out of the
+         * picture only in the same commit that shows the login page, so closing
+         * this window earlier left a bare wallpaper flash between the two. The
+         * timeout is a backstop for a login client that fails to start. */
         PolluxOSForm* pMain = (m_desktopOwner != nullptr) ? m_desktopOwner : this;
-        usleep(800 * 1000);
+        const char* runtimeDir = std::getenv("XDG_RUNTIME_DIR");
+        bool loginReady = false;
+        if (runtimeDir != nullptr && runtimeDir[0] != '\0') {
+            const std::string marker =
+                std::string(runtimeDir) + "/polluxdesk-login-ready";
+            for (int i = 0; i < 60 && !loginReady; ++i) {
+                loginReady = access(marker.c_str(), F_OK) == 0;
+                if (!loginReady) {
+                    usleep(50 * 1000);
+                }
+            }
+        } else {
+            usleep(800 * 1000);
+        }
         pMain->CloseWnd(ui::kWindowCloseNormal);
         return;
     }

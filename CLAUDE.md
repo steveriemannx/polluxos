@@ -94,7 +94,11 @@ scripts/            fetch.sh, apply-patches.sh, build.sh, mkimage.sh, run-qemu.s
   frame-callback pump (`transition_timer` in the compositor) keeps dui painting;
   the launcher holds the login page until the desktop paint marker, which waits
   for the shell's own startup animations to settle (`POLLUXDESK_SESSION_SETTLE_SECONDS`),
-  so only a finished surface is ever swapped in. The greeter tries card0 (the panel)
+  so only a finished surface is ever swapped in. Logout is a handshake: the shell
+  waits for the compositor's `polluxdesk-login-ready` marker (written when the
+  login page is on screen) before closing its window, so the session is never
+  taken down before the login page is up (a bare wallpaper gap or an overlap
+  otherwise). The greeter tries card0 (the panel)
   before card1 (the discrete GPU, whose backend exits cleanly when it has no
   enabled output)
 - boot wiring: `overlay/etc/ttys` (`ttyv0` = `getty auto`) +
