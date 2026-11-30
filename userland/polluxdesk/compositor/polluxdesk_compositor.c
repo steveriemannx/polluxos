@@ -449,6 +449,8 @@ struct polluxdesk_toplevel {
 	struct wlr_scene_tree *content_tree;
 	struct wlr_scene_rect *content_background;
 	struct wlr_scene_rect *titlebar;
+	/* 1px separator between the title bar and the client content. */
+	struct wlr_scene_rect *titlebar_line;
 	struct wlr_scene_buffer *dock_glass;
 	int dock_glass_width;
 	int dock_glass_height;
@@ -2936,6 +2938,9 @@ static void arrange_toplevel(struct polluxdesk_toplevel *toplevel) {
 		0, titlebar_height + geometry_inset_y);
 	wlr_scene_rect_set_size(toplevel->content_background, width, height);
 	wlr_scene_node_set_enabled(&toplevel->titlebar->node, show_titlebar);
+	if (!show_titlebar) {
+		wlr_scene_node_set_enabled(&toplevel->titlebar_line->node, false);
+	}
 	toplevel_update_button_color_state(toplevel);
 	for (int i = 0; i < 3; ++i) {
 		wlr_scene_node_set_enabled(&toplevel->titlebar_buttons[i]->node,
@@ -2956,6 +2961,13 @@ static void arrange_toplevel(struct polluxdesk_toplevel *toplevel) {
 
 	if (show_titlebar) {
 		wlr_scene_rect_set_size(toplevel->titlebar, width, POLLUXDESK_TITLEBAR_HEIGHT);
+		/* The separator sits on the last row of the title bar; the self-drawn
+		 * dui caption draws the same #24000000 line there, so both title bar
+		 * kinds end with the same pixel. */
+		wlr_scene_rect_set_size(toplevel->titlebar_line, width, 1);
+		wlr_scene_node_set_position(&toplevel->titlebar_line->node, 0,
+			chrome_y + POLLUXDESK_TITLEBAR_HEIGHT - 1);
+		wlr_scene_node_set_enabled(&toplevel->titlebar_line->node, true);
 		for (int i = 0; i < 3; ++i) {
 			int button_x = POLLUXDESK_TITLEBAR_INSET + i * POLLUXDESK_BUTTON_SPACING;
 			int button_y = chrome_y +
@@ -5971,6 +5983,10 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	toplevel->titlebar = wlr_scene_rect_create(toplevel->scene_tree, 0, 0,
 		kTitlebarColor);
 	toplevel->titlebar->node.data = toplevel;
+	toplevel->titlebar_line = wlr_scene_rect_create(toplevel->scene_tree, 0, 0,
+		kTitlebarLineColor);
+	toplevel->titlebar_line->node.data = toplevel;
+	wlr_scene_node_set_enabled(&toplevel->titlebar_line->node, false);
 	toplevel->title_text = wlr_scene_buffer_create(toplevel->scene_tree, NULL);
 	toplevel->title_text->node.data = toplevel;
 	wlr_scene_node_set_enabled(&toplevel->title_text->node, false);
