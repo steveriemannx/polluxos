@@ -106,7 +106,10 @@ scripts/            fetch.sh, apply-patches.sh, build.sh, mkimage.sh, run-qemu.s
   hidden), for the compositor's dock plate to exist (the shell publishes the dock
   area on its first paint) and for a short settle
   (`POLLUXDESK_SESSION_SETTLE_SECONDS`, 150 ms), so only a finished surface is
-  ever swapped in; Return -> desktop is ~0.3-0.6 s on the 1080p panel. Logout is a handshake: the shell
+  ever swapped in; Return -> desktop is ~0.3-0.6 s on the 1080p panel. Both
+  swaps force a full-output redraw (`server_force_full_damage`): the login page
+  is transparent, so a swap that only damages the page's own pixels leaves the
+  previous frame's dock visible through it for one frame. Logout is a handshake: the shell
   waits for the compositor's `polluxdesk-login-ready` marker (written when the
   login page is on screen) before closing its window, so the session is never
   taken down before the login page is up (a bare wallpaper gap or an overlap

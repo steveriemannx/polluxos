@@ -1085,6 +1085,7 @@ static void window_menu_show(struct polluxdesk_server *server,
 static struct wlr_output *server_get_primary_output(struct polluxdesk_server *server);
 static void server_get_output_box(struct polluxdesk_server *server, struct wlr_box *box);
 static void server_session_starting(struct polluxdesk_server *server);
+static void server_force_full_damage(struct polluxdesk_server *server);
 
 static uint32_t background_color_at(struct polluxdesk_server *server, int y) {
 	struct wlr_box box;
@@ -3239,6 +3240,7 @@ static void server_raise_shell_layers(struct polluxdesk_server *server) {
 	struct polluxdesk_toplevel *fullscreen = server_get_fullscreen(server);
 	struct polluxdesk_toplevel *overlay = server_get_overlay(server);
 	bool desktop_session_active = shell != NULL;
+	bool was_login_visible = server->login_shell_visible;
 	struct polluxdesk_toplevel *toplevel;
 	if (login_shell != NULL) {
 		/* The login screen is fullscreen and opaque, and it is up both while the
@@ -3281,6 +3283,7 @@ static void server_raise_shell_layers(struct polluxdesk_server *server) {
 				wlr_scene_node_raise_to_top(&login_shell->scene_tree->node);
 				server->login_shell_visible = true;
 				login_ready_marker_set(true);
+				server_force_full_damage(server);
 				wlr_log(WLR_INFO, "login screen shown");
 			} else {
 				/* Still painting: keep it out of view and ask it for frames.
@@ -3364,6 +3367,9 @@ static void server_raise_shell_layers(struct polluxdesk_server *server) {
 	}
 	if (server->window_menu_open && server->window_menu_tree != NULL) {
 		wlr_scene_node_raise_to_top(&server->window_menu_tree->node);
+	}
+	if (was_login_visible) {
+		server_force_full_damage(server);
 	}
 	server_update_login_timer(server);
 }
@@ -3729,6 +3735,44 @@ static void update_background(struct polluxdesk_output *output) {
 			0, stripe_height * i);
 	}
 	wlr_scene_node_lower_to_bottom(&tree->node);
+}
+
+/* Force the next commit to redraw the whole output. Disabling the session's scene
+ * subtrees when the login page takes over does not damage every pixel they
+ * covered, so the old dock/menu bar could survive in the frame that carries the
+ * swap (visible as a one-frame dock residue). Re-applying the wallpaper stripe
+ * colours damages the full output; the colours are unchanged, so nothing moves. */
+static void server_force_full_damage(struct polluxdesk_server *server) {
+	struct polluxdesk_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (output->wlr_output->height <= 0) {
+			continue;
+		}
+		/* Toggle the wallpaper tree as well: a scene-tree enable change damages
+		 * the subtree it covers, which is the whole output. */
+		if (output->background_tree != NULL) {
+			wlr_scene_node_set_enabled(&output->background_tree->node, false);
+			wlr_scene_node_set_enabled(&output->background_tree->node, true);
+		}
+		for (int i = 0; i < POLLUXDESK_BACKGROUND_STRIPES; ++i) {
+			struct wlr_scene_rect *stripe = output->background_stripes[i];
+			if (stripe == NULL) {
+				continue;
+			}
+			float t = (float)i / (float)(POLLUXDESK_BACKGROUND_STRIPES - 1);
+			float color[4] = {
+				gBackgroundTop[0] + (gBackgroundBottom[0] - gBackgroundTop[0]) * t,
+				gBackgroundTop[1] + (gBackgroundBottom[1] - gBackgroundTop[1]) * t,
+				gBackgroundTop[2] + (gBackgroundBottom[2] - gBackgroundTop[2]) * t,
+				1.0f,
+			};
+			/* Set a slightly different colour first: wlr_scene_rect_set_color()
+			 * may skip identical colours, and the damage is what we want. */
+			float nudged[4] = { color[0] + 0.002f, color[1], color[2], 1.0f };
+			wlr_scene_rect_set_color(stripe, nudged);
+			wlr_scene_rect_set_color(stripe, color);
+		}
+	}
 }
 
 static void begin_interactive(struct polluxdesk_toplevel *toplevel,
