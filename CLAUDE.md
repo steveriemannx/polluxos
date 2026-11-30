@@ -89,11 +89,12 @@ scripts/            fetch.sh, apply-patches.sh, build.sh, mkimage.sh, run-qemu.s
   a standalone dui client the greeter compositor runs as its startup client.
   Logout always goes through it (`--logout` in the shell)
 - login transitions: the compositor swaps login <-> session as a hard cut at
-  constant brightness. The incoming side paints out of view (the session under
-  the wallpaper raised over it, the login page behind the wallpaper) while a
+  constant brightness. The incoming side paints out of view (the session windows
+  disabled, the login page lowered behind the wallpaper) while a
   frame-callback pump (`transition_timer` in the compositor) keeps dui painting;
-  the launcher holds the login page until the desktop paint marker, so only a
-  finished surface is ever swapped in. The greeter tries card0 (the panel)
+  the launcher holds the login page until the desktop paint marker, which waits
+  for the shell's own startup animations to settle (`POLLUXDESK_SESSION_SETTLE_SECONDS`),
+  so only a finished surface is ever swapped in. The greeter tries card0 (the panel)
   before card1 (the discrete GPU, whose backend exits cleanly when it has no
   enabled output)
 - boot wiring: `overlay/etc/ttys` (`ttyv0` = `getty auto`) +

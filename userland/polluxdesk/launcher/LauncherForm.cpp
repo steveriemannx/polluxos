@@ -815,14 +815,15 @@ void LauncherForm::LaunchSession()
         perror("[launcher] execvp");
         _exit(127);
     }
-    // Parent: give the compositor time to paint the new session behind the
-    // raised wallpaper, then close. The login page does not change at all while
-    // that happens; the compositor swaps the finished desktop in within one
-    // commit (a hard cut, no brightness change). Closing earlier exposed the
-    // session's own startup frames -- the flash on login. The 400 ms cap is a
-    // backstop for a session whose paint marker never arrives.
+    // Parent: wait for the compositor's desktop paint marker, then close. The
+    // login page does not change at all while the session paints out of the
+    // picture; the compositor swaps the settled desktop in within one commit (a
+    // hard cut, no brightness change). Closing earlier exposed the session's own
+    // startup frames -- the flash on login. The marker also waits for the
+    // shell's startup animations to finish, so the cap is several seconds: a
+    // session that never reports ready is what it is a backstop for.
     if (index == 0) {
-        for (int i = 0; i < 8 && !DesktopReadyMarkerSeen(); ++i) {
+        for (int i = 0; i < 60 && !DesktopReadyMarkerSeen(); ++i) {
             usleep(50 * 1000);
         }
     }

@@ -71,6 +71,16 @@
 #define POLLUXDESK_TITLE_TEXT_LEFT_RESERVED 100
 #define POLLUXDESK_BUTTON_SIZE 16
 #define POLLUXDESK_WINDOW_RADIUS 14     /* rounded window corner radius */
+/* How long a session keeps painting under the login page before the swap: it
+ * covers the shell's own startup animations (dock dot, settings icon, bar fade),
+ * which would otherwise play out right after the login page goes away. */
+#define POLLUXDESK_SESSION_SETTLE_SECONDS 1.0
+/* How long the login page paints out of view before it is swapped in on logout.
+ * The launcher's first buffer is already its finished page, but the extra moment
+ * lets it finish anything it does right after mapping (the clock label, focus
+ * styling), so the swap shows a settled page rather than one that changes just
+ * after it appears. */
+#define POLLUXDESK_LOGIN_SETTLE_SECONDS 0.35
 #define POLLUXDESK_MENU_WIDTH 224
 #define POLLUXDESK_MENU_ITEM_HEIGHT 30
 #define POLLUXDESK_MENU_PADDING 6
@@ -199,15 +209,16 @@ struct polluxdesk_server {
 	 * side has painted its real page it is swapped in within one commit -- a
 	 * pure hard cut at constant brightness.
 	 *
-	 * Login -> session: the session windows paint under the wallpaper, which is
-	 * raised over them; the login page draws on the wallpaper so it looks
-	 * unchanged while they paint.
+	 * Login -> session: the session windows are disabled, i.e. out of the
+	 * picture, while they paint; the login page is transparent and shows the
+	 * compositor wallpaper, so it looks exactly unchanged in the meantime.
 	 * Logout: the login page paints behind the wallpaper while the desktop stays
 	 * on screen. */
 	struct wl_event_source *transition_timer;
 	bool transition_pump_active;
-	bool session_covered;          /* wallpaper raised over session windows */
+	bool session_covered;          /* session windows out of the picture */
 	bool transition_started;       /* login -> session cover already set up */
+	struct timespec session_started_at;  /* when that session began painting */
 
 	struct wlr_seat *seat;
 	struct wlr_virtual_pointer_manager_v1 *virtual_pointer_mgr;
@@ -2655,10 +2666,25 @@ static void server_update_desktop_ready_marker(
 	struct polluxdesk_toplevel *dock = server_get_dock(server);
 	struct polluxdesk_toplevel *menu_bar = server_get_menu_bar(server);
 	/* The transition pump keeps the session's frame callbacks flowing while it
-	 * paints under the raised wallpaper, so all three can be required here even
-	 * though the login page covers them. */
+	 * paints out of the picture, so all three can be required here even though
+	 * the login page is what is on screen. */
 	bool desktop_ready = toplevel_painted(desktop) &&
 		toplevel_painted(dock) && toplevel_painted(menu_bar);
+	if (desktop_ready && server->session_started_at.tv_sec != 0) {
+		/* Hold the reveal until the shell's own startup has played out: the
+		 * dock's running-app dot, the settings icon moving into place and the
+		 * bar's own fade all happen in the first second. The login page is
+		 * unchanged while this waits, and the transition pump keeps the shell
+		 * painting, so the swap shows a settled desktop instead of these
+		 * finishing touches. */
+		struct timespec now;
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		double age = (double)(now.tv_sec - server->session_started_at.tv_sec) +
+			(double)(now.tv_nsec - server->session_started_at.tv_nsec) / 1e9;
+		if (age < POLLUXDESK_SESSION_SETTLE_SECONDS) {
+			desktop_ready = false;
+		}
+	}
 	if (desktop_ready) {
 		wlr_log(WLR_INFO, "desktop ready marker set");
 	}
@@ -3070,37 +3096,26 @@ static void set_resize_cursor(struct polluxdesk_server *server, uint32_t edges) 
 
 /* -- login <-> session transition pump ------------------------------------- */
 
-/* Raise (or drop) the wallpaper over the session windows. The login page is
- * above it and draws on the wallpaper, so a covered session looks exactly like
- * the login screen. */
+/* Take the session windows out of the picture while the login page is on
+ * screen: a new window maps on top of the scene tree, so without this the
+ * session's dock appears over the login page for a frame or more while it
+ * starts. Disabling the nodes is enough -- the frame pump below keeps the
+ * clients painting, and their committed buffers are what the reveal shows. */
 static void server_set_session_covered(struct polluxdesk_server *server,
 		bool covered) {
 	server->session_covered = covered;
-	struct polluxdesk_output *output;
-	wl_list_for_each(output, &server->outputs, link) {
-		if (output->background_tree == NULL) {
+	struct polluxdesk_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (toplevel->is_login_shell) {
 			continue;
 		}
-		if (covered) {
-			wlr_scene_node_raise_to_top(&output->background_tree->node);
-		} else {
-			wlr_scene_node_lower_to_bottom(&output->background_tree->node);
-		}
+		wlr_scene_node_set_enabled(&toplevel->scene_tree->node,
+			!covered && !toplevel->minimized);
 	}
 }
 
-/* While a transition is pending, keep the cover above the session windows and
- * the login page above the cover: new windows map on top of the scene tree. */
+/* Keep the login page above everything while a transition is pending. */
 static void server_transition_raise(struct polluxdesk_server *server) {
-	if (!server->session_covered) {
-		return;
-	}
-	struct polluxdesk_output *output;
-	wl_list_for_each(output, &server->outputs, link) {
-		if (output->background_tree != NULL) {
-			wlr_scene_node_raise_to_top(&output->background_tree->node);
-		}
-	}
 	struct polluxdesk_toplevel *login_shell = server_get_login_shell(server);
 	if (login_shell != NULL) {
 		wlr_scene_node_raise_to_top(&login_shell->scene_tree->node);
@@ -3108,9 +3123,9 @@ static void server_transition_raise(struct polluxdesk_server *server) {
 }
 
 /* Frame-callback pump for the transition. dui paints on wl_surface.frame
- * callbacks; a surface hidden behind the wallpaper (logout, boot) or under the
- * raised wallpaper (login) gets none, because wlroots only sends them for what
- * it renders. Ask the clients for frames directly so the hidden side paints its
+ * callbacks; a surface hidden behind the wallpaper (logout, boot) or taken out
+ * of the picture (login) gets none, because wlroots only sends them for what it
+ * renders. Ask the clients for frames directly so the hidden side paints its
  * real page while the user still sees the old, unchanged screen. */
 static int transition_timer_cb(void *data) {
 	struct polluxdesk_server *server = data;
@@ -3127,6 +3142,10 @@ static int transition_timer_cb(void *data) {
 		}
 	}
 	server_transition_raise(server);
+	/* The marker is only re-evaluated on a commit otherwise, and the shell
+	 * stops committing once its windows are painted -- the settle gate would
+	 * never be checked. */
+	server_update_desktop_ready_marker(server);
 	if (server->transition_pump_active) {
 		wl_event_source_timer_update(server->transition_timer, 8);
 	}
@@ -3143,14 +3162,15 @@ static void server_transition_pump(struct polluxdesk_server *server,
 }
 
 /* A desktop shell mapped while the login screen is up: the session that login
- * started is beginning to paint. Keep the login page exactly as it is and paint
- * the session windows under the raised wallpaper; when the login client goes
- * away the finished session is swapped in. */
+ * started is beginning to paint. Keep the login page exactly as it is and take
+ * the session windows out of the picture while the pump paints them; when the
+ * login client goes away the finished session is swapped in. */
 static void server_session_starting(struct polluxdesk_server *server) {
 	if (!server->login_shell_visible || server->transition_started) {
 		return;
 	}
 	server->transition_started = true;
+	clock_gettime(CLOCK_MONOTONIC, &server->session_started_at);
 	server_set_session_covered(server, true);
 	server_transition_raise(server);
 	server_transition_pump(server, true);
@@ -3175,8 +3195,11 @@ static void server_raise_shell_layers(struct polluxdesk_server *server) {
 		 * really has something on screen. */
 		/* The login page is up (boot, or logout) or has just been replaced by a
 		 * session (login). It is only ever swapped in once it has painted its
-		 * real page: dui's first frame is the bare window background. */
-		bool login_painted = toplevel_painted(login_shell);
+		 * real page and settled: dui's first frame is the bare window background
+		 * and the top bar follows the card. */
+		bool login_painted = toplevel_has_buffer(login_shell) &&
+			toplevel_first_buffer_age(login_shell) >
+				POLLUXDESK_LOGIN_SETTLE_SECONDS;
 		if (!server->login_shell_visible) {
 			if (login_painted) {
 				/* Swap the login page in over whatever is on screen: hide the
@@ -3396,10 +3419,14 @@ static void write_window_state(struct polluxdesk_server *server) {
 
 	struct polluxdesk_toplevel *toplevel;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
-		/* The desktop shell and the launchpad are not applications: they
-		 * must never collect a running indicator or a window thumbnail. */
+		/* The desktop shell, the launchpad and the login screen are not
+		 * applications: they must never collect a running indicator or a
+		 * window thumbnail. The login screen is listed while a session starts
+		 * under it, and the dock's icon for it vanishing right after the swap
+		 * is a visible reflow on the dock. */
 		if (toplevel->is_desktop || toplevel->is_dock ||
-			toplevel->is_menu_bar || toplevel->is_overlay) {
+			toplevel->is_menu_bar || toplevel->is_overlay ||
+			toplevel->is_login_shell) {
 			continue;
 		}
 		char app_id[256];
@@ -5550,6 +5577,19 @@ static void xdg_toplevel_set_title(struct wl_listener *listener, void *data) {
 static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
 	/* Called when the surface is mapped, or ready to display on-screen. */
 	struct polluxdesk_toplevel *toplevel = wl_container_of(listener, toplevel, map);
+
+	/* The session is starting under the login page: keep the new window out of
+	 * the picture until the swap (see server_set_session_covered). */
+	if (toplevel->server->session_covered && !toplevel->is_login_shell) {
+		wlr_scene_node_set_enabled(&toplevel->scene_tree->node, false);
+	}
+	/* The login page paints out of view until it has its real page, and a new
+	 * window maps on top of the scene tree: without this its bare first frame
+	 * shows over the desktop for a frame on logout. The transition pump keeps
+	 * asking it for frames while it is disabled. */
+	if (toplevel->is_login_shell && !toplevel->server->login_shell_visible) {
+		wlr_scene_node_set_enabled(&toplevel->scene_tree->node, false);
+	}
 
 	/* The dui shell is the desktop background: keep it at the bottom and never
 	 * focus it. New application windows open centered on the output. */
