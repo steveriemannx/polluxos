@@ -93,9 +93,10 @@ scripts/            fetch.sh, apply-patches.sh, build.sh, mkimage.sh, run-qemu.s
   (it also controls the caption-bar default). With it, dui's runtime default
   theme is `themes/polluxos` instead of `themes/freebsd` and the examples embed
   `themes/polluxos` too; a plain FreeBSD build keeps `themes/freebsd`. `make dui`
-  passes `-DDUI_OS_POLLUXOS=ON`, and the PolluxOS components additionally select
-  the theme explicitly (`userland/polluxdesk/common/PolluxTheme.h`, embedded
-  `themes/polluxos`).
+  and `make userland` both pass `-DDUI_OS_POLLUXOS=ON`, and an installed dui
+  package carries the macro to the applications that link it. The PolluxOS
+  components additionally select the theme explicitly
+  (`userland/polluxdesk/common/PolluxTheme.h`, embedded `themes/polluxos`).
 - login transitions: the compositor swaps login <-> session as a hard cut at
   constant brightness. The incoming side paints out of view (the session windows
   disabled, the login page lowered behind the wallpaper) while a

@@ -70,8 +70,12 @@ dui:
 	$(CMAKE) --install $(BUILD)/dui --prefix $(PREFIX)
 
 userland: dui wayst
+	# The desktop components are PolluxOS applications too: same platform target
+	# as the dui library above (PolluxOS defaults: system caption bar, polluxos
+	# theme, compositor-owned window shadows).
 	$(CMAKE) -S userland/polluxdesk -G "$(GENERATOR)" -B $(BUILD)/polluxdesk -DCMAKE_BUILD_TYPE=Release \
 	    -DCMAKE_PREFIX_PATH=$(PREFIX) -DDUI_ROOT=$(PREFIX) \
+	    -DDUI_OS_POLLUXOS=ON \
 	    -DDUI_ENABLE_WAYLAND=ON $(BACKEND)
 	$(CMAKE) --build $(BUILD)/polluxdesk -j$(JOBS)
 	$(CMAKE) --install $(BUILD)/polluxdesk --prefix $(PREFIX)
