@@ -61,15 +61,21 @@
 
 /* For brevity's sake, struct members are annotated where they are used. */
 /* The native macOS title bar is 32pt tall with 14pt traffic lights at x = 16 /
- * 39 / 62, but this desktop is a 1x (non-HiDPI) 1080p screen: matched at the
- * same pixel numbers it looks noticeably smaller than macOS. Draw the same
- * design 1.2x larger (1080/900, the macOS reference window height), which is
- * what keeps its screen proportion - 38px bar, 16px lights at 11 + i*28. */
+ * 39 / 62 (centers 15.75 / 38.5 / 61.5, 8.75pt inset, 22.75pt spacing), but this
+ * desktop is a 1x (non-HiDPI) 1080p screen: at the same pixel numbers it looks
+ * noticeably smaller than macOS. Draw the same design scaled by the title bar
+ * height ratio (38 / 32 = 1.1875) - 38px bar, 17px lights at 10 + i*27 - which
+ * keeps its screen proportion. dui's self-drawn caption bar uses exactly the
+ * same numbers (TrafficLights::Style::kPolluxOS), so both title bar kinds line
+ * up. */
 #define POLLUXDESK_TITLEBAR_HEIGHT 38
 #define POLLUXDESK_TITLE_TEXT_HEIGHT 16
 #define POLLUXDESK_TITLE_TEXT_SIDE_PADDING 22
 #define POLLUXDESK_TITLE_TEXT_LEFT_RESERVED 100
-#define POLLUXDESK_BUTTON_SIZE 16
+#define POLLUXDESK_BUTTON_SIZE 17
+/* Circle left edge and center-to-center distance (see the metrics comment). */
+#define POLLUXDESK_TITLEBAR_INSET 10
+#define POLLUXDESK_BUTTON_SPACING 27
 #define POLLUXDESK_WINDOW_RADIUS 14     /* rounded window corner radius */
 /* How long a session keeps painting under the login page before the swap: it
  * covers the shell's own startup animations (dock dot, settings icon, bar fade),
@@ -1283,21 +1289,24 @@ static struct wlr_buffer *titlebar_button_glyph_buffer_create(int button) {
 	}
 	const uint32_t black = 0xFF000000u;
 	uint32_t *pixels = buf->pixels;
-	/* The symbols were authored for a 16px button; scale them with the actual
-	 * size so the smaller macOS button keeps the same proportions. */
+	/* The symbols were authored on a 16px grid centred on 8,8; map them onto
+	 * the actual button so the glyphs stay centred at any size. */
 	const double s = (double)size / 16.0;
+	const double c = (double)size / 2.0;
+	#define GX(v) (((v) - 8.0) * s + c)
 	if (button == POLLUXDESK_BUTTON_CLOSE) {
-		cursor_draw_line(pixels, size, 5 * s, 5 * s, 10 * s, 10 * s, 2, black);
-		cursor_draw_line(pixels, size, 10 * s, 5 * s, 5 * s, 10 * s, 2, black);
+		cursor_draw_line(pixels, size, GX(5), GX(5), GX(10), GX(10), 2, black);
+		cursor_draw_line(pixels, size, GX(10), GX(5), GX(5), GX(10), 2, black);
 	} else if (button == POLLUXDESK_BUTTON_MINIMIZE) {
-		cursor_draw_line(pixels, size, 5 * s, 8 * s, 10 * s, 8 * s, 2, black);
+		cursor_draw_line(pixels, size, GX(5), GX(8), GX(10), GX(8), 2, black);
 	} else {
 		/* Two centered solid triangles, mirrored around the button center. */
 		cursor_fill_triangle_antialiased(pixels, size,
-			4.5 * s, 4.5 * s, 4.5 * s, 8.5 * s, 8.5 * s, 4.5 * s);
+			GX(4.5), GX(4.5), GX(4.5), GX(8.5), GX(8.5), GX(4.5));
 		cursor_fill_triangle_antialiased(pixels, size,
-			10.5 * s, 10.5 * s, 10.5 * s, 6.5 * s, 6.5 * s, 10.5 * s);
+			GX(10.5), GX(10.5), GX(10.5), GX(6.5), GX(6.5), GX(10.5));
 	}
+	#undef GX
 	wlr_buffer_init(&buf->base, &shadow_buffer_impl, size, size);
 	return &buf->base;
 }
@@ -2948,7 +2957,7 @@ static void arrange_toplevel(struct polluxdesk_toplevel *toplevel) {
 	if (show_titlebar) {
 		wlr_scene_rect_set_size(toplevel->titlebar, width, POLLUXDESK_TITLEBAR_HEIGHT);
 		for (int i = 0; i < 3; ++i) {
-			int button_x = 11 + i * 28;
+			int button_x = POLLUXDESK_TITLEBAR_INSET + i * POLLUXDESK_BUTTON_SPACING;
 			int button_y = chrome_y +
 				(POLLUXDESK_TITLEBAR_HEIGHT - POLLUXDESK_BUTTON_SIZE) / 2;
 			wlr_scene_node_set_position(&toplevel->titlebar_buttons[i]->node,
@@ -4521,10 +4530,11 @@ static bool titlebar_button_group_at(struct polluxdesk_toplevel *toplevel,
 		return false;
 	}
 	int chrome_y = toplevel->fullscreen ? POLLUXDESK_MENU_BAR_HEIGHT : 0;
-	double left = toplevel->scene_tree->node.x + 11;
+	double left = toplevel->scene_tree->node.x + POLLUXDESK_TITLEBAR_INSET;
 	double top = toplevel->scene_tree->node.y + chrome_y +
 		(POLLUXDESK_TITLEBAR_HEIGHT - POLLUXDESK_BUTTON_SIZE) / 2;
-	double right = left + 2 * 28 + POLLUXDESK_BUTTON_SIZE;
+	double right = left + 2 * POLLUXDESK_BUTTON_SPACING +
+		POLLUXDESK_BUTTON_SIZE;
 	double bottom = top + POLLUXDESK_BUTTON_SIZE;
 	return lx >= left && lx < right && ly >= top && ly < bottom;
 }
