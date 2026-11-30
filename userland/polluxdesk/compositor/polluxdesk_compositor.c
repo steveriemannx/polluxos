@@ -78,9 +78,12 @@
 #define POLLUXDESK_BUTTON_SPACING 27
 #define POLLUXDESK_WINDOW_RADIUS 14     /* rounded window corner radius */
 /* How long a session keeps painting under the login page before the swap: it
- * covers the shell's own startup animations (dock dot, settings icon, bar fade),
- * which would otherwise play out right after the login page goes away. */
-#define POLLUXDESK_SESSION_SETTLE_SECONDS 1.0
+ * covers the shell's own startup (its windows paint their finished content in
+ * the first frame under the transition pump; the settle is what catches the
+ * startup bit that follows) without holding an already-settled desktop under
+ * the login page -- the 1.0s this used to be was most of the pause after
+ * pressing Return. */
+#define POLLUXDESK_SESSION_SETTLE_SECONDS 0.15
 /* How long the login page paints out of view before it is swapped in on logout.
  * The launcher's first buffer is already its finished page, but the extra moment
  * lets it finish anything it does right after mapping (the clock label, focus
@@ -2704,15 +2707,21 @@ static void server_update_desktop_ready_marker(
 	/* The transition pump keeps the session's frame callbacks flowing while it
 	 * paints out of the picture, so all three can be required here even though
 	 * the login page is what is on screen. */
-	bool desktop_ready = toplevel_painted(desktop) &&
-		toplevel_painted(dock) && toplevel_painted(menu_bar);
+	/* The dock's frosted plate is drawn by the compositor, and it can only be
+	 * drawn once the shell has announced the dock area (carried in the dock
+	 * window title). Without that condition the swap could happen one frame
+	 * before the plate exists, so the icons appeared on the bare wallpaper for
+	 * a frame. */
+	bool dock_glass_ready = dock == NULL ||
+		(dock->dock_hit_box_valid && dock->dock_glass != NULL);
+	bool desktop_ready = toplevel_has_buffer(desktop) &&
+		toplevel_has_buffer(dock) && toplevel_has_buffer(menu_bar) &&
+		dock_glass_ready;
 	if (desktop_ready && server->session_started_at.tv_sec != 0) {
-		/* Hold the reveal until the shell's own startup has played out: the
-		 * dock's running-app dot, the settings icon moving into place and the
-		 * bar's own fade all happen in the first second. The login page is
-		 * unchanged while this waits, and the transition pump keeps the shell
-		 * painting, so the swap shows a settled desktop instead of these
-		 * finishing touches. */
+		/* Short settle after the shell windows painted and the dock plate
+		 * exists, so nothing is still moving in the same frame as the reveal.
+		 * The login page is unchanged while this waits, and the transition
+		 * pump keeps the shell painting. */
 		struct timespec now;
 		clock_gettime(CLOCK_MONOTONIC, &now);
 		double age = (double)(now.tv_sec - server->session_started_at.tv_sec) +

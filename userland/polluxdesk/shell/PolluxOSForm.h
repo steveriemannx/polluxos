@@ -49,6 +49,12 @@ public:
     /** Called after the window is created, for subclasses to do some initialization work */
     virtual void OnInitWindow() override;
 
+    /** Publishes the dock area on the first paint: the compositor draws the dock's
+     *  frosted plate from that title, and the login transition waits for it, so
+     *  waiting for the first 250 ms clock tick left the icons on bare wallpaper. */
+    virtual LRESULT OnPaintMsg(const ui::UiRect& rcPaint, const ui::NativeMsg& nativeMsg,
+                               bool& bHandled) override;
+
     /** A single native menu entry. `cmd == nullptr` + enabled == false means a
      *  disabled item; `separator` renders a hairline divider. */
     struct MenuItem

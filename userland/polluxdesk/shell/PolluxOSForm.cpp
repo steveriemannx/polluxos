@@ -641,10 +641,10 @@ void PolluxOSForm::LaunchApp(const char* cmdline)
         if (runtimeDir != nullptr && runtimeDir[0] != '\0') {
             const std::string marker =
                 std::string(runtimeDir) + "/polluxdesk-login-ready";
-            for (int i = 0; i < 60 && !loginReady; ++i) {
+            for (int i = 0; i < 300 && !loginReady; ++i) {
                 loginReady = access(marker.c_str(), F_OK) == 0;
                 if (!loginReady) {
-                    usleep(50 * 1000);
+                    usleep(10 * 1000);
                 }
             }
         } else {
@@ -1086,6 +1086,20 @@ void PolluxOSForm::PollSettings()
         // "auto" also depends on the local hour, which a zone change moves.
         m_uiDirty = true;
     }
+}
+
+LRESULT PolluxOSForm::OnPaintMsg(const ui::UiRect& rcPaint, const ui::NativeMsg& nativeMsg,
+                                 bool& bHandled)
+{
+    LRESULT lResult = BaseClass::OnPaintMsg(rcPaint, nativeMsg, bHandled);
+    // The dock area travels to the compositor in the window title; publishing it
+    // as soon as the first layout has run means the compositor's frosted plate is
+    // part of the dock's first visible frame. That plate is what the login
+    // transition's desktop-ready marker waits for.
+    if (m_dockOverlay && !m_dockHitAreaValid) {
+        UpdateDockHitArea();
+    }
+    return lResult;
 }
 
 void PolluxOSForm::RebuildUi()

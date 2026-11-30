@@ -823,8 +823,11 @@ void LauncherForm::LaunchSession()
     // shell's startup animations to finish, so the cap is several seconds: a
     // session that never reports ready is what it is a backstop for.
     if (index == 0) {
-        for (int i = 0; i < 60 && !DesktopReadyMarkerSeen(); ++i) {
-            usleep(50 * 1000);
+        // 10 ms polling: the compositor writes the marker as soon as the desktop
+        // has painted and settled, and the login page stays up until this window
+        // closes, so a coarse poll is extra pause after Return.
+        for (int i = 0; i < 300 && !DesktopReadyMarkerSeen(); ++i) {
+            usleep(10 * 1000);
         }
     }
     CloseWnd(ui::kWindowCloseNormal);
