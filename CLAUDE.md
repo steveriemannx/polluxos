@@ -102,8 +102,11 @@ scripts/            fetch.sh, apply-patches.sh, build.sh, mkimage.sh, run-qemu.s
   disabled, the login page lowered behind the wallpaper) while a
   frame-callback pump (`transition_timer` in the compositor) keeps dui painting;
   the launcher holds the login page until the desktop paint marker, which waits
-  for the shell's own startup animations to settle (`POLLUXDESK_SESSION_SETTLE_SECONDS`),
-  so only a finished surface is ever swapped in. Logout is a handshake: the shell
+  for each shell window's first painted frame (the pump keeps them painting while
+  hidden), for the compositor's dock plate to exist (the shell publishes the dock
+  area on its first paint) and for a short settle
+  (`POLLUXDESK_SESSION_SETTLE_SECONDS`, 150 ms), so only a finished surface is
+  ever swapped in; Return -> desktop is ~0.3-0.6 s on the 1080p panel. Logout is a handshake: the shell
   waits for the compositor's `polluxdesk-login-ready` marker (written when the
   login page is on screen) before closing its window, so the session is never
   taken down before the login page is up (a bare wallpaper gap or an overlap
