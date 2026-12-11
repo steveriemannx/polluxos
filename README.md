@@ -78,6 +78,7 @@ activity, Wi-Fi). It deliberately follows macOS:
 | `userland/dui/` | dui library (submodule, Wayland backend) | CMake |
 | `userland/polluxdesk/` | Desktop session: wlroots compositor, login screen (`polluxdesk_launcher`), dui shell, Spotlight, and apps | CMake |
 | `overlay/` | Files copied verbatim into the rootfs (session scripts, boot branding, autologin `ttys`/`gettytab`, user `.zprofile`, helper services) | — |
+| `docs/` | Hardware notes — `surface-pro-6.md` covers that tablet's Wi-Fi reality and the dd-to-SSD steps | — |
 | `scripts/` | fetch / apply-patches / build / mkimage / run-qemu / setup-build-host / enable-time-service / enable-power-service | — |
 
 ## Development loop
@@ -162,6 +163,27 @@ kernel (vt + efifb/drm) ──► /dev/dri KMS ──► mesa/EGL ──► dui 
 - The image is GPT (FAT EFI partition with loader.efi + UFS2 rootfs): dd it and
   boot. No installer yet — a minimal "pick a disk, gpart + dd" installer can be
   written later if needed.
+
+## Wi-Fi
+
+The image ships the full 802.11 userland (`wpa_supplicant`/`wpa_cli`,
+`ifconfig`'s 802.11 support, `/etc/rc.d/wpa_supplicant`) — `config/src.conf`
+must never set `WITHOUT_WIRELESS`, which would strip all of it and make any
+wireless card look like no card at all. `rc.d/pollux_wifi` runs after
+`devmatch(8)` (which loads the driver module from the device ID) and before
+`netif`, so the first wireless parent becomes `wlan0`; `ifconfig_wlan0="WPA
+SYNCDHCP"` then starts the supplicant (with the control socket the desktop
+needs) and DHCP. `etc/devd/pollux_wifi.conf` does the same for an adapter
+plugged in after boot.
+
+USB adapters whose drivers and firmware are in the base tree work out of the
+box: RTL8188EU/RTL8192EU/RTL8192CU (`urtwn`, `rtwn_usb`) and
+RTL8812AU/RTL8821AU (`rtwn_usb`). iwlwifi/rtw88/rtw89/mt76 cards need firmware
+from the `net/wifi-firmware-*` ports, which image assembly does not install yet.
+
+**Surface Pro 6:** the built-in Marvell AVASTAR 88W8897 has no FreeBSD driver
+at all, so no build option can bring it up; Wi-Fi there means a USB adapter.
+See [docs/surface-pro-6.md](docs/surface-pro-6.md).
 
 ## Updating FreeBSD upstream
 

@@ -2,18 +2,27 @@
 
 #include "PolluxSettings.h"
 
+#include <poll.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 
 namespace wifi {
 namespace {
 
 const char* kWpaCli = "/usr/sbin/wpa_cli";
+
+// How long a scan is given to report back.  A full sweep of 2.4 GHz plus
+// 5 GHz takes a couple of seconds; a daemon that never answers at all has to
+// be given up on rather than leave the window saying "正在扫描…" forever.
+const int kScanWaitMs = 8000;
 
 std::string Trim(const std::string& text)
 {
@@ -121,19 +130,26 @@ std::string Slice(const std::string& line, size_t from, size_t to)
     return Trim(line.substr(from, to - from));
 }
 
-/** RSN is WPA2, and WPA3 announces itself by name in the capabilities. */
+/** RSN is WPA2, and WPA3 announces itself by name in the capabilities.
+ *
+ *  Two listings feed this: net80211's (`list scan`), which prints "RSN" and
+ *  "EP" in its CAPS column, and wpa_supplicant's (`scan_results`), which
+ *  prints "[WPA2-PSK-CCMP][ESS]" and "[WEP]" in its flags column.  WPA2 has to
+ *  be looked for before WPA, or every WPA2 network would be called WPA. */
 std::string SecurityName(const std::string& caps)
 {
     if (caps.find("SAE") != std::string::npos) {
         return "WPA3";
     }
-    if (caps.find("RSN") != std::string::npos) {
+    if (caps.find("RSN") != std::string::npos ||
+        caps.find("WPA2") != std::string::npos) {
         return "WPA2";
     }
     if (caps.find("WPA") != std::string::npos) {
         return "WPA";
     }
-    if (caps.find("EP") != std::string::npos ||
+    if (caps.find("WEP") != std::string::npos ||
+        caps.find("EP") != std::string::npos ||
         caps.find("PRIVACY") != std::string::npos) {
         return "WEP";
     }
@@ -161,6 +177,271 @@ void SplitWhitespace(const std::string& text, std::vector<std::string>& out)
         }
         at = end;
     }
+}
+
+/** Keep one row per SSID, the one with the strongest signal.
+ *
+ *  The same name can be advertised by several access points (a mesh, or a
+ *  router with one radio per band), and the window has one line to give it.
+ */
+void AddNetwork(std::vector<Network>& out, const Network& network)
+{
+    for (Network& existing : out) {
+        if (existing.ssid == network.ssid) {
+            if (network.signalDbm > existing.signalDbm) {
+                existing = network;
+            }
+            return;
+        }
+    }
+    out.push_back(network);
+}
+
+/** The channel a scan result's frequency is on.
+ *
+ *  wpa_supplicant reports MHz, net80211 reports a channel number, and the
+ *  window shows the latter.  Each band counts from its own base: 2.4 GHz in
+ *  5 MHz steps from 2407 (channel 14 sits alone at 2484), 5 GHz from 5000,
+ *  and 6 GHz from 5950.
+ */
+int ChannelFromFrequency(int mhz)
+{
+    if (mhz == 2484) {
+        return 14;
+    }
+    if (mhz >= 2412 && mhz <= 2472) {
+        return (mhz - 2407) / 5;
+    }
+    if (mhz >= 5000 && mhz <= 5895) {
+        return (mhz - 5000) / 5;
+    }
+    if (mhz >= 5955 && mhz <= 7115) {
+        return (mhz - 5950) / 5;
+    }
+    return 0;
+}
+
+/** One row of `wpa_cli scan_results`.
+ *
+ *  The listing is tab-separated -- BSSID, frequency, signal, flags, SSID --
+ *  under a heading, and the SSID comes last precisely so it may contain
+ *  spaces.  Only the heading tells the rows apart from the rest of wpa_cli's
+ *  chatter, so the rows are read after it and stop at the next prompt.
+ *
+ *  Returns false when there is no heading at all, which is wpa_cli saying
+ *  something else (an error, or an interface with no control socket) rather
+ *  than "no networks in range".
+ */
+bool ParseWpaScanResults(const std::string& listing, std::vector<Network>& out)
+{
+    bool sawHeading = false;
+    size_t start = 0;
+    while (start < listing.size()) {
+        size_t end = listing.find('\n', start);
+        if (end == std::string::npos) {
+            end = listing.size();
+        }
+        const std::string line = listing.substr(start, end - start);
+        start = end + 1;
+
+        if (!sawHeading) {
+            if (line.find("bssid / frequency / signal level / flags / ssid") !=
+                std::string::npos) {
+                sawHeading = true;
+            }
+            continue;
+        }
+        // The listing ends where wpa_cli asks for the next command.
+        if (!line.empty() && line[0] == '>') {
+            break;
+        }
+
+        std::vector<std::string> fields;
+        size_t at = 0;
+        while (true) {
+            const size_t tab = line.find('\t', at);
+            if (tab == std::string::npos) {
+                fields.push_back(line.substr(at));
+                break;
+            }
+            fields.push_back(line.substr(at, tab - at));
+            at = tab + 1;
+        }
+        if (fields.size() < 5) {
+            continue;
+        }
+
+        Network network;
+        network.bssid = Trim(fields[0]);
+        if (network.bssid.empty()) {
+            continue;
+        }
+        network.channel = ChannelFromFrequency(std::atoi(fields[1].c_str()));
+        network.signalDbm = std::atoi(fields[2].c_str());
+        network.security = SecurityName(fields[3]);
+        network.secured = IsSecured(network.security);
+
+        // Only the first four tabs are separators; what follows is the name.
+        network.ssid = fields[4];
+        for (size_t i = 5; i < fields.size(); ++i) {
+            network.ssid += '\t';
+            network.ssid += fields[i];
+        }
+        if (network.ssid.empty()) {
+            continue;   // a hidden network has no name to show or join
+        }
+
+        AddNetwork(out, network);
+    }
+    return sawHeading;
+}
+
+/** Read a `ifconfig <iface> list scan` listing.
+ *
+ *  This is net80211's cache, not a scan: see Wifi::Scan().  It is the only
+ *  listing available on a machine whose wpa_supplicant has no control
+ *  interface, so it still has to be read correctly.
+ *
+ *  The listing is column-aligned under a header, and an SSID may contain
+ *  spaces, so the columns are located from the header once and sliced by
+ *  position rather than split on whitespace.
+ */
+void ParseIfconfigScan(const std::string& listing, std::vector<Network>& out)
+{
+    size_t start = 0;
+    ScanColumns columns;
+    while (start < listing.size()) {
+        size_t end = listing.find('\n', start);
+        if (end == std::string::npos) {
+            end = listing.size();
+        }
+        const std::string line = listing.substr(start, end - start);
+        start = end + 1;
+
+        if (line.find("SSID/MESH ID") != std::string::npos) {
+            columns = FindScanColumns(line);
+            continue;
+        }
+        if (!columns.valid || line.empty()) {
+            continue;
+        }
+
+        Network network;
+        network.ssid = Slice(line, columns.ssid, columns.bssid);
+        if (network.ssid.empty()) {
+            continue;   // a hidden network has no name to show or join
+        }
+
+        // Everything after the SSID column is whitespace-separated and none
+        // of it contains a space: bssid, channel, rate, signal:noise, the
+        // beacon interval, then the capability flags.  These are read as
+        // fields rather than by the header's columns because the columns do
+        // not actually line up -- the signal value sits two characters left
+        // of its heading, and slicing there produced "-96" for a signal of
+        // -50.
+        std::vector<std::string> fields;
+        SplitWhitespace(line.substr(columns.bssid), fields);
+        if (fields.size() < 5) {
+            continue;
+        }
+        network.bssid = fields[0];
+        network.channel = std::atoi(fields[1].c_str());
+        const size_t colon = fields[3].find(':');
+        network.signalDbm = std::atoi(fields[3].substr(0, colon).c_str());
+
+        std::string caps;
+        for (size_t i = 5; i < fields.size(); ++i) {
+            caps += fields[i];
+            caps += ' ';
+        }
+        network.security = SecurityName(caps);
+        network.secured = IsSecured(network.security);
+
+        AddNetwork(out, network);
+    }
+}
+
+/** Read from @p fd until @p done says the output is complete, or time is up.
+ *
+ *  wpa_cli reports the end of a scan as an asynchronous event, so reading
+ *  until end-of-file would either miss it (the file only ends at quit) or
+ *  hang when the daemon has nothing to say.  The deadline is what turns "the
+ *  scan never finished" into an answer the window can show.
+ */
+template <typename Done>
+bool ReadUntil(int fd, std::string& text, int timeoutMs, Done done)
+{
+    struct timespec began;
+    ::clock_gettime(CLOCK_MONOTONIC, &began);
+
+    char buffer[512];
+    while (true) {
+        struct timespec now;
+        ::clock_gettime(CLOCK_MONOTONIC, &now);
+        const long elapsed =
+            static_cast<long>(now.tv_sec - began.tv_sec) * 1000 +
+            (now.tv_nsec - began.tv_nsec) / 1000000;
+        const int remaining = timeoutMs - static_cast<int>(elapsed);
+        if (remaining <= 0) {
+            return done(text);
+        }
+
+        struct pollfd pfd;
+        pfd.fd = fd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        const int ready = ::poll(&pfd, 1, remaining);
+        if (ready < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return false;
+        }
+        if (ready == 0) {
+            return done(text);
+        }
+
+        const ssize_t count = ::read(fd, buffer, sizeof(buffer));
+        if (count <= 0) {
+            return done(text);
+        }
+        text.append(buffer, static_cast<size_t>(count));
+        if (done(text)) {
+            return true;
+        }
+    }
+}
+
+/** Write a whole command to the child without dying of SIGPIPE.
+ *
+ *  wpa_cli is short-lived: when it has stopped (or never started), the write
+ *  end of its pipe has no reader and `write` raises SIGPIPE, whose default
+ *  action would take the desktop down with it.  A failed write is just the
+ *  child saying it is gone; the read side then reports that.
+ */
+void WriteCommand(int fd, const std::string& command)
+{
+    struct sigaction ignore;
+    struct sigaction previous;
+    std::memset(&ignore, 0, sizeof(ignore));
+    ignore.sa_handler = SIG_IGN;
+    ::sigemptyset(&ignore.sa_mask);
+    ::sigaction(SIGPIPE, &ignore, &previous);
+
+    size_t written = 0;
+    while (written < command.size()) {
+        const ssize_t count =
+            ::write(fd, command.data() + written, command.size() - written);
+        if (count < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            break;
+        }
+        written += static_cast<size_t>(count);
+    }
+
+    ::sigaction(SIGPIPE, &previous, nullptr);
 }
 
 }  // namespace
@@ -317,9 +598,7 @@ bool Wifi::WpaCli(const std::string& command, std::string& response, std::string
 
     // The command goes in on standard input, so a password never shows up in
     // the process table the way it would as an argument.
-    const std::string script = command + "\nquit\n";
-    ssize_t written = ::write(toChild[1], script.data(), script.size());
-    (void)written;
+    WriteCommand(toChild[1], command + "\nquit\n");
     ::close(toChild[1]);
 
     char buffer[512];
@@ -339,6 +618,89 @@ bool Wifi::WpaCli(const std::string& command, std::string& response, std::string
     }
     if (response.empty()) {
         error = "wpa_supplicant 没有回应";
+        return false;
+    }
+    return true;
+}
+
+bool Wifi::TriggerScan(std::string& error)
+{
+    if (m_interface.empty()) {
+        error = "没有无线网卡";
+        return false;
+    }
+
+    int toChild[2] = { -1, -1 };
+    int fromChild[2] = { -1, -1 };
+    if (::pipe(toChild) != 0 || ::pipe(fromChild) != 0) {
+        error = "pipe() 失败";
+        return false;
+    }
+
+    const pid_t pid = ::fork();
+    if (pid < 0) {
+        ::close(toChild[0]); ::close(toChild[1]);
+        ::close(fromChild[0]); ::close(fromChild[1]);
+        error = "fork() 失败";
+        return false;
+    }
+    if (pid == 0) {
+        ::dup2(toChild[0], STDIN_FILENO);
+        ::dup2(fromChild[1], STDOUT_FILENO);
+        ::dup2(fromChild[1], STDERR_FILENO);
+        ::close(toChild[0]); ::close(toChild[1]);
+        ::close(fromChild[0]); ::close(fromChild[1]);
+        ::execl(kWpaCli, "wpa_cli", "-i", m_interface.c_str(),
+                static_cast<char*>(nullptr));
+        ::_exit(127);
+    }
+
+    ::close(toChild[0]);
+    ::close(fromChild[1]);
+
+    // The one wpa_cli session does both halves of the wait: it sends the
+    // request and then stays attached, so the daemon's asynchronous
+    // "scan finished" event lands here instead of being missed between two
+    // short-lived processes.
+    WriteCommand(toChild[1], "scan\n");
+
+    std::string response;
+    const bool answered = ReadUntil(fromChild[0], response, kScanWaitMs,
+        [](const std::string& text) {
+            if (text.find("CTRL-EVENT-SCAN-RESULTS") != std::string::npos) {
+                return true;
+            }
+            // A plain "FAIL" means the request was refused and no event is
+            // coming; "FAIL-BUSY" means a scan is already running, whose
+            // event is exactly what is being waited for.
+            size_t start = 0;
+            while (start < text.size()) {
+                size_t end = text.find('\n', start);
+                if (end == std::string::npos) {
+                    end = text.size();
+                }
+                if (Trim(text.substr(start, end - start)) == "FAIL") {
+                    return true;
+                }
+                start = end + 1;
+            }
+            return false;
+        });
+
+    WriteCommand(toChild[1], "quit\n");
+    ::close(toChild[1]);
+
+    char buffer[512];
+    ssize_t count = 0;
+    while ((count = ::read(fromChild[0], buffer, sizeof(buffer))) > 0) {
+    }
+    ::close(fromChild[0]);
+
+    int status = 0;
+    ::waitpid(pid, &status, 0);
+
+    if (!answered) {
+        error = "扫描超时";
         return false;
     }
     return true;
@@ -383,76 +745,41 @@ bool Wifi::Scan(std::vector<Network>& out, std::string& error)
         return false;
     }
 
-    const std::string listing =
-        pollux::Run(("ifconfig " + m_interface + " list scan").c_str());
-    if (listing.empty()) {
-        error = "扫描没有返回结果";
-        return false;
+    // Reading `ifconfig <iface> list scan` is not scanning.  That command
+    // prints net80211's cache, and filling the cache needs root: ifconfig's
+    // own source has the comment "only root can trigger a scan" next to the
+    // request it makes for `ifconfig <iface> scan`, and it swallows the
+    // refusal.  So the window, running as the desktop user, showed whatever
+    // the boot-time association left behind -- usually the one access point
+    // the machine is on, and nothing at all after a disconnect -- however
+    // often 重新扫描 was pressed.
+    //
+    // wpa_supplicant owns the radio and runs as root, so asking it is the way
+    // a plain user gets a real scan.  Its results are also the ones that
+    // matter, since it is what will do the joining.
+    bool listed = false;
+    if (HaveControlInterface()) {
+        std::string triggerError;
+        TriggerScan(triggerError);  // a timeout still leaves the cache to read
+        std::string listing, listError;
+        if (WpaCli("scan_results", listing, listError)) {
+            listed = ParseWpaScanResults(listing, out);
+        }
     }
 
-    size_t start = 0;
-    ScanColumns columns;
-    while (start < listing.size()) {
-        size_t end = listing.find('\n', start);
-        if (end == std::string::npos) {
-            end = listing.size();
-        }
-        const std::string line = listing.substr(start, end - start);
-        start = end + 1;
-
-        if (line.find("SSID/MESH ID") != std::string::npos) {
-            columns = FindScanColumns(line);
-            continue;
-        }
-        if (!columns.valid || line.empty()) {
-            continue;
+    if (!listed) {
+        // No usable control interface, or the daemon would not answer: fall
+        // back to net80211's cache.  It may be stale, but it is what this
+        // window always used to read, and on a machine that cannot be asked
+        // to scan it is still better than an empty list.
+        const std::string listing =
+            pollux::Run(("ifconfig " + m_interface + " list scan").c_str());
+        if (listing.empty()) {
+            error = "扫描没有返回结果";
+            return false;
         }
 
-        Network network;
-        network.ssid = Slice(line, columns.ssid, columns.bssid);
-        if (network.ssid.empty()) {
-            continue;   // a hidden network has no name to show or join
-        }
-
-        // Everything after the SSID column is whitespace-separated and none of
-        // it contains a space: bssid, channel, rate, signal:noise, the beacon
-        // interval, then the capability flags.  These are read as fields
-        // rather than by the header's columns because the columns do not
-        // actually line up -- the signal value sits two characters left of its
-        // heading, and slicing there produced "-96" for a signal of -50.
-        std::vector<std::string> fields;
-        SplitWhitespace(line.substr(columns.bssid), fields);
-        if (fields.size() < 5) {
-            continue;
-        }
-        network.bssid = fields[0];
-        network.channel = std::atoi(fields[1].c_str());
-        const size_t colon = fields[3].find(':');
-        network.signalDbm = std::atoi(fields[3].substr(0, colon).c_str());
-
-        std::string caps;
-        for (size_t i = 5; i < fields.size(); ++i) {
-            caps += fields[i];
-            caps += ' ';
-        }
-        network.security = SecurityName(caps);
-        network.secured = IsSecured(network.security);
-
-        // The same name can be advertised by several access points; keep the
-        // one with the strongest signal.
-        bool merged = false;
-        for (Network& existing : out) {
-            if (existing.ssid == network.ssid) {
-                if (network.signalDbm > existing.signalDbm) {
-                    existing = network;
-                }
-                merged = true;
-                break;
-            }
-        }
-        if (!merged) {
-            out.push_back(network);
-        }
+        ParseIfconfigScan(listing, out);
     }
 
     if (out.empty()) {

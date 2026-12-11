@@ -10,8 +10,17 @@
 # then starts wpa_supplicant -- using /etc/wpa_supplicant.conf, which ships a
 # ctrl_interface, so the desktop's Wi-Fi window can change networks without
 # root from the very first boot.
+#
+# REQUIRE: devmatch is not cosmetic.  GENERIC only compiles the old PCI
+# drivers in (ath, iwn, mwl, wpi); everything a USB stick or a modern card
+# needs (rtwn_usb, urtwn, run, iwlwifi, rtw88, rtw89, mt76) is a module that
+# devmatch(8) loads from the device ID while rc is still starting.  Without
+# the ordering, this script runs before the module exists, net.wlan.devices is
+# empty, no wlan0 is created and netif has nothing to configure -- the machine
+# boots without Wi-Fi even though the driver was fine all along.
 
 # PROVIDE: pollux_wifi
+# REQUIRE: devmatch
 # BEFORE: netif
 
 . /etc/rc.subr

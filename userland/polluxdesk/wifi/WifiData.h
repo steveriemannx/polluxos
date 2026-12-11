@@ -3,16 +3,21 @@
 
 // Wi-Fi readings and commands.
 //
-// Two programs do the work.  Scanning is `ifconfig <iface> list scan`, which a
-// plain user may run.  Everything that changes the configuration goes through
-// `wpa_cli`, the control program for the running wpa_supplicant -- which is
-// also why none of this needs root:
+// Everything that touches the radio goes through wpa_supplicant's control
+// interface, which is also why none of this needs root:
 //
 //     wpa_supplicant runs as root and owns the radio.  wpa_cli talks to it over
 //     a unix socket in /var/run/wpa_supplicant, and access to that socket is a
 //     matter of file permissions, not privilege.  So the app asks
-//     wpa_supplicant to join a network, and wpa_supplicant does the privileged
-//     part.  This is the same split NetworkManager and friends use.
+//     wpa_supplicant to scan or to join a network, and wpa_supplicant does the
+//     privileged part.  This is the same split NetworkManager and friends use.
+//
+// Scanning is part of that split for a reason: net80211's scan cache, which
+// `ifconfig <iface> list scan` prints, can only be refreshed by root.  A
+// window that reads it shows the access points the boot-time association left
+// behind, however often it is asked to rescan.  The window first reads
+// `ifconfig <iface>` for the cheap status poll, and falls back to the cache
+// only when there is no control interface to ask.
 //
 // The socket only exists if wpa_supplicant was started with a ctrl_interface
 // configured; the FreeBSD way of starting it from rc.conf does not do that by
@@ -76,9 +81,15 @@ public:
      *  in the group that owns it -- different problems, different fixes. */
     bool ControlSocketExists() const;
 
-    /** Access points in range, strongest first.  Reading a scan is allowed
-     *  without privilege; it takes a moment, so callers run it off the
-     *  refresh path that paints the window. */
+    /** Access points in range, strongest first.
+     *
+     *  When wpa_supplicant's control interface is available the scan is
+     *  requested through it and the results are read from the daemon -- that
+     *  is the only way a plain user can make the radio scan at all (net80211's
+     *  cache, which `ifconfig <iface> list scan` prints, is filled only by
+     *  root).  Without the control interface the cache is read instead, which
+     *  may be stale but is all that is on offer.  A scan takes a moment, so
+     *  callers run it off the refresh path that paints the window. */
     bool Scan(std::vector<Network>& out, std::string& error);
 
     /** Current connection, and the saved networks the scan turned up. */
@@ -125,6 +136,15 @@ private:
      *  the child's standard input rather than on its command line, so a
      *  password never appears in the process table. */
     bool WpaCli(const std::string& command, std::string& response, std::string& error);
+
+    /** Ask wpa_supplicant for a scan and wait for it to finish.
+     *
+     *  `ifconfig <iface> scan` cannot be used: only root may start a scan,
+     *  and ifconfig silently prints the cache on refusal.  The daemon runs as
+     *  root, so the request goes to it over the control interface.  Returns
+     *  false when the daemon never reported the scan as finished; its cached
+     *  results may still be worth reading then. */
+    bool TriggerScan(std::string& error);
 
     /** The wpa_supplicant network id for an SSID, or -1. */
     int FindNetwork(const std::string& ssid);

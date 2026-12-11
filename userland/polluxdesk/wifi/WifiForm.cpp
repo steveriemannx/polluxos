@@ -995,18 +995,34 @@ void WifiForm::ShowStatus()
         m_pStatusDetail->SetText(detail);
     }
     if (m_pStatusWarning != nullptr) {
-        m_pStatusWarning->SetText(m_status.haveControl
-                                      ? ""
-                                      : (m_status.controlDenied
-                                             ? "只读：当前用户无权使用 wpa_supplicant 控制接口"
-                                             : "只读：未启用 wpa_supplicant 控制接口"));
-        // Say exactly what to run, rather than pointing at a document that is
-        // not there.  The status is re-read every few seconds, so running the
-        // command makes the window come alive on its own -- no restart, and no
-        // need to know that it was waiting.
-        if (m_pSetupLabel != nullptr) {
-            m_pSetupLabel->SetText(m_status.haveControl ? ""
-                                                         : SetupHint());
+        if (m_wifi.Interface().empty()) {
+            // No wlan(4) at all.  This is not a wpa_supplicant permission
+            // problem, so the read-only warnings and the setup command would
+            // both be advice for a machine that has a radio -- telling the
+            // user to run a script that starts a daemon on an interface that
+            // does not exist.  The common cause is a chip FreeBSD has no
+            // driver for (the Surface Pro 6's Marvell 88W8897 is one), and
+            // the remedy that works there is a USB adapter.
+            m_pStatusWarning->SetText("未检测到受支持的无线设备");
+            if (m_pSetupLabel != nullptr) {
+                m_pSetupLabel->SetText(
+                    "内置无线网卡可能没有 FreeBSD 驱动，可外接 USB 无线网卡");
+            }
+        } else {
+            m_pStatusWarning->SetText(
+                m_status.haveControl
+                    ? ""
+                    : (m_status.controlDenied
+                           ? "只读：当前用户无权使用 wpa_supplicant 控制接口"
+                           : "只读：未启用 wpa_supplicant 控制接口"));
+            // Say exactly what to run, rather than pointing at a document that
+            // is not there.  The status is re-read every few seconds, so
+            // running the command makes the window come alive on its own -- no
+            // restart, and no need to know that it was waiting.
+            if (m_pSetupLabel != nullptr) {
+                m_pSetupLabel->SetText(m_status.haveControl ? ""
+                                                            : SetupHint());
+            }
         }
     }
 }

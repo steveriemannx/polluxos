@@ -9,6 +9,13 @@
 # not configure that socket, so out of the box nothing but root can change the
 # wireless configuration and the Wi-Fi window would be read-only.
 #
+# Scanning needs the socket too, which is easy to miss: only root may start a
+# scan, and `ifconfig wlan0 list scan` merely prints net80211's cache (its own
+# source says so and swallows the EPERM).  Without this setup the window can
+# only show the access point the boot-time association left in the cache --
+# other networks never appear, however often 重新扫描 is pressed.  With it, the
+# request goes to the daemon, which is root, and the refresh is real.
+#
 # This appends two settings to /etc/wpa_supplicant.conf and reloads the daemon.
 # Run it once, as root:
 #

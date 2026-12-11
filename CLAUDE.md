@@ -78,6 +78,7 @@ overlay/            files copied verbatim into the rootfs (session scripts,
                     pollux-timed/pollux-powerd, wpa_supplicant.conf)
 scripts/            fetch.sh, apply-patches.sh, build.sh, mkimage.sh, run-qemu.sh,
                     enable-time-service.sh, enable-power-service.sh
+docs/               hardware notes: surface-pro-6.md (Wi-Fi, dd to the SSD)
 ```
 
 ## Current status / TODO
@@ -189,6 +190,24 @@ scripts/            fetch.sh, apply-patches.sh, build.sh, mkimage.sh, run-qemu.s
   (`POLLUX_SPACE_MAX_NODES` lowers the cap for tests); the walk still totals
   everything. `POLLUX_SPACE_TRACE=1` prints the tick trace and each column
   open/collapse with its build time
+- wifi: the 802.11 userland is part of the product — `config/src.conf` must keep
+  `MK_WIRELESS` on. `WITHOUT_WIRELESS=yes` removes `wpa_supplicant`/`wpa_cli`,
+  ifconfig's 802.11 support (`ifieee80211.c`) and `/etc/rc.d/wpa_supplicant`,
+  after which every wireless card reads as "no wireless NIC" in the desktop
+  (the window only looks for `wlan*` interfaces). Boot order matters too:
+  `overlay/etc/rc.d/pollux_wifi` is `REQUIRE: devmatch` + `BEFORE: netif`,
+  because the modern drivers (rtwn_usb, urtwn, iwlwifi, rtw88/rtw89, mt76) are
+  modules that devmatch loads while rc is still starting — run before devmatch
+  and `net.wlan.devices` is empty, so no `wlan0` is ever created.
+  `overlay/etc/devd/pollux_wifi.conf` plus `/usr/local/sbin/pollux-wifi-hotplug`
+  do the same for an adapter plugged in after boot (devd starts after netif).
+  Surface Pro 6: the built-in Marvell AVASTAR 88W8897 has **no** FreeBSD driver
+  (`mwifiex` was never ported; base only has `mwl(4)` for the older 88W8363), so
+  no build option can bring it up — Wi-Fi on that machine means a USB adapter.
+  See `docs/surface-pro-6.md`. USB chips with drivers and firmware in the base
+  tree: RTL8188EU/RTL8192EU/RTL8192CU (`urtwn`/`rtwn_usb`),
+  RTL8812AU/RTL8821AU (`rtwn_usb`); iwlwifi/rtw88/rtw89/mt76 need the
+  `net/wifi-firmware-*` packages, which image assembly does not install yet.
 - build chain gaps (as of this commit): `make userland` builds only the
   `userland/polluxdesk` cmake tree, and that tree has no `install()` rules, so
   `cmake --install` puts no desktop binaries in `build/prefix`; the compositor
