@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -20,16 +21,15 @@ namespace {
 
 const U8String kTransparent = "#00000000";
 
-const int kSidebarWidth = 208;
-const int kRowHeight    = 34;
-const int kHeaderHeight = 32;
-const int kSizeW        = 108;
-const int kShareW       = 190;
-const int kDateW        = 150;
-const int kBarW         = 110;
+const int kSidebarWidth   = 200;
+const int kColumnWidth    = 316;
+const int kColumnHeader   = 32;
+const int kRowHeight      = 34;
+const int kSizeW          = 78;
+const int kBarW           = 48;
 
-// The walk is polled faster than the settings file: the table is filled in
-// this tick, so a slower one would make a fast scan arrive in one lump.
+// The walk is polled faster than the settings file: the first column is filled
+// in this tick, so a slower one would make a fast scan arrive in one lump.
 const int kScanTickMs   = 120;
 
 // One sweep of the "still reading" strip, in radians-per-tick: 2.5 seconds.
@@ -86,6 +86,12 @@ std::string ElideHead(const std::string& path, size_t bytes)
     const size_t slash = path.find('/', cut);
     if (slash != std::string::npos && slash + 1 < path.size()) {
         cut = slash + 1;
+    }
+    // Never start the tail in the middle of a UTF-8 sequence: the path can
+    // hold Chinese file names, and a split code point renders as garbage.
+    while (cut < path.size() &&
+           (static_cast<unsigned char>(path[cut]) & 0xC0) == 0x80) {
+        ++cut;
     }
     return "…" + path.substr(cut);
 }
@@ -165,8 +171,8 @@ U8String SpaceForm::GetSkinFile()
 void SpaceForm::GetCreateWindowAttributes(ui::WindowCreateAttributes& attrs)
 {
     attrs.m_bInitSizeDefined = true;
-    attrs.m_szInitSize.cx = 1040;
-    attrs.m_szInitSize.cy = 680;
+    attrs.m_szInitSize.cx = 1120;
+    attrs.m_szInitSize.cy = 720;
     attrs.m_bShadowAttached = false;
     attrs.m_bShadowAttachedDefined = true;
     attrs.m_bIsLayeredWindow = true;
@@ -189,43 +195,63 @@ void SpaceForm::OnInitWindow()
     ApplyAppearance();
 
     if (!m_startPath.empty()) {
-        m_path = space::NormalizePath(std::string(m_startPath.c_str()));
+        m_rootPath = space::NormalizePath(std::string(m_startPath.c_str()));
     } else if (const char* home = std::getenv("HOME");
                home != nullptr && home[0] != '\0') {
-        m_path = space::NormalizePath(home);
+        m_rootPath = space::NormalizePath(home);
     } else {
-        m_path = "/";
+        m_rootPath = "/";
     }
     RefreshPlaces();
 
     BuildUi();
     BaseClass::OnInitWindow();
+    ConfigureColumnsScroll();
 
-    // The scrollbars: the theme's bar starts hidden and only comes back when it
-    // is not auto-hiding, so the range change can show it.
-    for (ui::VScrollBox* box : { m_pSidebarScroll, m_pTable }) {
-        if (box != nullptr) {
-            ui::ScrollBar* bar = box->GetVScrollBar();
-            if (bar != nullptr) {
-                bar->SetClass("vscrollbar");
-                bar->SetAutoHideScroll(false);
-            }
-        }
-    }
-
-    StartScan(m_path);
+    StartScan(m_rootPath);
 
     // Rows added before the first layout pass have no rectangle yet, so their
     // scroll range is still zero.  One deferred pass, once the window has been
     // laid out, is what shows the bars for the opening inventory.
     ui::GlobalManager::Instance().Timer().AddTimer(GetWeakFlag(), [this]() {
         SyncScrollRange(m_pSidebarScroll);
-        SyncScrollRange(m_pTable);
+        for (ColumnWidgets& widgets : m_columnWidgets) {
+            SyncScrollRange(widgets.list);
+        }
     }, 200, 1);
 
     constexpr int32_t kRepeatForSession = 0x7FFFFFFF;
     m_timerId = ui::GlobalManager::Instance().Timer().AddTimer(
         GetWeakFlag(), [this]() { OnTick(); }, 1000, kRepeatForSession);
+}
+
+LRESULT SpaceForm::OnKeyDownMsg(ui::VirtualKeyCode vkCode, uint32_t modifierKey,
+                                const ui::NativeMsg& nativeMsg, bool& bHandled)
+{
+    const LRESULT result =
+        BaseClass::OnKeyDownMsg(vkCode, modifierKey, nativeMsg, bHandled);
+    switch (vkCode) {
+        case ui::kVK_DOWN:
+            MoveSelection(1);
+            bHandled = true;
+            break;
+        case ui::kVK_UP:
+            MoveSelection(-1);
+            bHandled = true;
+            break;
+        case ui::kVK_RIGHT:
+        case ui::kVK_RETURN:
+            ActivateSelection();
+            bHandled = true;
+            break;
+        case ui::kVK_LEFT:
+            GoUp();
+            bHandled = true;
+            break;
+        default:
+            break;
+    }
+    return result;
 }
 
 void SpaceForm::OnTick()
@@ -247,30 +273,18 @@ void SpaceForm::OnTick()
 void SpaceForm::RebuildUi()
 {
     ApplyAppearance();
-    BuildUi();
-
-    for (ui::VScrollBox* box : { m_pSidebarScroll, m_pTable }) {
-        if (box != nullptr) {
-            ui::ScrollBar* bar = box->GetVScrollBar();
-            if (bar != nullptr) {
-                bar->SetClass("vscrollbar");
-                bar->SetAutoHideScroll(false);
-            }
-        }
-    }
-
     RefreshPlaces();
-    ReloadSidebar();
-    UpdatePathRow();
-    RebuildTable();
-    UpdateStats();
-    UpdateLive();
-    UpdateStatus();
+    BuildUi();
+    ConfigureColumnsScroll();
+    RebuildColumns();
+    UpdateAll();
     InvalidateAll();
 
     ui::GlobalManager::Instance().Timer().AddTimer(GetWeakFlag(), [this]() {
         SyncScrollRange(m_pSidebarScroll);
-        SyncScrollRange(m_pTable);
+        for (ColumnWidgets& widgets : m_columnWidgets) {
+            SyncScrollRange(widgets.list);
+        }
     }, 200, 1);
 }
 
@@ -373,6 +387,37 @@ void SpaceForm::PrepareScrollBox(ui::VScrollBox* box)
     box->SetBorderColor(kTransparent);
 }
 
+void SpaceForm::ConfigureColumnsScroll()
+{
+    for (ui::VScrollBox* box : { m_pSidebarScroll }) {
+        if (box == nullptr) {
+            continue;
+        }
+        ui::ScrollBar* bar = box->GetVScrollBar();
+        if (bar != nullptr) {
+            bar->SetClass("vscrollbar");
+            bar->SetAutoHideScroll(false);
+        }
+    }
+    if (m_pColumns != nullptr) {
+        ui::ScrollBar* bar = m_pColumns->GetHScrollBar();
+        if (bar != nullptr) {
+            bar->SetClass("hscrollbar");
+            bar->SetAutoHideScroll(false);
+        }
+    }
+    for (ColumnWidgets& widgets : m_columnWidgets) {
+        if (widgets.list == nullptr) {
+            continue;
+        }
+        ui::ScrollBar* bar = widgets.list->GetVScrollBar();
+        if (bar != nullptr) {
+            bar->SetClass("vscrollbar");
+            bar->SetAutoHideScroll(false);
+        }
+    }
+}
+
 void SpaceForm::ShellQuote(U8String& arg)
 {
     U8String quoted = "'";
@@ -449,7 +494,7 @@ ui::Button* SpaceForm::MakeToolButton(const U8String& text,
 ui::HBox* SpaceForm::MakeIconCell(bool isDir, int size, int rowHeight)
 {
     ui::HBox* pCell = new ui::HBox(this);
-    pCell->SetAttribute("width", "30");
+    pCell->SetAttribute("width", "24");
     pCell->SetAttribute("height", Num(rowHeight));
     pCell->SetAttribute("child_align", "hcenter");
     pCell->SetMouseEnabled(false);
@@ -517,20 +562,20 @@ ui::VBox* SpaceForm::MakeFileGlyph(int size)
 void SpaceForm::BuildUi()
 {
     // Every pointer into the old tree dies with it.
-    m_pHeader = nullptr;
     m_pSidebar = nullptr;
     m_pSidebarScroll = nullptr;
     m_pContent = nullptr;
+    m_pColumns = nullptr;
     m_pPathLabel = nullptr;
     m_pUpButton = nullptr;
     m_pStatsLabel = nullptr;
     m_pLiveName = nullptr;
     m_pLiveDetail = nullptr;
     m_pLiveStrip = nullptr;
-    m_pTable = nullptr;
     m_pStatusLabel = nullptr;
     m_pMessageLabel = nullptr;
     m_placeRows.clear();
+    m_columnWidgets.clear();
 
     ui::VBox* pRoot = new ui::VBox(this);
     pRoot->SetAttribute("width", "stretch");
@@ -561,12 +606,11 @@ void SpaceForm::BuildHeader(ui::VBox* pRoot)
     pHeader->SetAttribute("padding", "16,0,16,0");
     pHeader->SetAttribute("child_align", "vcenter");
     pHeader->SetBkColor(m_pal.headerBg);
-    m_pHeader = pHeader;
 
     MakeLabel(pHeader, "文件扫描", "system_bold_20", m_pal.textStrong,
               "left,vcenter", "auto", "stretch");
 
-    MakeLabel(pHeader, "找出是什么占满了这个文件夹", "system_12",
+    MakeLabel(pHeader, "一次扫描 · 从左到右逐级展开", "system_12",
               m_pal.textHint, "left,vcenter", "auto", "stretch",
               "12,0,0,0");
 
@@ -627,7 +671,7 @@ void SpaceForm::BuildContent(ui::HBox* pParent)
 
     BuildPathCard(pContent);
     BuildLiveCard(pContent);
-    BuildTableCard(pContent);
+    BuildColumnsCard(pContent);
 
     pParent->AddItem(pContent);
 }
@@ -669,7 +713,7 @@ void SpaceForm::BuildPathCard(ui::VBox* pParent)
                                m_pal.secondaryBgDisabled);
     m_pUpButton->SetStateTextColor(ui::kControlStateDisabled, m_pal.textHint);
     SetRadius(m_pUpButton, 7, true);
-    m_pUpButton->SetToolTipText("上一级文件夹");
+    m_pUpButton->SetToolTipText("收起一级；在最左列时扫描上一级文件夹");
     m_pUpButton->AttachClick([this](const ui::EventArgs&) {
         GoUp();
         return true;
@@ -682,7 +726,7 @@ void SpaceForm::BuildPathCard(ui::VBox* pParent)
     m_pPathLabel->SetToolTipText("/");
 
     ui::Button* pRescan = MakeToolButton("重新扫描",
-                                         "重新计算此文件夹下每一项占用的空间");
+                                         "重新读取此文件夹并重建所有层级");
     pRescan->AttachClick([this](const ui::EventArgs&) {
         Rescan();
         return true;
@@ -718,9 +762,9 @@ void SpaceForm::BuildLiveCard(ui::VBox* pParent)
     pDot->SetMouseEnabled(false);
     pCard->AddItem(pDot);
 
-    // "正在读取 <name>": the child whose subtree is being walked.  This is the
-    // line that makes a long scan legible -- its size climbs while the table
-    // gains a row only when that child is done.
+    // During a walk: the child whose subtree is being read, its size climbing.
+    // After it: what the selected row is, so the columns are not the only place
+    // where a number can be read.
     m_pLiveName = MakeLabel(pCard, "正在扫描…", "system_12", m_pal.textBody,
                             "left,vcenter", "stretch", "stretch");
 
@@ -737,7 +781,7 @@ void SpaceForm::BuildLiveCard(ui::VBox* pParent)
     pCard->AddItem(m_pLiveStrip);
 }
 
-void SpaceForm::BuildTableCard(ui::VBox* pParent)
+void SpaceForm::BuildColumnsCard(ui::VBox* pParent)
 {
     ui::VBox* pCard = new ui::VBox(this);
     pCard->SetAttribute("width", "stretch");
@@ -748,45 +792,16 @@ void SpaceForm::BuildTableCard(ui::VBox* pParent)
     SetRadius(pCard, 12, false);
     pParent->AddItem(pCard);
 
-    ui::HBox* pHeader = new ui::HBox(this);
-    pHeader->SetAttribute("width", "stretch");
-    pHeader->SetAttribute("height", Num(kHeaderHeight));
-    pHeader->SetAttribute("padding", "12,0,12,0");
-    pHeader->SetAttribute("child_align", "vcenter");
-    pHeader->SetBkColor(m_pal.headerBg);
-    pCard->AddItem(pHeader);
-
-    auto addColumn = [this, pHeader](const char* text, int width,
-                                     const char* align,
-                                     const char* margin = "") {
-        MakeLabel(pHeader, text, "system_12", m_pal.textHint, align,
-                  width == 0 ? U8String("stretch") : Num(width),
-                  "stretch", margin);
-    };
-    addColumn("名称", 0, "left,vcenter");
-    addColumn("大小", kSizeW, "right,vcenter", "0,0,12,0");
-    addColumn("占比", kShareW, "left,vcenter");
-    addColumn("修改日期", kDateW, "right,vcenter");
-
-    ui::Control* pHairline = new ui::Control(this);
-    pHairline->SetAttribute("height", "1");
-    pHairline->SetAttribute("width", "stretch");
-    pHairline->SetBkColor(m_pal.hairline);
-    pHairline->SetMouseEnabled(false);
-    pCard->AddItem(pHairline);
-
-    m_pTable = new ui::VScrollBox(this);
-    m_pTable->SetAttribute("width", "stretch");
-    m_pTable->SetAttribute("height", "stretch");
-    PrepareScrollBox(m_pTable);
-    pCard->AddItem(m_pTable);
-
-    ui::Control* pBottomLine = new ui::Control(this);
-    pBottomLine->SetAttribute("height", "1");
-    pBottomLine->SetAttribute("width", "stretch");
-    pBottomLine->SetBkColor(m_pal.hairline);
-    pBottomLine->SetMouseEnabled(false);
-    pCard->AddItem(pBottomLine);
+    // One horizontal strip of columns.  Each column scrolls its own list; the
+    // strip scrolls sideways when more levels are open than fit.
+    m_pColumns = new ui::HScrollBox(this);
+    m_pColumns->SetAttribute("width", "stretch");
+    m_pColumns->SetAttribute("height", "stretch");
+    m_pColumns->EnableScrollBar(false, true);
+    m_pColumns->SetHorScrollUnitPixels(120, true);
+    m_pColumns->SetBkColor(kTransparent);
+    m_pColumns->SetBorderColor(kTransparent);
+    pCard->AddItem(m_pColumns);
 }
 
 void SpaceForm::BuildStatusBar(ui::VBox* pRoot)
@@ -810,7 +825,400 @@ void SpaceForm::BuildStatusBar(ui::VBox* pRoot)
                                "left,vcenter", "stretch", "stretch");
 
     m_pMessageLabel = MakeLabel(pStatus, "", "system_12", m_pal.textHint,
-                                "right,vcenter", "460", "stretch");
+                                "right,vcenter", "420", "stretch");
+}
+
+// ---------------------------------------------------------------------------
+// Columns
+// ---------------------------------------------------------------------------
+void SpaceForm::RebuildColumns()
+{
+    if (m_pColumns == nullptr) {
+        return;
+    }
+    m_pColumns->RemoveAllItems();
+    m_columnWidgets.clear();
+
+    for (size_t i = 0; i < m_columns.size(); ++i) {
+        AddColumnWidget(i);
+    }
+
+    const size_t last = m_columns.empty() ? 0 : m_columns.size() - 1;
+    ScrollColumnIntoView(last);
+    ui::GlobalManager::Instance().Timer().AddTimer(GetWeakFlag(), [this]() {
+        for (ColumnWidgets& widgets : m_columnWidgets) {
+            SyncScrollRange(widgets.list);
+        }
+    }, 30, 1);
+}
+
+void SpaceForm::AddColumnWidget(size_t index)
+{
+    if (m_pColumns == nullptr || index >= m_columns.size()) {
+        return;
+    }
+    const Column& column = m_columns[index];
+
+    ColumnWidgets widgets;
+    if (index > 0) {
+        widgets.separator = new ui::Control(this);
+        widgets.separator->SetAttribute("width", "1");
+        widgets.separator->SetAttribute("height", "stretch");
+        widgets.separator->SetBkColor(m_pal.hairline);
+        widgets.separator->SetMouseEnabled(false);
+        m_pColumns->AddItem(widgets.separator);
+    }
+
+    widgets.box = new ui::VBox(this);
+    widgets.box->SetAttribute("width", Num(kColumnWidth));
+    widgets.box->SetAttribute("height", "stretch");
+    // Adjacent columns alternate by half a shade; the 1 px separator does the
+    // rest of the work.
+    widgets.box->SetBkColor(index % 2 == 0 ? m_pal.cardBg : m_pal.sidebarBg);
+
+    ui::HBox* pHeader = new ui::HBox(this);
+    pHeader->SetAttribute("width", "stretch");
+    pHeader->SetAttribute("height", Num(kColumnHeader));
+    pHeader->SetAttribute("padding", "12,0,8,0");
+    pHeader->SetAttribute("child_align", "vcenter");
+    pHeader->SetBkColor(m_pal.headerBg);
+    widgets.box->AddItem(pHeader);
+
+    ui::Label* pTitle = MakeLabel(pHeader, U8String(column.title.c_str()),
+                                  "system_bold_12", m_pal.textStrong,
+                                  "left,vcenter", "stretch", "stretch");
+    pTitle->SetToolTipText(column.path);
+
+    const std::string total =
+        column.sharesKnown ? pollux::FormatSize(column.total) : std::string();
+    widgets.total = MakeLabel(pHeader, U8String(total.c_str()), "system_12",
+                              m_pal.textHint, "right,vcenter", "auto",
+                              "stretch", "8,0,0,0");
+
+    ui::Control* pHairline = new ui::Control(this);
+    pHairline->SetAttribute("height", "1");
+    pHairline->SetAttribute("width", "stretch");
+    pHairline->SetBkColor(m_pal.hairline);
+    pHairline->SetMouseEnabled(false);
+    widgets.box->AddItem(pHairline);
+
+    widgets.list = new ui::VScrollBox(this);
+    widgets.list->SetAttribute("width", "stretch");
+    widgets.list->SetAttribute("height", "stretch");
+    PrepareScrollBox(widgets.list);
+    if (ui::ScrollBar* bar = widgets.list->GetVScrollBar(); bar != nullptr) {
+        bar->SetClass("vscrollbar");
+        bar->SetAutoHideScroll(false);
+    }
+    widgets.box->AddItem(widgets.list);
+
+    m_pColumns->AddItem(widgets.box);
+    m_columnWidgets.push_back(std::move(widgets));
+    BuildColumnRows(m_columnWidgets.size() - 1);
+}
+
+void SpaceForm::RemoveColumnWidgetsFrom(size_t count)
+{
+    if (m_pColumns == nullptr) {
+        m_columnWidgets.clear();
+        return;
+    }
+    const size_t from = (std::min)(count, m_columnWidgets.size());
+    for (size_t i = m_columnWidgets.size(); i > from; --i) {
+        ColumnWidgets& widgets = m_columnWidgets[i - 1];
+        // RemoveItem deletes the control; the box goes before its separator so
+        // the strip never re-lays-out an orphan separator.
+        if (widgets.box != nullptr) {
+            m_pColumns->RemoveItem(widgets.box);
+            widgets.box = nullptr;
+            widgets.list = nullptr;
+        }
+        if (widgets.separator != nullptr) {
+            m_pColumns->RemoveItem(widgets.separator);
+            widgets.separator = nullptr;
+        }
+    }
+    m_columnWidgets.resize(from);
+}
+
+void SpaceForm::BuildColumnRows(size_t index)
+{
+    if (index >= m_columns.size() || index >= m_columnWidgets.size()) {
+        return;
+    }
+    ColumnWidgets& widgets = m_columnWidgets[index];
+    if (widgets.list == nullptr) {
+        return;
+    }
+    Column& column = m_columns[index];
+
+    widgets.list->RemoveAllItems();
+    widgets.rows.clear();
+    if (column.selected >= static_cast<int>(column.rows.size())) {
+        column.selected = -1;
+    }
+
+    for (size_t row = 0; row < column.rows.size(); ++row) {
+        AppendRowWidget(index, row);
+    }
+    if (column.rows.empty()) {
+        AddColumnMessage(index, EmptyColumnText(index));
+    }
+
+    if (index == 0) {
+        if (m_truncated) {
+            AddColumnNote(index, "仅列出最大的 " +
+                                    Num(static_cast<long long>(
+                                            space::MaxRows())) + " 项");
+        }
+        if (m_detailsTruncated) {
+            AddColumnNote(index, "部分文件夹的深层结构未记录");
+        }
+    } else if (column.folder &&
+               column.node < static_cast<uint32_t>(column.folder->Count())) {
+        const space::Entry& folder = column.folder->At(column.node);
+        if (folder.truncated) {
+            AddColumnNote(index, "仅列出最大的 " +
+                                    Num(static_cast<long long>(
+                                            space::MaxRows())) + " 项");
+        }
+        if (column.folder->Truncated()) {
+            AddColumnNote(index, "目录结构超出记录上限，更深层级未保存");
+        }
+    }
+
+    UpdateRowSelection(index);
+    SyncScrollRange(widgets.list);
+}
+
+void SpaceForm::AppendRowWidget(size_t columnIndex, size_t rowIndex)
+{
+    if (columnIndex >= m_columns.size() ||
+        columnIndex >= m_columnWidgets.size()) {
+        return;
+    }
+    Column& column = m_columns[columnIndex];
+    ColumnWidgets& widgets = m_columnWidgets[columnIndex];
+    if (rowIndex >= column.rows.size() || widgets.list == nullptr) {
+        return;
+    }
+    const Row& row = column.rows[rowIndex];
+
+    ui::ButtonHBox* pRow = new ui::ButtonHBox(this);
+    pRow->SetAttribute("width", "stretch");
+    pRow->SetAttribute("height", Num(kRowHeight));
+    pRow->SetAttribute("padding", "8,0,8,0");
+    pRow->SetAttribute("cursor_type", "hand");
+    PaintRow(pRow, column.selected == static_cast<int>(rowIndex));
+
+    pRow->AddItem(MakeIconCell(row.isDir, row.isDir ? 16 : 14, kRowHeight));
+
+    MakeLabel(pRow, U8String(row.name.c_str()), "system_14",
+              m_pal.textStrong, "left,vcenter", "stretch", "stretch");
+
+    spaceui::ShareBar* pBar = new spaceui::ShareBar(this);
+    pBar->SetAttribute("width", Num(kBarW));
+    pBar->SetAttribute("height", "6");
+    pBar->SetAttribute("margin", "0,0,8,0");
+    pBar->SetAttribute("valign", "center");
+    pBar->SetColours(m_pal.track,
+                     row.isDir ? m_pal.accent : m_pal.barQuiet);
+    const double share = column.sharesKnown && column.total > 0
+                             ? static_cast<double>(row.size) /
+                                   static_cast<double>(column.total)
+                             : -1.0;
+    pBar->SetFraction(share > 0.0 ? static_cast<float>(share) : 0.0f);
+    pRow->AddItem(pBar);
+
+    MakeLabel(pRow, U8String(pollux::FormatSize(row.size).c_str()),
+              "system_12", m_pal.textHint, "right,vcenter", Num(kSizeW),
+              "stretch");
+
+    std::string tooltip = row.path;
+    tooltip += row.isDir
+                   ? "\n" + Num(static_cast<long long>(row.items)) + " 项"
+                   : std::string("\n文件");
+    tooltip += "  ·  " + pollux::FormatSize(row.size);
+    if (row.apparent != row.size) {
+        tooltip += "  ·  表观 " + pollux::FormatSize(row.apparent);
+    }
+    if (share > 0.0) {
+        tooltip += "  ·  占比 " + std::string(ShareText(share).c_str());
+    }
+    tooltip += "\n" + TimeText(row.mtime);
+    pRow->SetToolTipText(tooltip);
+
+    const std::string folderPath = column.path;
+    const bool isDir = row.isDir;
+    pRow->AttachClick([this, columnIndex, rowIndex](const ui::EventArgs&) {
+        SelectRow(columnIndex, rowIndex, true);
+        return true;
+    });
+    pRow->AttachDoubleClick([this, isDir, folderPath](
+                                const ui::EventArgs&) {
+        // A folder already opened on the first click; a double click is only
+        // an instruction to the file manager when it lands on a file.
+        if (!isDir) {
+            LaunchFiles(folderPath);
+        }
+        return true;
+    });
+
+    widgets.list->AddItem(pRow);
+    widgets.rows.push_back(pRow);
+}
+
+void SpaceForm::AddColumnMessage(size_t column, const U8String& text)
+{
+    if (column >= m_columnWidgets.size() ||
+        m_columnWidgets[column].list == nullptr) {
+        return;
+    }
+    ui::VBox* pBox = new ui::VBox(this);
+    pBox->SetAttribute("width", "stretch");
+    pBox->SetAttribute("height", "56");
+    pBox->SetAttribute("padding", "14,8,14,8");
+    MakeLabel(pBox, text, "system_12", m_pal.textHint, "left,vcenter",
+              "stretch", "stretch");
+    m_columnWidgets[column].list->AddItem(pBox);
+}
+
+void SpaceForm::AddColumnNote(size_t column, const U8String& text)
+{
+    if (column >= m_columnWidgets.size() ||
+        m_columnWidgets[column].list == nullptr) {
+        return;
+    }
+    ui::VBox* pBox = new ui::VBox(this);
+    pBox->SetAttribute("width", "stretch");
+    pBox->SetAttribute("height", "44");
+    pBox->SetAttribute("padding", "12,6,12,6");
+    pBox->SetBkColor(m_pal.headerBg);
+
+    ui::Label* pLabel = new ui::Label(this);
+    pLabel->SetText(text);
+    pLabel->SetAttribute("font", "system_12");
+    pLabel->SetStateTextColor(ui::kControlStateNormal, m_pal.textHint);
+    pLabel->SetAttribute("text_align", "left,vcenter");
+    pLabel->SetAttribute("multiline", "true");
+    pLabel->SetAttribute("word_wrap", "true");
+    pLabel->SetAttribute("width", "stretch");
+    pLabel->SetAttribute("height", "stretch");
+    pLabel->SetMouseEnabled(false);
+    pBox->AddItem(pLabel);
+
+    m_columnWidgets[column].list->AddItem(pBox);
+}
+
+void SpaceForm::UpdateRowSelection(size_t column)
+{
+    if (column >= m_columns.size() || column >= m_columnWidgets.size()) {
+        return;
+    }
+    const Column& model = m_columns[column];
+    ColumnWidgets& widgets = m_columnWidgets[column];
+    const size_t count = (std::min)(widgets.rows.size(), model.rows.size());
+    for (size_t i = 0; i < count; ++i) {
+        PaintRow(widgets.rows[i], static_cast<int>(i) == model.selected);
+    }
+}
+
+void SpaceForm::PaintRow(ui::ButtonHBox* row, bool selected)
+{
+    if (row == nullptr) {
+        return;
+    }
+    row->SetStateColor(ui::kControlStateNormal,
+                       selected ? m_pal.selectionStrong : kTransparent);
+    row->SetStateColor(ui::kControlStateHot,
+                       selected ? m_pal.selectionStrong : m_pal.secondaryBg);
+    row->SetStateColor(ui::kControlStatePushed,
+                       selected ? m_pal.selectionStrong : m_pal.selection);
+    row->SetStateColor(ui::kControlStateDisabled,
+                       selected ? m_pal.selectionStrong : kTransparent);
+}
+
+void SpaceForm::ScrollColumnIntoView(size_t column)
+{
+    ui::GlobalManager::Instance().Timer().AddTimer(GetWeakFlag(), [this, column]() {
+        if (m_pColumns == nullptr || column >= m_columns.size()) {
+            return;
+        }
+        const int64_t view = m_pColumns->GetRect().Width();
+        if (view <= 0) {
+            return;
+        }
+        const int64_t left = static_cast<int64_t>(column) * (kColumnWidth + 1);
+        const int64_t right = left + kColumnWidth;
+        const int64_t range = m_pColumns->GetScrollRange().cx;
+        int64_t x = m_pColumns->GetScrollPos().cx;
+        if (right > x + view) {
+            x = right - view;
+        }
+        if (left < x) {
+            x = left;
+        }
+        if (x < 0) {
+            x = 0;
+        }
+        if (x > range) {
+            x = range;
+        }
+        m_pColumns->SetScrollPosX(x);
+    }, 40, 1);
+}
+
+void SpaceForm::EnsureRowVisible(size_t column, int row)
+{
+    if (column >= m_columnWidgets.size() || row < 0) {
+        return;
+    }
+    ui::VScrollBox* pList = m_columnWidgets[column].list;
+    if (pList == nullptr) {
+        return;
+    }
+    const int64_t view = pList->GetRect().Height();
+    if (view <= 0) {
+        return;
+    }
+    const int64_t top = static_cast<int64_t>(row) * kRowHeight;
+    const int64_t bottom = top + kRowHeight;
+    int64_t y = pList->GetScrollPos().cy;
+    if (top < y) {
+        y = top;
+    } else if (bottom > y + view) {
+        y = bottom - view;
+    }
+    if (y < 0) {
+        y = 0;
+    }
+    pList->SetScrollPosY(y);
+}
+
+void SpaceForm::TruncateColumns(size_t count)
+{
+    if (count >= m_columns.size()) {
+        return;
+    }
+    RemoveColumnWidgetsFrom(count);
+    m_columns.resize(count);
+}
+
+U8String SpaceForm::EmptyColumnText(size_t column) const
+{
+    if (column != 0) {
+        return "此文件夹为空。";
+    }
+    if (m_result != nullptr && !m_result->error.empty()) {
+        return U8String(m_result->error.c_str());
+    }
+    if (m_scanner.Running()) {
+        return "正在扫描…";
+    }
+    if (m_result != nullptr) {
+        return "此文件夹为空。";
+    }
+    return "尚未扫描。";
 }
 
 // ---------------------------------------------------------------------------
@@ -862,12 +1270,12 @@ void SpaceForm::ReloadSidebar()
               "left,vcenter", "stretch", "24");
 
     for (const Place& place : m_places) {
-        ui::ButtonHBox* pRow = MakePlaceRow(place, place.path == m_path);
+        ui::ButtonHBox* pRow = MakePlaceRow(place, place.path == m_rootPath);
         const std::string path = place.path;
         pRow->AttachClick([this, path](const ui::EventArgs&) {
-            // Not deferred: replacing the table does not touch the sidebar
-            // row that is handling this click.
-            Navigate(path);
+            // A place is a new root: this is the one navigation that does walk
+            // the disk, because the tree below it was never read.
+            StartScan(path);
             return true;
         });
         m_pSidebarScroll->AddItem(pRow);
@@ -880,8 +1288,8 @@ void SpaceForm::UpdateSidebarSelection()
 {
     for (const auto& entry : m_placeRows) {
         SetAllStateColors(entry.first,
-                          entry.second == m_path ? m_pal.selectionStrong
-                                                 : kTransparent);
+                          entry.second == m_rootPath ? m_pal.selectionStrong
+                                                     : kTransparent);
     }
 }
 
@@ -921,58 +1329,38 @@ ui::ButtonHBox* SpaceForm::MakePlaceRow(const Place& place, bool selected)
 // ---------------------------------------------------------------------------
 void SpaceForm::StartScan(const std::string& path)
 {
-    m_path = space::NormalizePath(path);
+    m_rootPath = space::NormalizePath(path);
     m_result.reset();
     m_displayed.clear();
     m_found = 0;
     m_total = 0;
     m_truncated = false;
+    m_detailsTruncated = false;
     m_phase = 0.0f;
 
-    m_scanner.Start(m_path);
+    m_columns.clear();
+    Column root;
+    root.path = m_rootPath;
+    root.title = LeafName(m_rootPath);
+    m_columns.push_back(std::move(root));
+
+    // Start before the columns are built so the empty column already knows it
+    // is looking at a running walk.
+    m_scanner.Start(m_rootPath);
     StartScanTimer();
 
-    UpdatePathRow();
+    RebuildColumns();
+    UpdateAll();
     UpdateSidebarSelection();
-    ClearTable();
-    AddMessageRow("正在扫描…");
-    UpdateStats();
-    UpdateLive();
-    UpdateStatus();
     InvalidateAll();
 }
 
 void SpaceForm::Rescan()
 {
-    if (m_path.empty()) {
+    if (m_rootPath.empty()) {
         return;
     }
-    StartScan(m_path);
-}
-
-void SpaceForm::Navigate(const std::string& path)
-{
-    const std::string normalized = space::NormalizePath(path);
-    if (normalized == m_path &&
-        (m_result != nullptr || m_scanner.Running())) {
-        UpdatePathRow();
-        UpdateStats();
-        UpdateLive();
-        UpdateStatus();
-        return;
-    }
-    StartScan(normalized);
-}
-
-void SpaceForm::GoUp()
-{
-    if (m_path.empty() || m_path == "/") {
-        return;
-    }
-    const size_t slash = m_path.find_last_of('/');
-    Navigate(slash == 0 || slash == std::string::npos
-                 ? "/"
-                 : m_path.substr(0, slash));
+    StartScan(m_rootPath);
 }
 
 void SpaceForm::StartScanTimer()
@@ -996,22 +1384,16 @@ void SpaceForm::StopScanTimer()
 void SpaceForm::Poll()
 {
     // Rows first: everything the walk finished since the last tick goes into
-    // the table now, so a long scan fills it while it runs.
+    // the left column now, so a long scan fills it while it runs.
     DrainCompleted();
 
     space::Result result;
     const bool finished = m_scanner.TakeResult(result);
     if (finished) {
         StopScanTimer();
-        if (!result.cancelled && result.path == m_path) {
+        if (!result.cancelled && result.path == m_rootPath) {
             m_result = std::make_unique<space::Result>(std::move(result));
-            m_displayed = m_result->items;
-            m_found = m_result->found;
-            m_truncated = m_result->truncated;
-            m_total = m_result->total;
-            // The final table is in size order, which is the ranking the
-            // window exists to show.
-            RebuildTable();
+            FinishScan();
         }
     } else if (m_scanner.Running()) {
         m_phase += kScanPhaseStep;
@@ -1027,10 +1409,13 @@ void SpaceForm::Poll()
     UpdateLive();
     UpdateStats();
     UpdateStatus();
-    SyncScrollRange(m_pTable);
+    if (!m_columnWidgets.empty()) {
+        SyncScrollRange(m_columnWidgets[0].list);
+    }
     if (const char* trace = std::getenv("POLLUX_SPACE_TRACE"); trace != nullptr) {
-        fprintf(stderr, "[space] rows=%zu found=%zu running=%d\n",
-                m_displayed.size(), m_found, m_scanner.Running() ? 1 : 0);
+        fprintf(stderr, "[space] rows=%zu found=%zu columns=%zu running=%d\n",
+                m_displayed.size(), m_found, m_columns.size(),
+                m_scanner.Running() ? 1 : 0);
         fflush(stderr);
     }
 }
@@ -1041,172 +1426,219 @@ void SpaceForm::DrainCompleted()
     if (m_scanner.TakeCompleted(done) == 0) {
         return;
     }
-    if (m_displayed.empty()) {
-        ClearTable();
+    if (m_columns.empty()) {
+        return;
     }
+    Column& root = m_columns[0];
     const size_t cap = space::MaxRows();
+    const bool wasEmpty = root.rows.empty();
+    if (wasEmpty && !m_columnWidgets.empty() &&
+        m_columnWidgets[0].list != nullptr) {
+        // The "正在扫描…" message row is in the way of the first real rows.
+        m_columnWidgets[0].list->RemoveAllItems();
+        m_columnWidgets[0].rows.clear();
+    }
+
     for (space::Item& item : done) {
         ++m_found;
-        if (m_displayed.size() >= cap) {
+        if (root.rows.size() >= cap) {
             m_truncated = true;
             continue;
         }
+        Row row = RowFromItem(item);
         m_displayed.push_back(std::move(item));
-        AppendRow(m_displayed.back(), false);
+        root.rows.push_back(std::move(row));
+        AppendRowWidget(0, root.rows.size() - 1);
     }
+    if (!m_columnWidgets.empty()) {
+        SyncScrollRange(m_columnWidgets[0].list);
+    }
+}
+
+void SpaceForm::FinishScan()
+{
+    if (m_result == nullptr || m_columns.empty()) {
+        return;
+    }
+
+    const int oldSelection = m_columns[0].selected;
+    const std::string selectedPath =
+        oldSelection >= 0 &&
+                oldSelection < static_cast<int>(m_columns[0].rows.size())
+            ? m_columns[0].rows[static_cast<size_t>(oldSelection)].path
+            : std::string();
+
+    m_displayed = std::move(m_result->items);
+    m_found = m_result->found;
+    m_truncated = m_result->truncated;
+    m_detailsTruncated = m_result->detailsTruncated;
+    m_total = m_result->total;
+
+    m_columns[0].sharesKnown = true;
+    m_columns[0].total = m_total;
+    m_columns[0].rows.clear();
+    for (const space::Item& item : m_displayed) {
+        m_columns[0].rows.push_back(RowFromItem(item));
+    }
+    m_columns[0].selected = FindRow(0, selectedPath);
+    if (m_columns[0].selected < 0 && m_columns.size() > 1) {
+        // The opened top-level folder fell out of the capped, re-sorted list;
+        // the columns that hang off it can no longer be reached.
+        TruncateColumns(1);
+    }
+    RebuildColumns();
+}
+
+// ---------------------------------------------------------------------------
+// Navigation
+// ---------------------------------------------------------------------------
+void SpaceForm::SelectRow(size_t column, size_t row, bool open)
+{
+    if (column >= m_columns.size() || row >= m_columns[column].rows.size()) {
+        return;
+    }
+    const Row selected = m_columns[column].rows[row];
+    const bool same = m_columns[column].selected == static_cast<int>(row);
+    if (same) {
+        // A file row is already selected, or the folder's column is already
+        // open to the right; there is nothing to rebuild.
+        if (!selected.isDir || m_columns.size() > column + 1) {
+            UpdateAll();
+            return;
+        }
+    }
+
+    const auto buildBegan = std::chrono::steady_clock::now();
+    m_columns[column].selected = static_cast<int>(row);
+    UpdateRowSelection(column);
+
+    if (!selected.isDir) {
+        TruncateColumns(column + 1);
+    } else if (open) {
+        TruncateColumns(column + 1);
+
+        Column next;
+        next.path = selected.path;
+        next.title = selected.name;
+        next.folder = selected.folder;
+        next.node = selected.node;
+        if (next.folder && next.node < next.folder->Count()) {
+            next.total = next.folder->At(next.node).size;
+            next.sharesKnown = true;
+            next.rows = RowsOf(next.folder, next.node);
+        }
+        m_columns.push_back(std::move(next));
+        AddColumnWidget(m_columns.size() - 1);
+        ScrollColumnIntoView(m_columns.size() - 1);
+    }
+    if (const char* trace = std::getenv("POLLUX_SPACE_TRACE"); trace != nullptr) {
+        const double buildMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - buildBegan).count();
+        fprintf(stderr,
+                "[space] select col=%zu row=%zu columns=%zu build_ms=%.1f "
+                "dir=%d path=%s\n",
+                column, row, m_columns.size(), buildMs,
+                selected.isDir ? 1 : 0, selected.path.c_str());
+        fflush(stderr);
+    }
+    UpdateAll();
+}
+
+void SpaceForm::ActivateSelection()
+{
+    if (m_columns.empty()) {
+        return;
+    }
+    const size_t last = m_columns.size() - 1;
+    const Column& column = m_columns[last];
+    if (column.rows.empty()) {
+        return;
+    }
+    const int selected = column.selected < 0 ? 0 : column.selected;
+    if (column.rows[static_cast<size_t>(selected)].isDir) {
+        SelectRow(last, static_cast<size_t>(selected), true);
+    } else {
+        LaunchFiles(column.path);
+    }
+}
+
+void SpaceForm::MoveSelection(int delta)
+{
+    if (m_columns.empty()) {
+        return;
+    }
+    const size_t last = m_columns.size() - 1;
+    Column& column = m_columns[last];
+    if (column.rows.empty()) {
+        return;
+    }
+    if (column.selected < 0) {
+        column.selected = delta > 0 ? 0
+                                    : static_cast<int>(column.rows.size()) - 1;
+    } else {
+        int next = column.selected + delta;
+        if (next < 0) {
+            next = 0;
+        }
+        if (next >= static_cast<int>(column.rows.size())) {
+            next = static_cast<int>(column.rows.size()) - 1;
+        }
+        column.selected = next;
+    }
+    UpdateRowSelection(last);
+    EnsureRowVisible(last, column.selected);
+    UpdateAll();
+}
+
+void SpaceForm::GoUp()
+{
+    if (m_columns.size() > 1) {
+        TruncateColumns(m_columns.size() - 1);
+        UpdateRowSelection(m_columns.size() - 1);
+        ScrollColumnIntoView(m_columns.size() - 1);
+        if (const char* trace = std::getenv("POLLUX_SPACE_TRACE");
+            trace != nullptr) {
+            fprintf(stderr, "[space] up columns=%zu path=%s\n",
+                    m_columns.size(), m_columns.back().path.c_str());
+            fflush(stderr);
+        }
+        UpdateAll();
+        return;
+    }
+    if (m_rootPath.empty() || m_rootPath == "/") {
+        return;
+    }
+    // Going above the scanned folder means reading a tree that was never
+    // walked; this is the one "up" that costs a scan.
+    StartScan(ParentPath(m_rootPath));
 }
 
 // ---------------------------------------------------------------------------
 // Rendering
 // ---------------------------------------------------------------------------
-void SpaceForm::ClearTable()
+void SpaceForm::UpdateAll()
 {
-    if (m_pTable == nullptr) {
-        return;
-    }
-    m_pTable->RemoveAllItems();
-}
-
-void SpaceForm::AddMessageRow(const U8String& text)
-{
-    if (m_pTable == nullptr) {
-        return;
-    }
-    ui::HBox* pLine = new ui::HBox(this);
-    pLine->SetAttribute("width", "stretch");
-    pLine->SetAttribute("height", "48");
-    pLine->SetAttribute("padding", "14,0,14,0");
-    MakeLabel(pLine, text, "system_12", m_pal.textHint,
-              "left,vcenter", "stretch", "stretch");
-    m_pTable->AddItem(pLine);
-    SyncScrollRange(m_pTable);
-}
-
-void SpaceForm::AppendRow(const space::Item& item, bool withShare)
-{
-    if (m_pTable == nullptr) {
-        return;
-    }
-    ui::ButtonHBox* pRow = new ui::ButtonHBox(this);
-    pRow->SetAttribute("width", "stretch");
-    pRow->SetAttribute("height", Num(kRowHeight));
-    pRow->SetAttribute("padding", "12,0,12,0");
-    pRow->SetAttribute("cursor_type", "hand");
-    SetAllStateColors(pRow, kTransparent);
-    SetRadius(pRow, 6, true);
-    pRow->SetToolTipText(item.path);
-
-    pRow->AddItem(MakeIconCell(item.isDir, item.isDir ? 16 : 14, kRowHeight));
-
-    // One line per item: the name, then the reading columns.  The item count
-    // used to be a second line under the name; a folder of a few thousand
-    // entries reads much better with a row height of 34 than of 46, and the
-    // count is still in the tooltip.
-    MakeLabel(pRow, U8String(item.name.c_str()), "system_14",
-              m_pal.textStrong, "left,vcenter", "stretch", "stretch");
-
-    ui::Label* pSize = MakeLabel(pRow, U8String(pollux::FormatSize(item.size).c_str()),
-                                 "system_12", m_pal.textHint, "right,vcenter",
-                                 Num(kSizeW), "stretch", "0,0,12,0");
-    pSize->SetToolTipText(
-        std::string("占用 ") + pollux::FormatSize(item.size) +
-        (item.apparent != item.size
-             ? "  ·  表观 " + pollux::FormatSize(item.apparent)
-             : std::string()));
-
-    ui::HBox* pShare = new ui::HBox(this);
-    pShare->SetAttribute("width", Num(kShareW));
-    pShare->SetAttribute("height", "stretch");
-    pShare->SetAttribute("child_align", "vcenter");
-    pShare->SetMouseEnabled(false);
-    pRow->AddItem(pShare);
-
-    if (withShare && m_total > 0) {
-        const double fraction = static_cast<double>(item.size) /
-                                static_cast<double>(m_total);
-        spaceui::ShareBar* pBar = new spaceui::ShareBar(this);
-        pBar->SetAttribute("width", Num(kBarW));
-        pBar->SetAttribute("height", "8");
-        pBar->SetAttribute("margin", "8,0,0,0");
-        pBar->SetAttribute("valign", "center");
-        pBar->SetColours(m_pal.track,
-                         item.isDir ? m_pal.accent : m_pal.barQuiet);
-        pBar->SetFraction(static_cast<float>(fraction));
-        pShare->AddItem(pBar);
-
-        MakeLabel(pShare, ShareText(fraction), "system_12", m_pal.textHint,
-                  "right,vcenter", "60", "stretch");
-    } else {
-        // Shares only mean something against the finished total; while the
-        // walk runs the size column carries the reading and this column says
-        // so instead of showing a fraction of a number that is still moving.
-        MakeLabel(pShare, "—", "system_12", m_pal.textHint,
-                  "left,vcenter", "stretch", "stretch");
-    }
-
-    MakeLabel(pRow, U8String(TimeText(item.mtime).c_str()), "system_12",
-              m_pal.textHint, "right,vcenter", Num(kDateW), "stretch");
-
-    pRow->SetToolTipText(
-        item.path + (item.isDir
-                         ? "\n" + Num(static_cast<long long>(item.items)) + " 项"
-                         : std::string("\n文件")) +
-        "  ·  " + pollux::FormatSize(item.size));
-
-    const bool isDir = item.isDir;
-    const std::string path = item.path;
-    pRow->AttachDoubleClick([this, isDir, path](const ui::EventArgs&) {
-        if (isDir) {
-            // Deferred: navigating rebuilds this table, and the row whose
-            // handler is running must not be deleted underneath it.
-            ui::GlobalManager::Instance().Timer().AddTimer(
-                GetWeakFlag(), [this, path]() { Navigate(path); }, 10, 1);
-        } else if (!m_path.empty()) {
-            LaunchFiles(m_path);
-        }
-        return true;
-    });
-
-    m_pTable->AddItem(pRow);
-}
-
-void SpaceForm::RebuildTable()
-{
-    if (m_pTable == nullptr) {
-        return;
-    }
-    ClearTable();
-
-    if (m_result != nullptr && !m_result->error.empty()) {
-        AddMessageRow(U8String(m_result->error.c_str()));
-        return;
-    }
-    if (m_displayed.empty()) {
-        if (m_scanner.Running()) {
-            AddMessageRow("正在扫描…");
-        } else if (m_result != nullptr) {
-            AddMessageRow("此文件夹为空。");
-        } else {
-            AddMessageRow("尚未扫描。");
-        }
-        return;
-    }
-
-    const bool withShare = !m_scanner.Running() && m_result != nullptr;
-    for (const space::Item& item : m_displayed) {
-        AppendRow(item, withShare);
-    }
-    SyncScrollRange(m_pTable);
+    UpdatePathRow();
+    UpdateStats();
+    UpdateLive();
+    UpdateStatus();
+    InvalidateAll();
 }
 
 void SpaceForm::UpdatePathRow()
 {
+    const std::string path =
+        m_columns.empty() ? m_rootPath : m_columns.back().path;
     if (m_pPathLabel != nullptr) {
-        m_pPathLabel->SetText(U8String(m_path.c_str()));
-        m_pPathLabel->SetToolTipText(m_path);
+        m_pPathLabel->SetText(U8String(ElideHead(path, 96).c_str()));
+        m_pPathLabel->SetToolTipText(path);
     }
     if (m_pUpButton != nullptr) {
-        m_pUpButton->SetEnabled(m_path != "/" && !m_path.empty());
+        const bool canUp = m_columns.size() > 1 ||
+                           (!m_rootPath.empty() && m_rootPath != "/");
+        m_pUpButton->SetEnabled(canUp);
+        m_pUpButton->SetToolTipText(
+            m_columns.size() > 1 ? "收起一级" : "扫描上一级文件夹");
     }
 }
 
@@ -1246,6 +1678,9 @@ void SpaceForm::UpdateStats()
             text += " · 仅列出最大的 " + Num(static_cast<long long>(
                                                space::MaxRows())) + " 项";
         }
+        if (m_result->detailsTruncated) {
+            text += " · 部分深层结构未记录";
+        }
     } else {
         text = "尚未扫描。";
     }
@@ -1254,7 +1689,6 @@ void SpaceForm::UpdateStats()
 
 void SpaceForm::UpdateLive()
 {
-    const space::Live live = m_scanner.GetLive();
     const bool scanning = m_scanner.Running();
 
     if (m_pLiveStrip != nullptr) {
@@ -1265,6 +1699,7 @@ void SpaceForm::UpdateLive()
     }
 
     if (scanning) {
+        const space::Live live = m_scanner.GetLive();
         if (live.active) {
             m_pLiveName->SetText("正在读取 " +
                                  U8String(live.name.c_str()) +
@@ -1285,11 +1720,25 @@ void SpaceForm::UpdateLive()
         return;
     }
     if (m_result != nullptr) {
-        m_pLiveName->SetText("扫描完成 · 共 " +
-                             Num(static_cast<long long>(m_result->found)) +
-                             " 项");
-        m_pLiveDetail->SetText(
-            U8String(pollux::FormatSize(m_result->total).c_str()));
+        const Row* selected = SelectedRow();
+        if (selected != nullptr) {
+            m_pLiveName->SetText("已选 " + U8String(selected->name.c_str()) +
+                                 (selected->isDir ? U8String("/")
+                                                  : U8String()));
+            std::string detail = pollux::FormatSize(selected->size);
+            const double share = SelectedShare();
+            if (share > 0.0) {
+                detail += "  ·  占比 " + std::string(ShareText(share).c_str());
+            }
+            detail += "  ·  " + TimeText(selected->mtime);
+            m_pLiveDetail->SetText(U8String(detail.c_str()));
+        } else {
+            m_pLiveName->SetText("扫描完成 · 共 " +
+                                 Num(static_cast<long long>(m_result->found)) +
+                                 " 项");
+            m_pLiveDetail->SetText(
+                U8String(pollux::FormatSize(m_result->total).c_str()));
+        }
         return;
     }
     m_pLiveName->SetText("尚未扫描");
@@ -1302,39 +1751,176 @@ void SpaceForm::UpdateStatus()
         return;
     }
     const bool scanning = m_scanner.Running();
+    const long long levels =
+        m_columns.empty() ? 0 : static_cast<long long>(m_columns.size()) - 1;
 
     U8String status;
     if (scanning) {
         status = "已列出 " + Num(static_cast<long long>(m_found)) + " 项";
+        if (levels > 0) {
+            status += " · 已展开 " + Num(levels) + " 级";
+        }
     } else if (m_result != nullptr) {
         status = "共 " + Num(static_cast<long long>(m_found)) + " 项";
         if (m_truncated) {
             status += " · 仅显示最大的 " +
                       Num(static_cast<long long>(m_displayed.size())) + " 项";
         }
+        if (levels > 0) {
+            status += " · 已展开 " + Num(levels) + " 级";
+        }
     } else {
         status = "尚未扫描。";
     }
     m_pStatusLabel->SetText(status);
 
-    if (m_pMessageLabel != nullptr) {
-        if (scanning) {
-            const space::Progress progress = m_scanner.GetProgress();
-            m_pMessageLabel->SetText(
-                progress.current.empty()
-                    ? U8String("正在读取目录…")
-                    : U8String(ElideHead(progress.current, 72).c_str()));
-            m_pMessageLabel->SetStateTextColor(ui::kControlStateNormal,
-                                               m_pal.textHint);
-            m_pMessageLabel->SetToolTipText(progress.current);
-        } else {
-            m_pMessageLabel->SetText(
-                "双击文件夹查看其内部 · 双击文件在文件管理器中打开");
-            m_pMessageLabel->SetStateTextColor(ui::kControlStateNormal,
-                                               m_pal.textHint);
-            m_pMessageLabel->SetToolTipText(std::string());
+    if (m_pMessageLabel == nullptr) {
+        return;
+    }
+    if (scanning) {
+        const space::Progress progress = m_scanner.GetProgress();
+        m_pMessageLabel->SetText(
+            progress.current.empty()
+                ? U8String("正在读取目录…")
+                : U8String(ElideHead(progress.current, 64).c_str()));
+        m_pMessageLabel->SetStateTextColor(ui::kControlStateNormal,
+                                           m_pal.textHint);
+        m_pMessageLabel->SetToolTipText(progress.current);
+        return;
+    }
+
+    const Row* selected = SelectedRow();
+    if (selected != nullptr) {
+        m_pMessageLabel->SetText(U8String(ElideHead(selected->path, 56).c_str()));
+        m_pMessageLabel->SetToolTipText(selected->path);
+    } else {
+        m_pMessageLabel->SetText(
+            "单击文件夹逐级展开 · 双击文件用文件管理器打开");
+        m_pMessageLabel->SetToolTipText(std::string());
+    }
+    m_pMessageLabel->SetStateTextColor(ui::kControlStateNormal, m_pal.textHint);
+}
+
+const SpaceForm::Row* SpaceForm::SelectedRow() const
+{
+    if (m_columns.empty()) {
+        return nullptr;
+    }
+    const Column& column = m_columns.back();
+    if (column.selected < 0 ||
+        column.selected >= static_cast<int>(column.rows.size())) {
+        return nullptr;
+    }
+    return &column.rows[static_cast<size_t>(column.selected)];
+}
+
+double SpaceForm::SelectedShare() const
+{
+    if (m_columns.empty()) {
+        return -1.0;
+    }
+    const Column& column = m_columns.back();
+    if (!column.sharesKnown || column.total == 0 || column.selected < 0 ||
+        column.selected >= static_cast<int>(column.rows.size())) {
+        return -1.0;
+    }
+    return static_cast<double>(
+               column.rows[static_cast<size_t>(column.selected)].size) /
+           static_cast<double>(column.total);
+}
+
+int SpaceForm::FindRow(size_t column, const std::string& path) const
+{
+    if (column >= m_columns.size() || path.empty()) {
+        return -1;
+    }
+    const std::vector<Row>& rows = m_columns[column].rows;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        if (rows[i].path == path) {
+            return static_cast<int>(i);
         }
     }
+    return -1;
+}
+
+// ---------------------------------------------------------------------------
+// Row helpers
+// ---------------------------------------------------------------------------
+SpaceForm::Row SpaceForm::RowFromItem(const space::Item& item)
+{
+    Row row;
+    row.name = item.name;
+    row.path = item.path;
+    row.isDir = item.isDir;
+    row.size = item.size;
+    row.apparent = item.apparent;
+    row.items = item.items;
+    row.mtime = item.mtime;
+    row.folder = item.folder;
+    row.node = 0;
+    return row;
+}
+
+std::vector<SpaceForm::Row> SpaceForm::RowsOf(
+    const space::Folder::Ptr& folder, uint32_t node) const
+{
+    std::vector<Row> rows;
+    if (!folder || node >= folder->Count()) {
+        return rows;
+    }
+    const size_t count = folder->ChildCount(node);
+    rows.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+        const uint32_t child = folder->ChildAt(node, i);
+        if (child == space::kNoNode) {
+            continue;
+        }
+        const space::Entry& entry = folder->At(child);
+        Row row;
+        row.name = entry.name;
+        row.path = folder->PathOf(child);
+        row.isDir = entry.isDir;
+        row.size = entry.size;
+        row.apparent = entry.apparent;
+        row.items = entry.Items();
+        row.mtime = entry.mtime;
+        row.folder = entry.isDir ? folder : space::Folder::Ptr();
+        row.node = child;
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
+std::string SpaceForm::LeafName(const std::string& path)
+{
+    if (path.empty() || path == "/") {
+        return "/";
+    }
+    std::string trimmed = path;
+    while (trimmed.size() > 1 && trimmed.back() == '/') {
+        trimmed.pop_back();
+    }
+    const size_t slash = trimmed.find_last_of('/');
+    if (slash == std::string::npos) {
+        return trimmed;
+    }
+    return trimmed.substr(slash + 1);
+}
+
+std::string SpaceForm::ParentPath(const std::string& path)
+{
+    if (path.size() <= 1) {
+        return "/";
+    }
+    std::string trimmed = path;
+    while (trimmed.size() > 1 && trimmed.back() == '/') {
+        trimmed.pop_back();
+    }
+    const size_t slash = trimmed.find_last_of('/');
+    if (slash == std::string::npos || slash == 0) {
+        return "/";
+    }
+    return trimmed.substr(0, slash);
 }
 
 // ---------------------------------------------------------------------------

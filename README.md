@@ -60,14 +60,13 @@ activity, Wi-Fi). It deliberately follows macOS:
   root-only UFS reserve left out -- and shares its definition with the activity
   monitor (`userland/polluxdesk/common/PolluxDiskUsage.h`), so the two windows
   agree about the same volume.
-- **File scanner**: `文件扫描` (`polluxdesk_space`), the DiskSweeper-shaped
-  window that ranks what fills a folder (`userland/polluxdesk/space/`). It is a
-  separate app from the disk manager because a walk over a big tree takes
-  minutes: each top-level child is added to the table the moment its subtree is
-  read, the footer shows the child being read with its size climbing, and the
-  table is re-sorted by size when the walk ends. It never follows symlinks or
-  crosses a mount point, and at most 1000 rows are listed (the counts are
-  exact).
+- **File scanner**: `文件扫描` (`polluxdesk_space`), the column browser that
+  ranks what fills a folder (`userland/polluxdesk/space/`). One walk reads the
+  tree and keeps each directory's children ranked by size, so the left column
+  fills while the walk runs and clicking a folder opens its children in the
+  next column without reading the disk again. It never follows symlinks or
+  crosses a mount point; at most 1000 rows per folder and 500k tree nodes per
+  walk are kept (the counts and sizes stay exact).
 
 ## Layout
 

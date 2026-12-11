@@ -16,17 +16,17 @@
 
 /** PolluxOS file scanner.
  *
- *  "What is filling this folder?" -- a DiskSweeper-shaped window: a sidebar of
- *  places, the folder's children ranked by the space they take, and a footer
- *  that narrates the walk.
+ *  "What is filling this folder?" -- answered as a column browser.  The walk
+ *  reads the tree once and keeps it; the window shows the scanned folder's
+ *  children in the left column, and clicking a folder opens its children in the
+ *  column to the right.  Opening a level is a lookup into the tree the first
+ *  walk already built, so switching folders does not start another scan.
  *
- *  The app exists separately from the disk manager on purpose: the disk
- *  manager answers "what disks and partitions are there, and how full are
- *  they", while a walk over a big tree takes minutes and deserves a window of
- *  its own.  The table fills *while* the walk runs -- one row per finished
- *  child, in the order the walk finished them -- and the footer shows the
- *  child being read with its size climbing.  When the walk ends the table is
- *  rebuilt in size order, which is the ranking a person actually wants.
+ *  The list of a column is ranked by size, exactly as the old single table was,
+ *  and a directory row carries the subtree below it.  While the first walk is
+ *  running only the left column fills, one finished top-level child at a time;
+ *  a row that is on screen can already be opened because its subtree is
+ *  complete by the time it is published.
  *
  *  Appearance follows the desktop settings file, like the other apps: the
  *  settings mtime is polled once a second and a change rebuilds the tree
@@ -43,6 +43,9 @@ public:
     virtual U8String GetSkinFile() override;
     virtual void GetCreateWindowAttributes(ui::WindowCreateAttributes& attrs) override;
     virtual void OnInitWindow() override;
+    virtual LRESULT OnKeyDownMsg(ui::VirtualKeyCode vkCode, uint32_t modifierKey,
+                                 const ui::NativeMsg& nativeMsg,
+                                 bool& bHandled) override;
 
     /** argv[1], when present, is the folder to scan first. */
     void SetStartPath(const U8String& path) { m_startPath = path; }
@@ -79,6 +82,45 @@ private:
         std::string detail;      // "已用 82%" or a filesystem name
     };
 
+    /** One row of a column: either a child of the scanned folder (with the
+     *  subtree that was published with it) or a child of a tree node. */
+    struct Row
+    {
+        std::string   name;
+        std::string   path;
+        bool          isDir = false;
+        uint64_t      size = 0;
+        uint64_t      apparent = 0;
+        uint64_t      items = 0;
+        long long     mtime = 0;
+        space::Folder::Ptr folder;   // directories only
+        uint32_t      node = 0;      // entry in @c folder
+    };
+
+    /** The state of one column.  Rows are kept even while the widgets are
+     *  thrown away (theme rebuild), so a rebuild never re-reads anything. */
+    struct Column
+    {
+        std::string   path;
+        std::string   title;
+        space::Folder::Ptr folder;   // empty for the leftmost column
+        uint32_t      node = 0;
+        uint64_t      total = 0;     // share denominator
+        bool          sharesKnown = false;
+        std::vector<Row> rows;
+        int           selected = -1;
+    };
+
+    /** The widgets of one column.  Rebuilt from the matching Column. */
+    struct ColumnWidgets
+    {
+        ui::Control*    separator = nullptr;
+        ui::VBox*       box = nullptr;
+        ui::VScrollBox* list = nullptr;
+        ui::Label*      total = nullptr;
+        std::vector<ui::ButtonHBox*> rows;
+    };
+
     // ---- construction ----------------------------------------------------
     void ApplyAppearance();
     void BuildUi();
@@ -88,34 +130,51 @@ private:
     void BuildContent(ui::HBox* pParent);
     void BuildPathCard(ui::VBox* pParent);
     void BuildLiveCard(ui::VBox* pParent);
-    void BuildTableCard(ui::VBox* pParent);
+    void BuildColumnsCard(ui::VBox* pParent);
     void BuildStatusBar(ui::VBox* pRoot);
     void RebuildUi();
+    void ConfigureColumnsScroll();
+
+    // ---- columns ---------------------------------------------------------
+    void RebuildColumns();
+    void AddColumnWidget(size_t index);
+    void RemoveColumnWidgetsFrom(size_t index);
+    void BuildColumnRows(size_t index);
+    void AppendRowWidget(size_t column, size_t row);
+    void AddColumnMessage(size_t column, const U8String& text);
+    void AddColumnNote(size_t column, const U8String& text);
+    void UpdateRowSelection(size_t column);
+    void PaintRow(ui::ButtonHBox* row, bool selected);
+    void ScrollColumnIntoView(size_t column);
+    void EnsureRowVisible(size_t column, int row);
+    void TruncateColumns(size_t count);
+    U8String EmptyColumnText(size_t column) const;
 
     // ---- walking ---------------------------------------------------------
     void StartScan(const std::string& path);
     void Rescan();
-    void Navigate(const std::string& path);
-    void GoUp();
     void Poll();
     void OnTick();
     void DrainCompleted();
-    void TakeResult();
+    void FinishScan();
     void StopScanTimer();
     void StartScanTimer();
+
+    // ---- navigation ------------------------------------------------------
+    void SelectRow(size_t column, size_t row, bool open);
+    void ActivateSelection();
+    void MoveSelection(int delta);
+    void GoUp();
 
     // ---- rendering -------------------------------------------------------
     void RefreshPlaces();
     void ReloadSidebar();
     void UpdateSidebarSelection();
-    void ClearTable();
-    void AddMessageRow(const U8String& text);
-    void AppendRow(const space::Item& item, bool withShare);
-    void RebuildTable();
     void UpdatePathRow();
     void UpdateStats();
     void UpdateLive();
     void UpdateStatus();
+    void UpdateAll();
 
     // ---- helpers ---------------------------------------------------------
     static void SetRadius(ui::Control* control, int radius, bool interactive);
@@ -123,6 +182,14 @@ private:
     static void SyncScrollRange(ui::VScrollBox* box);
     static void PrepareScrollBox(ui::VScrollBox* box);
     static void ShellQuote(U8String& arg);
+    static std::string LeafName(const std::string& path);
+    static std::string ParentPath(const std::string& path);
+    static Row RowFromItem(const space::Item& item);
+    std::vector<Row> RowsOf(const space::Folder::Ptr& folder, uint32_t node) const;
+    const Row* SelectedRow() const;
+    double SelectedShare() const;
+    int FindRow(size_t column, const std::string& path) const;
+
     ui::Label* MakeLabel(ui::Box* parent, const U8String& text,
                          const U8String& font, const U8String& colour,
                          const U8String& align,
@@ -141,16 +208,19 @@ private:
     Palette m_pal;
 
     std::string m_startPath;
-    std::string m_path;                     // folder being shown
+    std::string m_rootPath;                 // folder the walk read
     std::vector<Place> m_places;            // sidebar contents
 
     space::Scanner m_scanner;
     std::unique_ptr<space::Result> m_result;   // last finished walk
-    std::vector<space::Item> m_displayed;      // rows currently in the table
+    std::vector<space::Item> m_displayed;      // published top-level rows
+    std::vector<Column> m_columns;             // left to right
+    std::vector<ColumnWidgets> m_columnWidgets;
     std::vector<std::pair<ui::Control*, std::string>> m_placeRows;
     size_t   m_found = 0;       // top-level children seen so far
     bool     m_truncated = false;
-    uint64_t m_total = 0;       // final total, the share column's denominator
+    bool     m_detailsTruncated = false;
+    uint64_t m_total = 0;       // final total of the scanned folder
 
     unsigned long long m_settingsMtime = 0;
     bool     m_settingsDirty = false;
@@ -159,10 +229,10 @@ private:
     float    m_phase = 0.0f;
 
     // Static parts of the tree (built once per appearance change).
-    ui::HBox*   m_pHeader = nullptr;
     ui::VBox*   m_pSidebar = nullptr;
     ui::VScrollBox* m_pSidebarScroll = nullptr;
     ui::VBox*   m_pContent = nullptr;
+    ui::HScrollBox* m_pColumns = nullptr;
 
     ui::Label*  m_pPathLabel = nullptr;
     ui::Button* m_pUpButton = nullptr;
@@ -171,8 +241,6 @@ private:
     ui::Label*       m_pLiveName = nullptr;
     ui::Label*       m_pLiveDetail = nullptr;
     spaceui::ScanStrip* m_pLiveStrip = nullptr;
-
-    ui::VScrollBox* m_pTable = nullptr;
 
     ui::Label*  m_pStatusLabel = nullptr;
     ui::Label*  m_pMessageLabel = nullptr;

@@ -180,12 +180,15 @@ scripts/            fetch.sh, apply-patches.sh, build.sh, mkimage.sh, run-qemu.s
   Usage is df's arithmetic (`used / (used + avail)`), shared with the activity
   monitor through `common/PolluxDiskUsage.h`
 - file scanner: `polluxdesk_space` (`userland/polluxdesk/space/`, 文件扫描):
-  the DiskSweeper-style walk that ranks what fills a folder. Separate from the
-  disk manager because a big tree takes minutes: the scanner publishes each
-  top-level child as its subtree finishes, so the table fills while the walk
-  runs (`POLLUX_SPACE_TRACE=1` prints the row count per tick), the footer shows
-  the child being read, and the table is re-sorted by size at the end. At most
-  1000 rows are built; the walk still totals everything
+  a left-to-right column browser over a cached tree. One `fts(3)` walk reads
+  the folder once and keeps every directory's children ranked by size; the
+  left column fills while the walk runs, and clicking a folder opens its
+  children in the next column without reading the disk again. Only a sidebar
+  place, up above the scanned root, and 重新扫描 start another walk. At most
+  1000 rows per folder and 500k tree nodes per walk
+  (`POLLUX_SPACE_MAX_NODES` lowers the cap for tests); the walk still totals
+  everything. `POLLUX_SPACE_TRACE=1` prints the tick trace and each column
+  open/collapse with its build time
 - build chain gaps (as of this commit): `make userland` builds only the
   `userland/polluxdesk` cmake tree, and that tree has no `install()` rules, so
   `cmake --install` puts no desktop binaries in `build/prefix`; the compositor
