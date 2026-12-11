@@ -34,9 +34,13 @@ env MAKEOBJDIRPREFIX="$OBJPREFIX" \
     make -C "$BASE" buildkernel KERNCONF="$KERNCONF" -j "$JOBS"
 
 # installworld/installkernel -> DESTDIR
-env MAKEOBJDIRPREFIX="$OBJPREFIX" \
+#
+# SRCCONF 必须一起传：install 阶段会按 MK_* 决定装哪些子树，重新求值时如果
+# 看不到 src.conf 就回到默认值（例如把 WITH_WIRELESS 又算回默认），装出来的
+# rootfs 与 build 阶段的选择不一致。config/src.conf 是整条链的契约。
+env MAKEOBJDIRPREFIX="$OBJPREFIX" SRCCONF="$ROOT/config/src.conf" \
     make -C "$BASE" installworld DESTDIR="$DESTDIR"
-env MAKEOBJDIRPREFIX="$OBJPREFIX" \
+env MAKEOBJDIRPREFIX="$OBJPREFIX" SRCCONF="$ROOT/config/src.conf" \
     make -C "$BASE" installkernel DESTDIR="$DESTDIR" KERNCONF="$KERNCONF"
 
 # 3. dui + polluxdesk (cmake)，安装到统一 PREFIX/前缀树
