@@ -130,7 +130,9 @@ docs/               hardware notes: surface-pro-6.md (Wi-Fi, dd to the SSD)
   instead of the user's prompt. `polluxdesk` repairs that once at startup
   (`common/PolluxSessionEnv.h`: `SHELL` from the password database, `ENV` →
   `~/.shrc`), so every process the desktop launches sees a login session's
-  shell environment.
+  shell environment. The shipped zsh prompt (`overlay/home/shxu/.zshrc`) is
+  macOS-style — `user@host dir %`, e.g. `shxu@polluxos ~ %` — instead of the
+  old `host:/full/path%`.
 - compositor primary selection: implemented (`zwp_primary_selection_device_manager_v1`)
   so mouse-selection / middle-click paste works
 - compositor choice (weston vs sway) undecided; `config/rc.conf` has commented templates

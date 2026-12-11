@@ -14,7 +14,7 @@
 // if $SHELL is the account's login shell.  The desktop's login client scrubs
 // the environment it inherits, so the session ended up with SHELL=/bin/sh and
 // no ENV: every terminal opened from the dock or the menu fell back to "$ "
-// instead of the user's prompt (polluxos:/current/directory% for zsh).
+// instead of the user's prompt (shxu@polluxos ~ % for zsh).
 //
 // login(1) sets the session's shell from the password database and points
 // sh(1) at its rc file.  Redo that once, before the desktop shell launches
