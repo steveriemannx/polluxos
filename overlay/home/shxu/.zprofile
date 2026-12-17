@@ -5,6 +5,7 @@
 # The session scripts are installed in /usr/local/bin on a running system (see
 # overlay/usr/local/bin in the repository); a development machine keeps them in
 # ~/.local/bin, which is the fallback below.
+
 if [ "$(tty)" = "/dev/ttyv0" ] && [ -z "$DISPLAY" ] && [ -z "$WAYLAND_DISPLAY" ]; then
     BINDIR="${POLLUXDESK_BINDIR:-/usr/local/bin}"
     if [ ! -x "$BINDIR/polluxdesk-compositor-greeter" ]; then
@@ -12,6 +13,17 @@ if [ "$(tty)" = "/dev/ttyv0" ] && [ -z "$DISPLAY" ] && [ -z "$WAYLAND_DISPLAY" ]
     fi
     if [ ! -x "$BINDIR/polluxdesk-compositor-greeter" ]; then
         BINDIR="$HOME/projects-main/polluxos/build/polluxdesk/bin"
+    fi
+    # VirtualBox's VMSVGA adapter has no FreeBSD DRM driver, so /dev/dri is
+    # absent. Prefer a headless Wayland compositor served over VNC (wayvnc);
+    # fall back to the X11 backend inside Xorg if that helper is not installed.
+    if [ ! -c /dev/dri/card0 ] && [ ! -c /dev/dri/card1 ]; then
+        if [ -x /usr/local/bin/polluxdesk-headless-session ]; then
+            exec /usr/local/bin/polluxdesk-headless-session
+        fi
+        if [ -x /usr/local/bin/polluxdesk-x11-session ]; then
+            exec /usr/local/bin/startx /usr/local/bin/polluxdesk-x11-session -- :0 -config xorg-polluxos.conf -nolisten tcp > "$HOME/polluxos-x11-start.log" 2>&1
+        fi
     fi
     # /tmp is persistent on this installation, so a plain marker survives
     # reboot and would incorrectly suppress the login screen. Store the greeter

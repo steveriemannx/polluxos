@@ -1,0 +1,36 @@
+#!/bin/sh
+# PolluxOS session for VirtualBox: the VM's VMSVGA adapter has no FreeBSD DRM
+# driver, so run the wlroots compositor on its X11 backend inside Xorg (the
+# xf86-video-vmware driver drives the virtual SVGA adapter without KMS).
+#
+# The login flow is the normal PolluxOS one: the greeter script owns the
+# compositor and swaps polluxdesk_launcher <-> polluxdesk across login/logout.
+export WLR_BACKENDS=x11
+export WLR_X11_OUTPUTS=1
+export WLR_RENDERER_ALLOW_SOFTWARE=1
+# The compositor's X11 output is normally 1280x720. Match the X server, which
+# /usr/local/etc/X11/xorg-polluxos.conf pins to the host's 1440x900, so the
+# PolluxOS desktop and its bottom dock fit on the screen.
+export POLLUX_TEST_OUTPUT=1440x900
+# pam_xdg creates /var/run/xdg/<user> on console login. If the variable was not
+# set (for example an SSH-started test) and that directory is not writable, use
+# a per-user fallback so the compositor can still create its Wayland socket.
+if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+    XDG_RUNTIME_DIR="/var/run/xdg/${USER:-$(id -un)}"
+    if [ ! -d "$XDG_RUNTIME_DIR" ] || [ ! -w "$XDG_RUNTIME_DIR" ]; then
+        XDG_RUNTIME_DIR="$HOME/.xdg"
+    fi
+fi
+export XDG_RUNTIME_DIR
+mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
+chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+
+# Xorg has no window manager in this session. Keep keyboard focus on the
+# full-screen wlroots output window so the login page receives input.
+/usr/local/bin/polluxdesk-x11-focus &
+focus_pid=$!
+
+/usr/local/bin/polluxdesk-compositor-greeter
+rc=$?
+kill "$focus_pid" 2>/dev/null || true
+exit "$rc"

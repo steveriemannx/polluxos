@@ -115,8 +115,12 @@ inline U8String MapKnownPolluxIcon(const U8String& name, const U8String& exec)
         name == "Editor" || name == "Gedit") {
         return "polluxdesk/icons/editor.svg";
     }
+    if (name == "Chromium" || name == "Google Chrome" ||
+        exec == "chrome" || exec == "chromium") {
+        return "polluxdesk/icons/chromium.png";
+    }
     if (name == "浏览器" || name == "Firefox" ||
-        name == "Chromium" || name == "Browser") {
+        name == "Browser") {
         return "polluxdesk/icons/browser.svg";
     }
     if (name == "设置" || name == "屏幕与外观" ||

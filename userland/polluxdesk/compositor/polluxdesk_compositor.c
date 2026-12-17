@@ -5696,7 +5696,8 @@ static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
 	}
 
 	/* The dui shell is the desktop background: keep it at the bottom and never
-	 * focus it. New application windows open centered on the output. */
+	 * focus it. New application windows open centered in the work area, so the
+	 * bottom never runs under the dock. */
 	if (toplevel->is_desktop) {
 		struct wlr_box output_box;
 		server_get_output_box(toplevel->server, &output_box);
@@ -5708,13 +5709,22 @@ static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
 		wlr_scene_node_set_position(&toplevel->scene_tree->node,
 			output_box.x, output_box.y);
 	} else {
-		struct wlr_box output_box, window_box;
-		server_get_output_box(toplevel->server, &output_box);
+		struct wlr_box workarea_box, window_box;
+		server_get_workarea_box(toplevel->server, &workarea_box);
 		toplevel_visible_box(toplevel, &window_box);
-		int x = output_box.x + (output_box.width - window_box.width) / 2;
-		int y = output_box.y + (output_box.height - window_box.height) / 2;
-		if (x < output_box.x) { x = output_box.x; }
-		if (y < output_box.y) { y = output_box.y; }
+		int x = workarea_box.x + (workarea_box.width - window_box.width) / 2;
+		int y = workarea_box.y + (workarea_box.height - window_box.height) / 2;
+		if (x < workarea_box.x) { x = workarea_box.x; }
+		if (y < workarea_box.y) { y = workarea_box.y; }
+		/* Keep the bottom above the dock when it fits.  An oversized
+		 * window must still keep its titlebar below the menu bar, so the
+		 * final clamp never lifts the top above the work area. */
+		if (y + window_box.height > workarea_box.y + workarea_box.height) {
+			y = workarea_box.y + workarea_box.height - window_box.height;
+			if (y < workarea_box.y) {
+				y = workarea_box.y;
+			}
+		}
 		wlr_scene_node_set_position(&toplevel->scene_tree->node,
 			x, y);
 		/* New app windows open on top of everything (macOS behavior),
@@ -6102,23 +6112,18 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	wl_signal_add(&xdg_toplevel->events.request_fullscreen, &toplevel->request_fullscreen);
 }
 
-/* Answer the decoration mode the client asked for. CLIENT_SIDE is what a dui
- * window with a self-drawn titlebar requests: the compositor then skips its own
- * titlebar/traffic lights and only draws the drop shadow (see arrange_toplevel).
- * SERVER_SIDE keeps the compositor titlebar, which is what the desktop shell
- * windows and any client that does not negotiate expect. */
+/* PolluxOS owns every window titlebar.  Clients that ask for CLIENT_SIDE
+ * decoration (Chromium, Electron, some GTK/Qt apps) are answered with
+ * SERVER_SIDE so the compositor draws the macOS-style titlebar and traffic
+ * lights for them too, just like the desktop shell and dui windows. */
 static void xdg_toplevel_decoration_apply(struct polluxdesk_toplevel *toplevel) {
 	struct wlr_xdg_toplevel_decoration_v1 *decoration = toplevel->decoration;
 	if (decoration == NULL) {
 		return;
 	}
-	enum wlr_xdg_toplevel_decoration_v1_mode mode = decoration->requested_mode;
-	if (mode != WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE) {
-		mode = WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
-	}
-	wlr_xdg_toplevel_decoration_v1_set_mode(decoration, mode);
-	toplevel->client_side_decorated =
-		(mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+	wlr_xdg_toplevel_decoration_v1_set_mode(decoration,
+		WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+	toplevel->client_side_decorated = false;
 }
 
 static void xdg_toplevel_decoration_request_mode(struct wl_listener *listener, void *data) {

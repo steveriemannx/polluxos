@@ -40,7 +40,10 @@ fi
 export WLR_RENDERER_ALLOW_SOFTWARE=1
 # The greeter owns the real DRM seat; inherited display variables must not
 # make wlroots start as a nested Wayland compositor after reboot.
-unset WAYLAND_DISPLAY DISPLAY
+unset WAYLAND_DISPLAY
+if [ "${WLR_BACKENDS:-}" != "x11" ]; then
+    unset DISPLAY
+fi
 
 # Prefer GLES2 on the real DRM backend (much faster redraws); fall back to
 # pixman if EGL/GBM is unavailable on this hardware. The client is launched as
@@ -66,7 +69,10 @@ run_session() {
     pkill -x polluxdesk 2>/dev/null || true
     # Do not leak the socket selected by a failed renderer attempt into the
     # next attempt; that would make the fallback compositor nest on Wayland.
-    unset WAYLAND_DISPLAY DISPLAY
+    unset WAYLAND_DISPLAY
+    if [ "${WLR_BACKENDS:-}" != "x11" ]; then
+        unset DISPLAY
+    fi
     # Keep the previous attempt's log: if the compositor died, its last words
     # (and a crash backtrace) are the only diagnostic left.
     if [ -f "/tmp/polluxdesk-greeter.log" ]; then

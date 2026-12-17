@@ -85,7 +85,7 @@ void ActivityForm::GetCreateWindowAttributes(ui::WindowCreateAttributes& attrs)
 {
     attrs.m_bInitSizeDefined = true;
     attrs.m_szInitSize.cx = 980;
-    attrs.m_szInitSize.cy = 700;
+    attrs.m_szInitSize.cy = 620;
     attrs.m_bShadowAttached = false;
     attrs.m_bShadowAttachedDefined = true;
     attrs.m_bIsLayeredWindow = true;
