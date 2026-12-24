@@ -43,6 +43,9 @@ inline constexpr const char* kKeyTimezone     = "timezone";       // IANA name, 
 inline constexpr const char* kKeyLanguage     = "language";
 // Input source in use: "pinyin" (Chinese) or "en" (direct Latin input).
 inline constexpr const char* kKeyInputSource  = "input_source";
+
+// Touch two-finger-tap right click: 0=auto, 1=on, 2=off.
+inline constexpr const char* kKeyTwoFingerTap = "two_finger_tap";
 // Power policy.  Timeouts are in minutes and 0 means "never"; thresholds are
 // percentages and battery_warn=0 turns the warning off.  The compositor reads
 // the display keys for its idle blanking and the shell reads the rest for the
@@ -57,6 +60,19 @@ inline constexpr const char* kKeyBatteryCritical     = "battery_critical";
 // shell drops the dock launch animation while it is on; the exact caps live
 // in the compositor so the panel does not have to duplicate them.
 inline constexpr const char* kKeyLowPowerMode        = "low_power_mode";
+
+// A circular dimming spot for a stuck bright pixel.  X/Y are the spot's
+// centre in the output's logical pixels, diameter is in pixels, and
+// brightness is a percentage where 100 means no dimming and 0 means black.
+// The compositor draws it above every window, so these values are the only
+// channel the settings app needs to change it live.
+inline constexpr const char* kKeySpotFixEnabled    = "spot_fix_enabled";
+inline constexpr const char* kKeySpotFixX          = "spot_fix_x";
+inline constexpr const char* kKeySpotFixY          = "spot_fix_y";
+inline constexpr const char* kKeySpotFixDiameter   = "spot_fix_diameter";
+inline constexpr const char* kKeySpotFixBrightness = "spot_fix_brightness";
+inline constexpr int kSpotFixMinDiameter = 0;
+inline constexpr int kSpotFixMaxDiameter = 1024;
 
 // Wallpapers the compositor knows how to paint.
 inline constexpr const char* kWallpapers[] = { "blue", "purple", "dark", "green" };
@@ -78,6 +94,7 @@ struct Settings {
     std::string timezone;                      // IANA name; empty follows /etc/localtime
     std::string language;                      // "en,zh_CN"; empty follows LANG
     std::string inputSource = "pinyin";        // pinyin | en
+    int         twoFingerTap = 0;              // 0 auto, 1 on, 2 off
 
     // Power policy.  Minutes; 0 = never.  Defaults suit a laptop: blank the
     // screen after five minutes on battery and sleep after fifteen, but never
@@ -89,6 +106,15 @@ struct Settings {
     int batteryWarnPercent     = 20;           // 0 = warning off
     int batteryCriticalPercent = 5;
     bool lowPowerMode          = false;
+
+    // Stuck-pixel brightness spot.  The centre defaults to the middle of the
+    // Surface's 1368x912 logical output; the settings panel replaces it with
+    // the live output size and clamps the values.
+    bool spotFixEnabled = false;
+    int  spotFixX = 684;
+    int  spotFixY = 456;
+    int  spotFixDiameter = 120;
+    int  spotFixBrightness = 60;
 };
 
 // ---------------------------------------------------------------------------
@@ -532,6 +558,33 @@ inline Settings Load() {
                                            s.batteryCriticalPercent);
     if (!(v = ValueOf(lines, kKeyLowPowerMode)).empty()) {
         s.lowPowerMode = std::atoi(v.c_str()) != 0;
+    }
+
+    if (!(v = ValueOf(lines, kKeyTwoFingerTap)).empty()) {
+        int n = std::atoi(v.c_str());
+        if (n >= 0 && n <= 2) s.twoFingerTap = n;
+    }
+
+    if (!(v = ValueOf(lines, kKeySpotFixEnabled)).empty()) {
+        s.spotFixEnabled = std::atoi(v.c_str()) != 0;
+    }
+    if (!(v = ValueOf(lines, kKeySpotFixX)).empty()) {
+        int n = std::atoi(v.c_str());
+        if (n >= 0 && n <= 8192) s.spotFixX = n;
+    }
+    if (!(v = ValueOf(lines, kKeySpotFixY)).empty()) {
+        int n = std::atoi(v.c_str());
+        if (n >= 0 && n <= 8192) s.spotFixY = n;
+    }
+    if (!(v = ValueOf(lines, kKeySpotFixDiameter)).empty()) {
+        int n = std::atoi(v.c_str());
+        if (n >= kSpotFixMinDiameter && n <= kSpotFixMaxDiameter) {
+            s.spotFixDiameter = n;
+        }
+    }
+    if (!(v = ValueOf(lines, kKeySpotFixBrightness)).empty()) {
+        int n = std::atoi(v.c_str());
+        if (n >= 0 && n <= 100) s.spotFixBrightness = n;
     }
 
     s.dockIconPx = DockIconPx(s);

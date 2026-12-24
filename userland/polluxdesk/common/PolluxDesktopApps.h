@@ -199,9 +199,13 @@ inline void ScanDesktopApps(std::vector<DesktopApp>& apps)
 {
     const char* home = std::getenv("HOME");
     const U8String dirs[] = {
-        "/usr/local/share/applications",
-        U8String(home != nullptr ? home : "/home/shxu") +
+        // User overrides first: a ~/.local/share/applications entry with the
+        // same Name as a system one used to be discarded as a duplicate.
+        // That made the Chromium panel tile run the system Exec (plain
+        // `chrome`, no Wayland flag), which fails in PolluxDesk.
+        U8String(home != nullptr ? home : "/home/riemannx") +
             "/.local/share/applications",
+        "/usr/local/share/applications",
         "/usr/share/applications",
     };
 

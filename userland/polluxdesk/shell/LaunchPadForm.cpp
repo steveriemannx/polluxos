@@ -136,6 +136,11 @@ void LaunchPadForm::ScanDesktopApps(std::vector<DesktopApp>& apps)
                              "/polluxdesk_space\"";
         apps.push_back({ "文件扫描", spaceExec,
                          "public/filesystem/folder.svg" });
+
+        U8String spotfixExec = U8String("\"") + POLLUX_BIN +
+                               "/polluxdesk_spotfix\"";
+        apps.push_back({ "亮点修复", spotfixExec,
+                         "polluxdesk/icons/app-generic.svg" });
     }
     std::sort(apps.begin(), apps.end(),
               [](const DesktopApp& a, const DesktopApp& b) {

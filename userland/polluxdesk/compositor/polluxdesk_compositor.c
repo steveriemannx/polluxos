@@ -30,6 +30,7 @@
 #include <wlr/render/allocator.h>
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wlr_touch.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_idle_inhibit_v1.h>
@@ -176,6 +177,11 @@ struct polluxdesk_server {
 	struct wl_listener new_xdg_popup;
 	struct wl_listener new_xdg_decoration;
 	struct wl_list toplevels;
+	/* XWayland window views (for the compositor-drawn titlebar/hit tests). */
+	struct wl_list xwayland_views;
+	struct polluxdesk_xwayland_view *xwayland_dragging;
+	double xwayland_drag_dx;
+	double xwayland_drag_dy;
 
 	/* XWayland: the X11 windows (Tk, xterm, older toolkits).  wlroots
 	 * provides the XWM; the compositor owns the scene nodes. */
@@ -195,6 +201,11 @@ struct polluxdesk_server {
 	struct wl_listener cursor_button;
 	struct wl_listener cursor_axis;
 	struct wl_listener cursor_frame;
+	struct wl_listener cursor_touch_down;
+	struct wl_listener cursor_touch_motion;
+	struct wl_listener cursor_touch_up;
+	struct wl_listener cursor_touch_frame;
+	bool has_touch_device;
 	struct polluxdesk_toplevel *hovered_titlebar_toplevel;
 	int hovered_titlebar_button;
 	/* Whether the login screen is the surface currently on screen. The login
@@ -315,6 +326,19 @@ struct polluxdesk_server {
 	int sleep_ac_min;
 	bool low_power_mode;
 	time_t power_settings_mtime;
+
+	/* Circular dimming spot for a stuck bright pixel.  It is a root-level
+	 * scene buffer rather than a client window: it must cover every app and
+	 * the wallpaper, and it must never steal input from them. */
+	struct wlr_scene_tree *spot_fix_tree;
+	struct wlr_scene_buffer *spot_fix_buffer;
+	bool spot_fix_enabled;
+	int spot_fix_x;
+	int spot_fix_y;
+	int spot_fix_diameter;
+	int spot_fix_brightness;
+	int spot_fix_applied_diameter;
+	int spot_fix_applied_brightness;
 };
 
 struct polluxdesk_output {
@@ -1133,6 +1157,46 @@ static struct wlr_buffer *circle_button_buffer_create(
 			buf->pixels[y * size + x] =
 				((uint32_t)va << 24) | ((uint32_t)vr << 16) |
 				((uint32_t)vg << 8) | vb;
+		}
+	}
+	wlr_buffer_init(&buf->base, &shadow_buffer_impl, size, size);
+	return &buf->base;
+}
+
+/* Radial mask for the stuck-pixel dimmer: the centre is at full darkness,
+ * then the alpha fades smoothly to transparent at the rim.  A solid disc
+ * left a visible hard circle of its own on the white screen. */
+static struct wlr_buffer *spot_fix_mask_buffer_create(int size, int darkness) {
+	if (size < 1 || darkness <= 0) {
+		return NULL;
+	}
+	struct polluxdesk_shadow_buffer *buf = calloc(1, sizeof(*buf));
+	if (buf == NULL) {
+		return NULL;
+	}
+	buf->pixels = calloc((size_t)size * size, sizeof(uint32_t));
+	if (buf->pixels == NULL) {
+		free(buf);
+		return NULL;
+	}
+	const float centre = (float)size * 0.5f;
+	const float max_alpha = (float)darkness / 100.0f;
+	for (int y = 0; y < size; ++y) {
+		for (int x = 0; x < size; ++x) {
+			const float dx = (float)x + 0.5f - centre;
+			const float dy = (float)y + 0.5f - centre;
+			const float r = sqrtf(dx * dx + dy * dy) / centre;
+			/* Linear from the centre all the way to the rim: no flat
+			 * plateau.  The centre pixel has the full requested darkness
+			 * and the alpha reaches zero continuously at r = 1. */
+			float coverage = 1.0f - r;
+			if (coverage < 0.0f) {
+				coverage = 0.0f;
+			}
+			const uint8_t a =
+				(uint8_t)(coverage * max_alpha * 255.0f + 0.5f);
+			/* Premultiplied black: only the alpha byte is non-zero. */
+			buf->pixels[y * size + x] = (uint32_t)a << 24;
 		}
 	}
 	wlr_buffer_init(&buf->base, &shadow_buffer_impl, size, size);
@@ -1988,7 +2052,8 @@ static void ime_sync_focus(struct polluxdesk_server *server) {
 		return;
 	}
 	ime_cancel(server);
-	if (server->ime_target != NULL) {
+	if (server->ime_target != NULL &&
+			server->ime_target->wlr->focused_surface != NULL) {
 		wlr_text_input_v3_send_leave(server->ime_target->wlr);
 	}
 	server->ime_target = match;
@@ -3232,12 +3297,25 @@ static void server_session_starting(struct polluxdesk_server *server) {
 	server_transition_pump(server, true);
 }
 
+static void xwayland_raise_focused_view(struct polluxdesk_server *server);
+
+static struct polluxdesk_xwayland_view *server_get_xwayland_fullscreen(
+		struct polluxdesk_server *server);
+static void xwayland_view_arrange(struct polluxdesk_xwayland_view *view);
+static bool xwayland_finish_pending_thumb(struct polluxdesk_server *server,
+		unsigned long id);
+static void xwayland_finish_stale_thumbnails(struct polluxdesk_server *server,
+		const struct timespec *now);
+
 static void server_raise_shell_layers(struct polluxdesk_server *server) {
 	struct polluxdesk_toplevel *shell = server_get_desktop(server);
 	struct polluxdesk_toplevel *dock = server_get_dock(server);
 	struct polluxdesk_toplevel *menu_bar = server_get_menu_bar(server);
 	struct polluxdesk_toplevel *login_shell = server_get_login_shell(server);
 	struct polluxdesk_toplevel *fullscreen = server_get_fullscreen(server);
+	struct polluxdesk_xwayland_view *xwayland_fullscreen =
+		server_get_xwayland_fullscreen(server);
+	bool fullscreen_active = fullscreen != NULL || xwayland_fullscreen != NULL;
 	struct polluxdesk_toplevel *overlay = server_get_overlay(server);
 	bool desktop_session_active = shell != NULL;
 	bool was_login_visible = server->login_shell_visible;
@@ -3328,11 +3406,11 @@ static void server_raise_shell_layers(struct polluxdesk_server *server) {
 	}
 	if (dock != NULL) {
 		wlr_scene_node_set_enabled(&dock->scene_tree->node,
-			desktop_session_active && fullscreen == NULL);
+			desktop_session_active && !fullscreen_active);
 	}
 	if (menu_bar != NULL) {
 		bool visible = desktop_session_active &&
-			(fullscreen == NULL || server->fullscreen_chrome_visible ||
+			(!fullscreen_active || server->fullscreen_chrome_visible ||
 			 menu_bar->menu_open);
 		wlr_scene_node_set_enabled(&menu_bar->scene_tree->node, visible);
 	}
@@ -3350,15 +3428,18 @@ static void server_raise_shell_layers(struct polluxdesk_server *server) {
 			wlr_scene_node_raise_to_top(&toplevel->scene_tree->node);
 		}
 	}
+	if (!(shell != NULL && shell->menu_open)) {
+		xwayland_raise_focused_view(server);
+	}
 	if (dock != NULL) {
-		if (fullscreen == NULL) {
+		if (!fullscreen_active) {
 			wlr_scene_node_raise_to_top(&dock->scene_tree->node);
 		}
 	}
 	if (fullscreen != NULL) {
 		wlr_scene_node_raise_to_top(&fullscreen->scene_tree->node);
 	}
-	if (menu_bar != NULL && (fullscreen == NULL ||
+	if (menu_bar != NULL && (!fullscreen_active ||
 			server->fullscreen_chrome_visible || menu_bar->menu_open)) {
 		wlr_scene_node_raise_to_top(&menu_bar->scene_tree->node);
 	}
@@ -3367,6 +3448,9 @@ static void server_raise_shell_layers(struct polluxdesk_server *server) {
 	}
 	if (server->window_menu_open && server->window_menu_tree != NULL) {
 		wlr_scene_node_raise_to_top(&server->window_menu_tree->node);
+	}
+	if (server->spot_fix_tree != NULL) {
+		wlr_scene_node_raise_to_top(&server->spot_fix_tree->node);
 	}
 	if (was_login_visible) {
 		server_force_full_damage(server);
@@ -3391,7 +3475,9 @@ static int login_transition_timer_cb(void *data) {
 
 static void server_update_fullscreen_chrome(struct polluxdesk_server *server) {
 	struct polluxdesk_toplevel *fullscreen = server_get_fullscreen(server);
-	if (fullscreen == NULL) {
+	struct polluxdesk_xwayland_view *xwayland_fullscreen =
+		server_get_xwayland_fullscreen(server);
+	if (fullscreen == NULL && xwayland_fullscreen == NULL) {
 		if (server->fullscreen_chrome_visible) {
 			server->fullscreen_chrome_visible = false;
 			server_raise_shell_layers(server);
@@ -3410,7 +3496,12 @@ static void server_update_fullscreen_chrome(struct polluxdesk_server *server) {
 		return;
 	}
 	server->fullscreen_chrome_visible = visible;
-	arrange_toplevel(fullscreen);
+	if (fullscreen != NULL) {
+		arrange_toplevel(fullscreen);
+	}
+	if (xwayland_fullscreen != NULL) {
+		xwayland_view_arrange(xwayland_fullscreen);
+	}
 	server_raise_shell_layers(server);
 }
 
@@ -3454,6 +3545,9 @@ static void state_sanitize(const char *src, char *dst, size_t size) {
 	}
 	dst[i] = '\0';
 }
+
+static void xwayland_write_window_state(FILE *file,
+		struct polluxdesk_server *server, struct wlr_surface *focused);
 
 static void write_window_state(struct polluxdesk_server *server) {
 	const char *home = getenv("HOME");
@@ -3531,6 +3625,8 @@ static void write_window_state(struct polluxdesk_server *server) {
 			toplevel->xdg_toplevel->base->geometry.height,
 			(long)pid);
 	}
+
+	xwayland_write_window_state(file, server, focused);
 
 	fflush(file);
 	fsync(fileno(file));
@@ -3699,6 +3795,9 @@ static void finish_pending_thumb(struct polluxdesk_server *server,
 		toplevel_finish_thumb(toplevel);
 		write_window_state(server);
 		return;
+	}
+	if (xwayland_finish_pending_thumb(server, id)) {
+		write_window_state(server);
 	}
 }
 
@@ -3884,6 +3983,8 @@ static void window_menu_activate(struct polluxdesk_server *server, int item) {
 	}
 }
 
+static void xwayland_view_deactivate_surface(struct wlr_surface *surface);
+
 static void focus_toplevel(struct polluxdesk_toplevel *toplevel) {
 	/* Note: this function only deals with keyboard focus. */
 	if (toplevel == NULL || toplevel->is_desktop || toplevel->is_dock ||
@@ -3945,6 +4046,10 @@ static void focus_toplevel(struct polluxdesk_toplevel *toplevel) {
 			}
 		}
 	}
+	if (prev_surface != NULL &&
+			wlr_xdg_toplevel_try_from_wlr_surface(prev_surface) == NULL) {
+		xwayland_view_deactivate_surface(prev_surface);
+	}
 	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
 	/* Move the toplevel to the front */
 	wlr_scene_node_raise_to_top(&toplevel->scene_tree->node);
@@ -3971,6 +4076,9 @@ static void focus_toplevel(struct polluxdesk_toplevel *toplevel) {
 /* Bring back a window the shell asked for by id, which is the pointer value
  * published in state.conf. The shell has no protocol of its own to call, so
  * the request arrives as a window title; see xdg_toplevel_set_title. */
+static bool xwayland_restore_minimized(struct polluxdesk_server *server,
+		unsigned long id);
+
 static void restore_minimized(struct polluxdesk_server *server,
 		unsigned long id) {
 	struct polluxdesk_toplevel *toplevel;
@@ -3983,6 +4091,7 @@ static void restore_minimized(struct polluxdesk_server *server,
 		focus_toplevel(toplevel);
 		return;
 	}
+	xwayland_restore_minimized(server, id);
 }
 
 static void keyboard_handle_modifiers(
@@ -4002,6 +4111,10 @@ static void keyboard_handle_modifiers(
 	wlr_seat_keyboard_notify_modifiers(keyboard->server->seat,
 		&keyboard->wlr_keyboard->modifiers);
 }
+
+struct polluxdesk_xwayland_view;
+static void xwayland_view_toggle_fullscreen(struct polluxdesk_xwayland_view *view);
+static void xwayland_view_toggle_maximize(struct polluxdesk_xwayland_view *view);
 
 static bool handle_keybinding(struct polluxdesk_server *server, xkb_keysym_t sym) {
 	/*
@@ -4033,6 +4146,12 @@ static bool handle_keybinding(struct polluxdesk_server *server, xkb_keysym_t sym
 			struct wlr_scene_tree *tree = xdg_toplevel->base->data;
 			struct polluxdesk_toplevel *toplevel = tree->node.data;
 			toggle_fullscreen(toplevel);
+		} else if (surface != NULL) {
+			struct wlr_xwayland_surface *xsurface =
+				wlr_xwayland_surface_try_from_wlr_surface(surface);
+			if (xsurface != NULL && xsurface->data != NULL) {
+				xwayland_view_toggle_fullscreen(xsurface->data);
+			}
 		}
 		break;
 	}
@@ -4044,6 +4163,12 @@ static bool handle_keybinding(struct polluxdesk_server *server, xkb_keysym_t sym
 		if (xdg_toplevel != NULL && xdg_toplevel->base->data != NULL) {
 			struct wlr_scene_tree *tree = xdg_toplevel->base->data;
 			toggle_maximize(tree->node.data);
+		} else if (surface != NULL) {
+			struct wlr_xwayland_surface *xsurface =
+				wlr_xwayland_surface_try_from_wlr_surface(surface);
+			if (xsurface != NULL && xsurface->data != NULL) {
+				xwayland_view_toggle_maximize(xsurface->data);
+			}
 		}
 		break;
 	}
@@ -4152,6 +4277,9 @@ static void update_seat_capabilities(struct polluxdesk_server *server) {
 	if (!wl_list_empty(&server->keyboards) ||
 			getenv("POLLUX_VIRTUAL_INPUT") != NULL) {
 		caps |= WL_SEAT_CAPABILITY_KEYBOARD;
+	}
+	if (server->has_touch_device) {
+		caps |= WL_SEAT_CAPABILITY_TOUCH;
 	}
 	wlr_seat_set_capabilities(server->seat, caps);
 }
@@ -4370,6 +4498,10 @@ static void server_new_input(struct wl_listener *listener, void *data) {
 	case WLR_INPUT_DEVICE_POINTER:
 		server_new_pointer(server, device);
 		break;
+	case WLR_INPUT_DEVICE_TOUCH:
+		server->has_touch_device = true;
+		wlr_cursor_attach_input_device(server->cursor, device);
+		break;
 	default:
 		break;
 	}
@@ -4377,6 +4509,190 @@ static void server_new_input(struct wl_listener *listener, void *data) {
 	 * communiciated to the client. In TinyWL we always have a cursor, even if
 	 * there are no pointer devices, so we always include that capability. */
 	update_seat_capabilities(server);
+}
+
+static bool take_requested_cursor_rotation(int *angle) {
+	FILE *file = fopen("/tmp/polluxdesk-cursor-angle", "r");
+	if (file == NULL) {
+		return false;
+	}
+	int value = 0;
+	bool ok = fscanf(file, "%d", &value) == 1;
+	fclose(file);
+	remove("/tmp/polluxdesk-cursor-angle");
+	if (!ok) {
+		return false;
+	}
+	*angle = value;
+	return true;
+}
+
+static bool server_try_set_rotated_client_cursor(
+		struct polluxdesk_server *server, struct wlr_surface *surface,
+		int32_t hotspot_x, int32_t hotspot_y, int angle_degrees) {
+	int width = surface->current.width;
+	int height = surface->current.height;
+	struct wlr_buffer *source = surface->current.buffer;
+	wlr_log(WLR_INFO, "cursor rotation try: %dx%d hotspot %d,%d angle %d buffer=%p",
+		width, height, hotspot_x, hotspot_y, angle_degrees, (void *)source);
+	if (source == NULL || width < 1 || height < 1 ||
+			width > 512 || height > 512) {
+		wlr_log(WLR_INFO, "cursor rotation skipped: invalid source/dimensions");
+		return false;
+	}
+	double radians = (double)angle_degrees * 3.14159265358979323846 / 180.0;
+	double c = cos(radians);
+	double s = sin(radians);
+	int new_width = (int)ceil(fabs(width * c) + fabs(height * s));
+	int new_height = (int)ceil(fabs(width * s) + fabs(height * c));
+	if (new_width < 1 || new_height < 1 ||
+			new_width > 1024 || new_height > 1024) {
+		return false;
+	}
+	void *data = NULL;
+	uint32_t format = 0;
+	size_t stride = 0;
+	if (!wlr_buffer_begin_data_ptr_access(source,
+			WLR_BUFFER_DATA_PTR_ACCESS_READ, &data, &format, &stride)) {
+		wlr_log(WLR_INFO, "cursor rotation skipped: data_ptr_access failed");
+		return false;
+	}
+	if (format != DRM_FORMAT_ARGB8888 && format != DRM_FORMAT_XRGB8888) {
+		wlr_log(WLR_INFO, "cursor rotation skipped: unsupported format 0x%x", format);
+		wlr_buffer_end_data_ptr_access(source);
+		return false;
+	}
+	wlr_log(WLR_INFO, "cursor rotation source: format=0x%x stride=%zu", format, stride);
+	FILE *cursor_dump = fopen("/tmp/polluxdesk-cursor-source.raw", "wb");
+	if (cursor_dump != NULL) {
+		fprintf(cursor_dump, "%d %d %d %d %u %zu\n",
+			width, height, hotspot_x, hotspot_y, format, stride);
+		for (int row = 0; row < height; ++row) {
+			fwrite((const uint8_t *)data + (size_t)row * stride, 4,
+				(size_t)width, cursor_dump);
+		}
+		fclose(cursor_dump);
+	}
+	struct polluxdesk_shadow_buffer *rotated =
+		calloc(1, sizeof(*rotated));
+	if (rotated == NULL) {
+		wlr_log(WLR_INFO, "cursor rotation skipped: calloc failed");
+		wlr_buffer_end_data_ptr_access(source);
+		return false;
+	}
+	rotated->pixels = calloc((size_t)new_width * new_height, sizeof(uint32_t));
+	if (rotated->pixels == NULL) {
+		wlr_log(WLR_INFO, "cursor rotation skipped: pixel calloc failed");
+		free(rotated);
+		wlr_buffer_end_data_ptr_access(source);
+		return false;
+	}
+	wlr_buffer_init(&rotated->base, &shadow_buffer_impl,
+		new_width, new_height);
+	double cx = width / 2.0;
+	double cy = height / 2.0;
+	double ncx = new_width / 2.0;
+	double ncy = new_height / 2.0;
+	for (int y = 0; y < new_height; ++y) {
+		for (int x = 0; x < new_width; ++x) {
+			double dx = x + 0.5 - ncx;
+			double dy = y + 0.5 - ncy;
+			double sx = cx + dx * c + dy * s;
+			double sy = cy - dx * s + dy * c;
+			int ix = (int)floor(sx);
+			int iy = (int)floor(sy);
+			if (ix < 0 || ix >= width || iy < 0 || iy >= height) {
+				continue;
+			}
+			uint32_t pixel = 0;
+			memcpy(&pixel, (const uint8_t *)data +
+				(size_t)iy * stride + (size_t)ix * 4, 4);
+			if (format == DRM_FORMAT_XRGB8888) {
+				pixel |= 0xFF000000u;
+			}
+			rotated->pixels[y * new_width + x] = pixel;
+		}
+	}
+	wlr_buffer_end_data_ptr_access(source);
+	long new_hx = lround(ncx + (hotspot_x - cx) * c -
+		(hotspot_y - cy) * s);
+	long new_hy = lround(ncy + (hotspot_x - cx) * s +
+		(hotspot_y - cy) * c);
+	if (new_hx < 0) new_hx = 0;
+	if (new_hx >= new_width) new_hx = new_width - 1;
+	if (new_hy < 0) new_hy = 0;
+	if (new_hy >= new_height) new_hy = new_height - 1;
+	wlr_cursor_set_buffer(server->cursor, &rotated->base,
+		(int32_t)new_hx, (int32_t)new_hy, 1.0f);
+	wlr_buffer_drop(&rotated->base);
+	wlr_log(WLR_INFO, "rotated cursor surface %dx%d hotspot %d,%d by %d deg -> %dx%d hotspot %ld,%ld",
+		width, height, hotspot_x, hotspot_y, angle_degrees,
+		new_width, new_height, new_hx, new_hy);
+	return true;
+}
+
+struct cursor_rotation_pending {
+	struct wl_listener commit;
+	struct wl_listener destroy;
+	struct polluxdesk_server *server;
+	struct wlr_surface *surface;
+	int angle;
+	int32_t hotspot_x, hotspot_y;
+};
+static struct cursor_rotation_pending *g_cursor_rotation_pending;
+
+static void cursor_rotation_discard_pending(void) {
+	if (g_cursor_rotation_pending == NULL) {
+		return;
+	}
+	wl_list_remove(&g_cursor_rotation_pending->commit.link);
+	wl_list_remove(&g_cursor_rotation_pending->destroy.link);
+	free(g_cursor_rotation_pending);
+	g_cursor_rotation_pending = NULL;
+}
+
+static void cursor_rotation_on_commit(struct wl_listener *listener,
+		void *data) {
+	(void)data;
+	struct cursor_rotation_pending *pending =
+		wl_container_of(listener, pending, commit);
+	if (pending->surface->current.buffer == NULL) {
+		return;
+	}
+	if (!server_try_set_rotated_client_cursor(pending->server,
+			pending->surface, pending->hotspot_x, pending->hotspot_y,
+			pending->angle)) {
+		wlr_log(WLR_INFO, "cursor rotation after commit failed; keeping normal cursor");
+	}
+	cursor_rotation_discard_pending();
+}
+
+static void cursor_rotation_on_destroy(struct wl_listener *listener,
+		void *data) {
+	(void)data;
+	struct cursor_rotation_pending *pending =
+		wl_container_of(listener, pending, destroy);
+	cursor_rotation_discard_pending();
+}
+
+static void cursor_rotation_schedule(struct polluxdesk_server *server,
+		struct wlr_surface *surface, int32_t hotspot_x, int32_t hotspot_y,
+		int angle) {
+	cursor_rotation_discard_pending();
+	struct cursor_rotation_pending *pending = calloc(1, sizeof(*pending));
+	if (pending == NULL) {
+		return;
+	}
+	pending->server = server;
+	pending->surface = surface;
+	pending->angle = angle;
+	pending->hotspot_x = hotspot_x;
+	pending->hotspot_y = hotspot_y;
+	pending->commit.notify = cursor_rotation_on_commit;
+	pending->destroy.notify = cursor_rotation_on_destroy;
+	wl_signal_add(&surface->events.commit, &pending->commit);
+	wl_signal_add(&surface->events.destroy, &pending->destroy);
+	g_cursor_rotation_pending = pending;
 }
 
 static void seat_request_cursor(struct wl_listener *listener, void *data) {
@@ -4393,8 +4709,23 @@ static void seat_request_cursor(struct wl_listener *listener, void *data) {
 		 * provided surface as the cursor image. It will set the hardware cursor
 		 * on the output that it's currently on and continue to do so as the
 		 * cursor moves between outputs. */
-		wlr_cursor_set_surface(server->cursor, event->surface,
-				event->hotspot_x, event->hotspot_y);
+		int rotate_angle = 0;
+		if (event->surface != NULL &&
+				take_requested_cursor_rotation(&rotate_angle)) {
+			/* Chromium often calls set_cursor before committing the cursor
+			 * surface's first buffer.  In that case install the normal surface
+			 * now and rotate it as soon as its buffer is committed. */
+			if (!server_try_set_rotated_client_cursor(server, event->surface,
+					event->hotspot_x, event->hotspot_y, rotate_angle)) {
+				wlr_cursor_set_surface(server->cursor, event->surface,
+						event->hotspot_x, event->hotspot_y);
+				cursor_rotation_schedule(server, event->surface,
+						event->hotspot_x, event->hotspot_y, rotate_angle);
+			}
+		} else {
+			wlr_cursor_set_surface(server->cursor, event->surface,
+					event->hotspot_x, event->hotspot_y);
+		}
 	}
 }
 
@@ -4437,6 +4768,9 @@ static struct polluxdesk_toplevel *scene_node_get_toplevel(struct wlr_scene_node
 	/* Window chrome nodes and the window tree itself all carry the toplevel
 	 * pointer in node.data; popups / background stripes don't. */
 	while (node != NULL && node->data == NULL) {
+		if (node->parent == NULL) {
+			return NULL;
+		}
 		node = &node->parent->node;
 	}
 	return node != NULL ? node->data : NULL;
@@ -4503,6 +4837,11 @@ static struct wlr_scene_node *scene_node_at_toplevel(
 static uint32_t toplevel_resize_edges_at(struct polluxdesk_toplevel *toplevel,
 		double lx, double ly);
 
+static struct wlr_scene_node *xwayland_scene_node_at(
+		struct polluxdesk_server *server, double lx, double ly,
+		double *sx, double *sy);
+static bool xwayland_surface_is_focused(struct polluxdesk_server *server);
+
 static struct polluxdesk_toplevel *desktop_toplevel_at(
 		struct polluxdesk_server *server, double lx, double ly,
 		struct wlr_surface **surface, double *sx, double *sy,
@@ -4536,6 +4875,20 @@ static struct polluxdesk_toplevel *desktop_toplevel_at(
 				node = app_node;
 				toplevel = candidate;
 				break;
+			}
+		}
+		/* XWayland views are not in server->toplevels (that list is
+		 * polluxdesk_toplevel only), so the xdg passthrough above cannot
+		 * find them.  The desktop wallpaper is always the topmost scene
+		 * node, so without this the click still resolves to the desktop
+		 * and the XWayland view can never be focused again. */
+		if (toplevel == passthrough_shell ||
+				xwayland_surface_is_focused(server)) {
+			struct wlr_scene_node *xw_node =
+				xwayland_scene_node_at(server, lx, ly, sx, sy);
+			if (xw_node != NULL) {
+				node = xw_node;
+				toplevel = NULL;
 			}
 		}
 		/* Outside the visible dock and any application, pass events to the
@@ -4933,8 +5286,21 @@ static void process_cursor_resize(struct polluxdesk_server *server) {
 		new_content_width, new_content_height);
 }
 
+struct polluxdesk_xwayland_view;
+static struct polluxdesk_xwayland_view *xwayland_view_from_node(
+		struct polluxdesk_server *server, struct wlr_scene_node *node);
+static bool xwayland_view_drag_motion(struct polluxdesk_server *server);
+static void xwayland_view_end_drag(struct polluxdesk_server *server);
+static bool xwayland_view_handle_titlebar_press(
+		struct polluxdesk_server *server, struct wlr_scene_node *node);
+static void focus_xwayland_view(struct polluxdesk_xwayland_view *view);
+static void xwayland_view_deactivate_surface(struct wlr_surface *surface);
+
 static void process_cursor_motion(struct polluxdesk_server *server, uint32_t time) {
 	server_update_fullscreen_chrome(server);
+	if (xwayland_view_drag_motion(server)) {
+		return;
+	}
 	/* If the mode is non-passthrough, delegate to those functions. */
 	if (server->cursor_mode == POLLUXDESK_CURSOR_MOVE) {
 		process_cursor_move(server);
@@ -5052,6 +5418,86 @@ static void server_cursor_motion_absolute(
 	process_cursor_motion(server, event->time_msec);
 }
 
+static void server_cursor_touch_down(struct wl_listener *listener,
+		void *data) {
+	struct polluxdesk_server *server =
+		wl_container_of(listener, server, cursor_touch_down);
+	struct wlr_touch_down_event *event = data;
+
+	double lx, ly;
+	wlr_cursor_absolute_to_layout_coords(server->cursor,
+		&event->touch->base, event->x, event->y, &lx, &ly);
+
+	struct wlr_surface *surface = NULL;
+	double sx = 0, sy = 0;
+	struct wlr_scene_node *node = NULL;
+	struct polluxdesk_toplevel *toplevel = desktop_toplevel_at(server,
+		lx, ly, &surface, &sx, &sy, &node);
+	if (toplevel == NULL || surface == NULL) {
+		return;
+	}
+
+	power_note_activity(server);
+	wlr_seat_touch_notify_down(server->seat, surface, event->time_msec,
+		event->touch_id, sx, sy);
+}
+
+static void server_cursor_touch_motion(struct wl_listener *listener,
+		void *data) {
+	struct polluxdesk_server *server =
+		wl_container_of(listener, server, cursor_touch_motion);
+	struct wlr_touch_motion_event *event = data;
+
+	if (wlr_seat_touch_get_point(server->seat, event->touch_id) == NULL) {
+		return;
+	}
+
+	double lx, ly;
+	wlr_cursor_absolute_to_layout_coords(server->cursor,
+		&event->touch->base, event->x, event->y, &lx, &ly);
+
+	struct wlr_surface *surface = NULL;
+	double sx = 0, sy = 0;
+	struct wlr_scene_node *node = NULL;
+	struct polluxdesk_toplevel *toplevel = desktop_toplevel_at(server,
+		lx, ly, &surface, &sx, &sy, &node);
+	if (toplevel != NULL && surface != NULL) {
+		wlr_seat_touch_point_focus(server->seat, surface,
+			event->time_msec, event->touch_id, sx, sy);
+		wlr_seat_touch_notify_motion(server->seat, event->time_msec,
+			event->touch_id, sx, sy);
+	} else {
+		wlr_seat_touch_point_clear_focus(server->seat,
+			event->time_msec, event->touch_id);
+	}
+
+	power_note_activity(server);
+}
+
+static void server_cursor_touch_up(struct wl_listener *listener,
+		void *data) {
+	struct polluxdesk_server *server =
+		wl_container_of(listener, server, cursor_touch_up);
+	struct wlr_touch_up_event *event = data;
+
+	if (wlr_seat_touch_get_point(server->seat, event->touch_id) == NULL) {
+		return;
+	}
+
+	power_note_activity(server);
+	wlr_seat_touch_notify_up(server->seat, event->time_msec,
+		event->touch_id);
+}
+
+static void server_cursor_touch_frame(struct wl_listener *listener,
+		void *data) {
+	struct polluxdesk_server *server =
+		wl_container_of(listener, server, cursor_touch_frame);
+	(void)data;
+	wlr_seat_touch_notify_frame(server->seat);
+}
+
+
 static void server_cursor_button(struct wl_listener *listener, void *data) {
 	/* This event is forwarded by the cursor when a pointer emits a button
 	 * event. Button presses on the server-drawn titlebar stay in the
@@ -5062,6 +5508,10 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 	power_note_activity(server);
 
 	if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
+		if (server->xwayland_dragging != NULL) {
+			xwayland_view_end_drag(server);
+			return;
+		}
 		/* The window menu swallows the release that belongs to a press it
 		 * already handled, so the client never sees a half-click. */
 		if (server->window_menu_open) {
@@ -5145,6 +5595,14 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 	struct polluxdesk_toplevel *toplevel = desktop_toplevel_at(server,
 		server->cursor->x, server->cursor->y, NULL, &sx, &sy, &node);
 	if (toplevel == NULL) {
+		struct polluxdesk_xwayland_view *xview =
+			xwayland_view_from_node(server, node);
+		if (xview != NULL) {
+			if (xwayland_view_handle_titlebar_press(server, node)) {
+				return;
+			}
+			focus_xwayland_view(xview);
+		}
 		wlr_seat_pointer_notify_button(server->seat,
 			event->time_msec, event->button, event->state);
 		return;
@@ -5242,6 +5700,41 @@ static void server_cursor_frame(struct wl_listener *listener, void *data) {
 	wlr_seat_pointer_notify_frame(server->seat);
 }
 
+/* Recompute the circular dimmer from the fields loaded by
+ * reload_user_settings().  The buffer is only regenerated when its diameter
+ * or alpha changes; moving it just updates the scene node position. */
+static void spot_fix_update(struct polluxdesk_server *server) {
+	if (server->spot_fix_tree == NULL || server->spot_fix_buffer == NULL) {
+		return;
+	}
+	const int diameter = server->spot_fix_diameter;
+	const int brightness = server->spot_fix_brightness;
+	if (!server->spot_fix_enabled || diameter < 2 || brightness >= 100) {
+		wlr_scene_node_set_enabled(&server->spot_fix_buffer->node, false);
+		return;
+	}
+	if (server->spot_fix_applied_diameter != diameter ||
+			server->spot_fix_applied_brightness != brightness) {
+		struct wlr_buffer *buffer =
+			spot_fix_mask_buffer_create(diameter, 100 - brightness);
+		if (buffer == NULL) {
+			return;
+		}
+		wlr_scene_buffer_set_buffer(server->spot_fix_buffer, buffer);
+		wlr_buffer_drop(buffer);
+		server->spot_fix_applied_diameter = diameter;
+		server->spot_fix_applied_brightness = brightness;
+	}
+	struct wlr_box box;
+	server_get_output_box(server, &box);
+	const int centre_x = box.x + server->spot_fix_x;
+	const int centre_y = box.y + server->spot_fix_y;
+	wlr_scene_node_set_position(&server->spot_fix_buffer->node,
+		centre_x - diameter / 2, centre_y - diameter / 2);
+	wlr_scene_node_set_enabled(&server->spot_fix_buffer->node, true);
+	wlr_scene_node_raise_to_top(&server->spot_fix_tree->node);
+}
+
 /* Reload the small user configuration written by polluxdesk_settings. This is
  * deliberately file-based: the settings client remains a normal dui app and
  * does not need a private Wayland protocol just to change the wallpaper. */
@@ -5264,6 +5757,11 @@ static void reload_user_settings(struct polluxdesk_server *server) {
 	int sleep_battery = server->sleep_battery_min;
 	int sleep_ac = server->sleep_ac_min;
 	bool low_power = server->low_power_mode;
+	int spot_fix_x = -1;
+	int spot_fix_y = -1;
+	int spot_fix_diameter = 120;
+	int spot_fix_brightness = 60;
+	bool spot_fix_enabled = false;
 	char line[128];
 	while (fgets(line, sizeof(line), file) != NULL) {
 		int value = 0;
@@ -5288,6 +5786,19 @@ static void reload_user_settings(struct polluxdesk_server *server) {
 			if (sscanf(line + 15, "%d", &enabled) == 1) {
 				low_power = enabled != 0;
 			}
+		} else if (strncmp(line, "spot_fix_enabled=", 17) == 0) {
+			int enabled = 0;
+			if (sscanf(line + 17, "%d", &enabled) == 1) {
+				spot_fix_enabled = enabled != 0;
+			}
+		} else if (strncmp(line, "spot_fix_x=", 11) == 0) {
+			sscanf(line + 11, "%d", &spot_fix_x);
+		} else if (strncmp(line, "spot_fix_y=", 11) == 0) {
+			sscanf(line + 11, "%d", &spot_fix_y);
+		} else if (strncmp(line, "spot_fix_diameter=", 18) == 0) {
+			sscanf(line + 18, "%d", &spot_fix_diameter);
+		} else if (strncmp(line, "spot_fix_brightness=", 20) == 0) {
+			sscanf(line + 20, "%d", &spot_fix_brightness);
 		}
 	}
 	fclose(file);
@@ -5300,6 +5811,21 @@ static void reload_user_settings(struct polluxdesk_server *server) {
 	server->sleep_battery_min = sleep_battery > 1440 ? 1440 : sleep_battery;
 	server->sleep_ac_min = sleep_ac > 1440 ? 1440 : sleep_ac;
 	server->low_power_mode = low_power;
+
+	struct wlr_box spot_box;
+	server_get_output_box(server, &spot_box);
+	if (spot_fix_x < 0) { spot_fix_x = spot_box.x + spot_box.width / 2; }
+	if (spot_fix_y < 0) { spot_fix_y = spot_box.y + spot_box.height / 2; }
+	if (spot_fix_diameter < 0) { spot_fix_diameter = 0; }
+	if (spot_fix_diameter > 1024) { spot_fix_diameter = 1024; }
+	if (spot_fix_brightness < 0) { spot_fix_brightness = 0; }
+	if (spot_fix_brightness > 100) { spot_fix_brightness = 100; }
+	server->spot_fix_enabled = spot_fix_enabled;
+	server->spot_fix_x = spot_fix_x;
+	server->spot_fix_y = spot_fix_y;
+	server->spot_fix_diameter = spot_fix_diameter;
+	server->spot_fix_brightness = spot_fix_brightness;
+	spot_fix_update(server);
 
 	if (strcmp(wallpaper, "purple") == 0) {
 		gBackgroundTop[0] = 0.48f; gBackgroundTop[1] = 0.35f; gBackgroundTop[2] = 0.78f;
@@ -5457,6 +5983,7 @@ static void output_frame(struct wl_listener *listener, void *data) {
 			write_window_state(output->server);
 		}
 	}
+	xwayland_finish_stale_thumbnails(output->server, &now);
 
 	if (g_settings_reload) {
 		g_settings_reload = 0;
@@ -5468,6 +5995,15 @@ static void output_frame(struct wl_listener *listener, void *data) {
 
 	/* Keep the Big Sur gradient wallpaper in sync with output resizes. */
 	update_background(output);
+
+	/* The dimming spot must sit above everything.  Menus, the IME candidate
+	 * strip and the snap preview can raise themselves during an event; by
+	 * the time the scene is committed for this frame, re-assert the spot on
+	 * top.  wlr_scene_node_raise_to_top() is a no-op when it already is the
+	 * top child, so this costs nothing on an idle desktop. */
+	if (output->server->spot_fix_tree != NULL) {
+		wlr_scene_node_raise_to_top(&output->server->spot_fix_tree->node);
+	}
 
 	/* Render the scene only when something actually changed, and send
 	 * frame_done only for rendered frames. Sending frame_done on every vblank
@@ -5712,6 +6248,26 @@ static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
 		struct wlr_box workarea_box, window_box;
 		server_get_workarea_box(toplevel->server, &workarea_box);
 		toplevel_visible_box(toplevel, &window_box);
+		/* A client may choose an initial window larger than the work area.
+		 * Centering alone cannot then keep the bottom above the dock: the
+		 * clamp below has to anchor the titlebar at the work area top, so
+		 * the bottom is still behind the dock.  Ask the client for a smaller
+		 * content size (same convention as tile_toplevel(): workarea height
+		 * minus the compositor titlebar). */
+		if (window_box.width > workarea_box.width ||
+		    window_box.height > workarea_box.height) {
+			if (window_box.width > workarea_box.width)
+				window_box.width = workarea_box.width;
+			if (window_box.height > workarea_box.height)
+				window_box.height = workarea_box.height;
+			int contentHeight = window_box.height -
+				toplevel_titlebar_height(toplevel);
+			if (contentHeight > 0) {
+				wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel,
+					(uint32_t)window_box.width,
+					(uint32_t)contentHeight);
+			}
+		}
 		int x = workarea_box.x + (workarea_box.width - window_box.width) / 2;
 		int y = workarea_box.y + (workarea_box.height - window_box.height) / 2;
 		if (x < workarea_box.x) { x = workarea_box.x; }
@@ -5848,7 +6404,15 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 		}
 	}
 
-	if (toplevel->decoration != NULL && toplevel->xdg_toplevel->base->initialized) {
+	if (toplevel->decoration != NULL && toplevel->xdg_toplevel->base->initialized &&
+			toplevel->decoration->scheduled_mode !=
+				WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE) {
+		/* wlr_xdg_toplevel_decoration_v1_set_mode() always schedules a
+		 * configure, even when the mode is unchanged. Calling it from
+		 * every commit therefore sent a configure after each frame, the
+		 * client invalidated and committed again, and the two processes
+		 * spun forever. Apply the mode once; request_mode still calls
+		 * xdg_toplevel_decoration_apply() to answer later client asks. */
 		xdg_toplevel_decoration_apply(toplevel);
 	}
 	if (toplevel->restore_geometry_pending &&
@@ -6237,52 +6801,446 @@ static void server_new_xdg_popup(struct wl_listener *listener, void *data) {
  * ------------------------------------------------------------------------- */
 
 struct polluxdesk_xwayland_view {
+	struct wl_list link;
 	struct polluxdesk_server *server;
 	struct wlr_xwayland_surface *xsurface;
 	struct wlr_scene_tree *scene_tree;
+	struct wlr_scene_surface *scene_surface;
+	struct wlr_scene_rect *titlebar;
+	struct wlr_scene_rect *titlebar_line;
+	struct wlr_scene_buffer *title_text;
+	char *title_text_value;
+	int title_text_width;
+	int title_text_height;
+	int title_text_max_width;
+	bool title_text_valid;
+	bool title_text_active;
+	bool activated;
+	bool minimized;
+	bool pending_thumb;
+	struct timespec thumb_since;
+	bool maximized;
+	bool fullscreen_restore_maximized;
+	struct wlr_box restore_geo;
+	struct wlr_box fullscreen_restore_geo;
+	int titlebar_button_color_state;
+	struct wlr_scene_buffer *titlebar_buttons[3];
+	struct wlr_scene_buffer *shadow;
+	int shadow_width;
+	int shadow_height;
+	int shadow_alpha;
+	struct wlr_scene_buffer *corners[4];
+	int corner_abs_y;
+	int corner_shadow_alpha;
 	struct wl_listener associate;
 	struct wl_listener dissociate;
 	struct wl_listener destroy;
 	struct wl_listener request_configure;
 	struct wl_listener set_geometry;
+	struct wl_listener set_title;
+	struct wl_listener commit;
+	bool commit_attached;
 };
+
+static struct polluxdesk_xwayland_view *server_get_xwayland_fullscreen(
+		struct polluxdesk_server *server) {
+	struct polluxdesk_xwayland_view *view;
+	wl_list_for_each(view, &server->xwayland_views, link) {
+		if (view->xsurface != NULL && view->xsurface->fullscreen &&
+				!view->minimized && view->scene_tree != NULL) {
+			return view;
+		}
+	}
+	return NULL;
+}
+
+static void xwayland_write_window_state(FILE *file,
+		struct polluxdesk_server *server, struct wlr_surface *focused) {
+	struct polluxdesk_xwayland_view *view;
+	wl_list_for_each(view, &server->xwayland_views, link) {
+		if (view->xsurface == NULL || view->xsurface->override_redirect ||
+				view->scene_tree == NULL || view->xsurface->surface == NULL) {
+			continue;
+		}
+		char app_id[256];
+		char title[512];
+		state_sanitize(view->xsurface->class != NULL ?
+			view->xsurface->class : "xwayland", app_id, sizeof(app_id));
+		state_sanitize(view->xsurface->title != NULL ?
+			view->xsurface->title : "", title, sizeof(title));
+		/* The Wayland surface belongs to Xwayland itself, so its wl_client
+		 * credentials name the compositor.  The X11 window carries the real
+		 * client pid (the dock uses it to identify the running program). */
+		long pid = view->xsurface->pid;
+		if (app_id[0] == 0) {
+			snprintf(app_id, sizeof(app_id), "xwayland");
+		}
+		if (view->pending_thumb) {
+			int window_h = view->xsurface->height +
+				(view->xsurface->fullscreen ? 0 : POLLUXDESK_TITLEBAR_HEIGHT);
+			fprintf(file, "thumb=%lu|%d|%d|%d|%d\n",
+				(unsigned long)view, view->scene_tree->node.x,
+				view->scene_tree->node.y, view->xsurface->width, window_h);
+		}
+		fprintf(file, "win=%lu|%s|%s|%d|%d|%d|%d|%ld\n",
+			(unsigned long)view, app_id, title,
+			view->minimized ? 1 : 0,
+			view->xsurface->surface == focused ? 1 : 0,
+			view->xsurface->width, view->xsurface->height, pid);
+	}
+}
+
+static void xwayland_view_update_title_text(struct polluxdesk_xwayland_view *view,
+		int width, bool active) {
+	const char *title = view->xsurface->title;
+	if (view->title_text == NULL || title == NULL || title[0] == '\0') {
+		if (view->title_text != NULL) {
+			wlr_scene_node_set_enabled(&view->title_text->node, false);
+		}
+		return;
+	}
+	int max_width = width - 2 * POLLUXDESK_TITLE_TEXT_SIDE_PADDING;
+	if (max_width < 1) {
+		wlr_scene_node_set_enabled(&view->title_text->node, false);
+		return;
+	}
+	bool needs_render = !view->title_text_valid ||
+		view->title_text_active != active ||
+		view->title_text_max_width != max_width ||
+		view->title_text_value == NULL ||
+		strcmp(view->title_text_value, title) != 0;
+	if (needs_render) {
+		struct wlr_buffer *buffer = title_text_buffer_create(title, active, max_width);
+		char *value = buffer != NULL ? strdup(title) : NULL;
+		if (buffer == NULL || value == NULL) {
+			if (buffer != NULL) {
+				wlr_buffer_drop(buffer);
+			}
+			wlr_scene_node_set_enabled(&view->title_text->node, false);
+			free(value);
+			return;
+		}
+		view->title_text_width = buffer->width;
+		view->title_text_height = buffer->height;
+		wlr_scene_buffer_set_buffer(view->title_text, buffer);
+		wlr_buffer_drop(buffer);
+		free(view->title_text_value);
+		view->title_text_value = value;
+		view->title_text_max_width = max_width;
+		view->title_text_valid = true;
+		view->title_text_active = active;
+	}
+	int x = (width - view->title_text_width) / 2;
+	if (x < POLLUXDESK_TITLE_TEXT_LEFT_RESERVED) {
+		x = POLLUXDESK_TITLE_TEXT_LEFT_RESERVED;
+	}
+	int y = (POLLUXDESK_TITLEBAR_HEIGHT - view->title_text_height) / 2;
+	if (view->xsurface->fullscreen) {
+		y += POLLUXDESK_MENU_BAR_HEIGHT;
+	}
+	wlr_scene_node_set_position(&view->title_text->node, x, y);
+	wlr_scene_node_set_enabled(&view->title_text->node, true);
+}
+
+static void xwayland_view_update_button_color_state(
+		struct polluxdesk_xwayland_view *view) {
+	int color_state = view->activated ? 1 : 0;
+	if (view->titlebar_button_color_state == color_state) {
+		return;
+	}
+	for (int i = 0; i < 3; ++i) {
+		if (view->titlebar_buttons[i] == NULL) {
+			continue;
+		}
+		struct wlr_buffer *buffer = circle_button_buffer_create(
+			view->activated ? kButtonColors[i] : kInactiveButtonColor,
+			POLLUXDESK_BUTTON_SIZE);
+		if (buffer != NULL) {
+			wlr_scene_buffer_set_buffer(view->titlebar_buttons[i], buffer);
+			wlr_buffer_drop(buffer);
+		}
+	}
+	view->titlebar_button_color_state = color_state;
+}
+
+static void xwayland_view_update_shadow(struct polluxdesk_xwayland_view *view,
+		int width, int window_h, bool show_shadows) {
+	int alpha = view->activated
+		? POLLUXDESK_SHADOW_MAX_ALPHA : POLLUXDESK_SHADOW_INACTIVE_ALPHA;
+	wlr_scene_node_set_enabled(&view->shadow->node, show_shadows);
+	if (!show_shadows) {
+		return;
+	}
+	wlr_scene_node_set_position(&view->shadow->node,
+		-POLLUXDESK_SHADOW_BLUR, -POLLUXDESK_SHADOW_BLUR);
+	if (view->shadow_width == width && view->shadow_height == window_h &&
+			view->shadow_alpha == alpha) {
+		return;
+	}
+	struct wlr_buffer *buffer = shadow_buffer_create(width, window_h, alpha);
+	if (buffer != NULL) {
+		wlr_scene_buffer_set_buffer(view->shadow, buffer);
+		wlr_buffer_drop(buffer);
+		view->shadow_width = width;
+		view->shadow_height = window_h;
+		view->shadow_alpha = alpha;
+	}
+}
+
+static void xwayland_view_arrange(struct polluxdesk_xwayland_view *view) {
+	if (view->scene_tree == NULL || view->scene_surface == NULL) {
+		return;
+	}
+	int width = view->xsurface->width;
+	int height = view->xsurface->height;
+	if (width < 1 && view->xsurface->surface != NULL) {
+		width = view->xsurface->surface->current.width;
+	}
+	if (height < 1 && view->xsurface->surface != NULL) {
+		height = view->xsurface->surface->current.height;
+	}
+	if (width < 1 || height < 1) {
+		return;
+	}
+	/* X11 override-redirect windows (menus, helper/input surfaces) are not
+	 * managed by a window manager and must never get chrome. */
+	bool override_redirect = view->xsurface->override_redirect;
+	bool is_fullscreen = view->xsurface->fullscreen;
+	struct polluxdesk_toplevel *menu_bar = server_get_menu_bar(view->server);
+	bool fullscreen_chrome = view->server->fullscreen_chrome_visible ||
+		(menu_bar != NULL && menu_bar->menu_open);
+	bool show_titlebar = !override_redirect &&
+		(!is_fullscreen || fullscreen_chrome);
+	int titlebar_height = (!override_redirect && !is_fullscreen)
+		? POLLUXDESK_TITLEBAR_HEIGHT : 0;
+	int chrome_y = is_fullscreen ? POLLUXDESK_MENU_BAR_HEIGHT : 0;
+	xwayland_view_update_button_color_state(view);
+	wlr_scene_node_set_position(&view->scene_surface->buffer->node, 0,
+		titlebar_height);
+	wlr_scene_node_set_position(&view->titlebar->node, 0, chrome_y);
+	wlr_scene_node_set_enabled(&view->titlebar->node, show_titlebar);
+	wlr_scene_node_set_enabled(&view->titlebar_line->node, show_titlebar);
+	if (show_titlebar) {
+		wlr_scene_rect_set_size(view->titlebar, width,
+			POLLUXDESK_TITLEBAR_HEIGHT);
+		wlr_scene_rect_set_size(view->titlebar_line, width, 1);
+		wlr_scene_node_set_position(&view->titlebar_line->node, 0,
+			chrome_y + POLLUXDESK_TITLEBAR_HEIGHT - 1);
+		for (int i = 0; i < 3; ++i) {
+			if (view->titlebar_buttons[i] == NULL) {
+				continue;
+			}
+			int button_x = POLLUXDESK_TITLEBAR_INSET + i * POLLUXDESK_BUTTON_SPACING;
+			int button_y = chrome_y +
+				(POLLUXDESK_TITLEBAR_HEIGHT - POLLUXDESK_BUTTON_SIZE) / 2;
+			wlr_scene_node_set_position(&view->titlebar_buttons[i]->node,
+				button_x, button_y);
+			wlr_scene_node_set_enabled(&view->titlebar_buttons[i]->node, true);
+		}
+		xwayland_view_update_title_text(view, width, view->activated);
+	} else {
+		for (int i = 0; i < 3; ++i) {
+			if (view->titlebar_buttons[i] != NULL) {
+				wlr_scene_node_set_enabled(&view->titlebar_buttons[i]->node, false);
+			}
+		}
+		if (view->title_text != NULL) {
+			wlr_scene_node_set_enabled(&view->title_text->node, false);
+		}
+	}
+
+	int window_h = height + titlebar_height;
+	xwayland_view_update_shadow(view, width, window_h, titlebar_height > 0);
+
+	/* Rounded window corners: same wallpaper-masked quarter-circle buffers
+	 * the xdg toplevels use, under the shadow gradient of this window. */
+	const int r = POLLUXDESK_WINDOW_RADIUS;
+	bool show_corners = titlebar_height > 0 &&
+		width > r * 2 && window_h > r * 2;
+	int corner_abs_y = -1;
+	if (show_corners) {
+		corner_abs_y = view->scene_tree->node.y;
+	}
+	for (int i = 0; i < 4; ++i) {
+		if (view->corners[i] != NULL) {
+			wlr_scene_node_set_enabled(&view->corners[i]->node, show_corners);
+		}
+	}
+	int corner_shadow_alpha = view->activated
+		? POLLUXDESK_SHADOW_MAX_ALPHA : POLLUXDESK_SHADOW_INACTIVE_ALPHA;
+	if (show_corners && (view->corner_abs_y != corner_abs_y ||
+			view->corner_shadow_alpha != corner_shadow_alpha)) {
+		const int cx[4] = { 0, width - r, 0, width - r };
+		const int cy[4] = { 0, 0, window_h - r, window_h - r };
+		for (int i = 0; i < 4; ++i) {
+			struct wlr_buffer *buffer = corner_mask_buffer_create(
+				view->server, r, i,
+				view->scene_tree->node.y + cy[i], corner_shadow_alpha);
+			if (buffer != NULL) {
+				wlr_scene_buffer_set_buffer(view->corners[i], buffer);
+				wlr_buffer_drop(buffer);
+			}
+			wlr_scene_node_set_position(&view->corners[i]->node, cx[i], cy[i]);
+		}
+		view->corner_abs_y = corner_abs_y;
+		view->corner_shadow_alpha = corner_shadow_alpha;
+	} else if (show_corners) {
+		const int cx[4] = { 0, width - r, 0, width - r };
+		const int cy[4] = { 0, 0, window_h - r, window_h - r };
+		for (int i = 0; i < 4; ++i) {
+			wlr_scene_node_set_position(&view->corners[i]->node, cx[i], cy[i]);
+		}
+	}
+}
+
+static void xwayland_view_commit(struct wl_listener *listener, void *data) {
+	struct polluxdesk_xwayland_view *view =
+		wl_container_of(listener, view, commit);
+	(void)data;
+	if (view->scene_tree != NULL) {
+		xwayland_view_arrange(view);
+	}
+}
+
+static void xwayland_view_set_title(struct wl_listener *listener, void *data) {
+	struct polluxdesk_xwayland_view *view =
+		wl_container_of(listener, view, set_title);
+	(void)data;
+	if (view->scene_tree != NULL) {
+		xwayland_view_arrange(view);
+	}
+}
+
+static void xwayland_view_clear_scene(struct polluxdesk_xwayland_view *view) {
+	if (view->commit_attached) {
+		wl_list_remove(&view->commit.link);
+		wl_list_init(&view->commit.link);
+		view->commit_attached = false;
+	}
+	if (view->scene_tree != NULL) {
+		wlr_scene_node_destroy(&view->scene_tree->node);
+	}
+	view->scene_tree = NULL;
+	view->scene_surface = NULL;
+	view->titlebar = NULL;
+	view->titlebar_line = NULL;
+	view->title_text = NULL;
+	for (int i = 0; i < 3; ++i) {
+		view->titlebar_buttons[i] = NULL;
+	}
+	view->shadow = NULL;
+	for (int i = 0; i < 4; ++i) {
+		view->corners[i] = NULL;
+	}
+	view->shadow_width = 0;
+	view->shadow_height = 0;
+	view->shadow_alpha = 0;
+	view->corner_abs_y = -1;
+	view->corner_shadow_alpha = -1;
+	free(view->title_text_value);
+	view->title_text_value = NULL;
+	view->title_text_width = 0;
+	view->title_text_height = 0;
+	view->title_text_max_width = 0;
+	view->title_text_valid = false;
+	view->title_text_active = false;
+	view->titlebar_button_color_state = -1;
+	view->activated = false;
+	view->pending_thumb = false;
+}
 
 static void xwayland_view_associate(struct wl_listener *listener, void *data) {
 	struct polluxdesk_xwayland_view *view =
 		wl_container_of(listener, view, associate);
 
+	if (view->scene_tree != NULL) {
+		return;
+	}
 	view->scene_tree = wlr_scene_tree_create(&view->server->scene->tree);
 	if (view->scene_tree == NULL) {
 		return;
 	}
-	wlr_scene_surface_create(view->scene_tree, view->xsurface->surface);
 	wlr_scene_node_set_position(&view->scene_tree->node,
 		view->xsurface->x, view->xsurface->y);
-	wlr_xwayland_surface_activate(view->xsurface, true);
+	view->shadow = wlr_scene_buffer_create(view->scene_tree, NULL);
+	wlr_scene_node_set_enabled(&view->shadow->node, false);
+	view->scene_surface = wlr_scene_surface_create(view->scene_tree,
+		view->xsurface->surface);
+	if (view->scene_surface == NULL) {
+		wlr_scene_node_destroy(&view->scene_tree->node);
+		view->scene_tree = NULL;
+		return;
+	}
+	view->titlebar = wlr_scene_rect_create(view->scene_tree, 1, 1, kTitlebarColor);
+	view->titlebar_line = wlr_scene_rect_create(view->scene_tree, 1, 1,
+		kTitlebarLineColor);
+	view->title_text = wlr_scene_buffer_create(view->scene_tree, NULL);
+	wlr_scene_node_set_enabled(&view->title_text->node, false);
+	for (int i = 0; i < 3; ++i) {
+		view->titlebar_buttons[i] =
+			wlr_scene_buffer_create(view->scene_tree, NULL);
+		struct wlr_buffer *buffer = circle_button_buffer_create(
+			kButtonColors[i], POLLUXDESK_BUTTON_SIZE);
+		if (buffer != NULL) {
+			wlr_scene_buffer_set_buffer(view->titlebar_buttons[i], buffer);
+			wlr_buffer_drop(buffer);
+		}
+		wlr_scene_node_set_enabled(&view->titlebar_buttons[i]->node, false);
+	}
+	for (int i = 0; i < 4; ++i) {
+		view->corners[i] = wlr_scene_buffer_create(view->scene_tree, NULL);
+		wlr_scene_node_set_enabled(&view->corners[i]->node, false);
+	}
+	view->titlebar_button_color_state = -1;
+	view->commit.notify = xwayland_view_commit;
+	wl_signal_add(&view->xsurface->surface->events.commit, &view->commit);
+	view->commit_attached = true;
+	if (!view->xsurface->override_redirect) {
+	/* Fit the initial window inside the PolluxDesk workarea: below the menu bar
+	 * (its own titlebar must not be hidden behind it) and above the dock. */
+	struct wlr_box workarea;
+	server_get_workarea_box(view->server, &workarea);
+	int outer_width = view->xsurface->width;
+	int outer_height = view->xsurface->height;
+	if (outer_width > workarea.width) {
+		outer_width = workarea.width;
+	}
+	if (outer_height > workarea.height) {
+		outer_height = workarea.height;
+	}
+	if (outer_width < 1) {
+		outer_width = 1;
+	}
+	if (outer_height <= POLLUXDESK_TITLEBAR_HEIGHT) {
+		outer_height = POLLUXDESK_TITLEBAR_HEIGHT + 1;
+	}
+	int x = workarea.x + (workarea.width - outer_width) / 2;
+	int y = workarea.y + (workarea.height - outer_height) / 2;
+	wlr_scene_node_set_position(&view->scene_tree->node, x, y);
+	wlr_xwayland_surface_configure(view->xsurface, x, y, outer_width,
+		outer_height - POLLUXDESK_TITLEBAR_HEIGHT);
+	}
+	xwayland_view_arrange(view);
+	focus_xwayland_view(view);
 }
 
 static void xwayland_view_dissociate(struct wl_listener *listener, void *data) {
 	struct polluxdesk_xwayland_view *view =
 		wl_container_of(listener, view, dissociate);
-
-	if (view->scene_tree != NULL) {
-		wlr_scene_node_destroy(&view->scene_tree->node);
-		view->scene_tree = NULL;
-	}
+	xwayland_view_clear_scene(view);
 }
 
 static void xwayland_view_destroy(struct wl_listener *listener, void *data) {
 	struct polluxdesk_xwayland_view *view =
 		wl_container_of(listener, view, destroy);
 
-	if (view->scene_tree != NULL) {
-		wlr_scene_node_destroy(&view->scene_tree->node);
-		view->scene_tree = NULL;
-	}
+	xwayland_view_clear_scene(view);
+	wl_list_remove(&view->link);
 	wl_list_remove(&view->associate.link);
 	wl_list_remove(&view->dissociate.link);
 	wl_list_remove(&view->request_configure.link);
 	wl_list_remove(&view->set_geometry.link);
+	wl_list_remove(&view->set_title.link);
 	wl_list_remove(&view->destroy.link);
 	free(view);
 }
@@ -6298,6 +7256,7 @@ static void xwayland_view_request_configure(struct wl_listener *listener,
 	if (view->scene_tree != NULL) {
 		wlr_scene_node_set_position(&view->scene_tree->node,
 			event->x, event->y);
+		xwayland_view_arrange(view);
 	}
 }
 
@@ -6309,6 +7268,393 @@ static void xwayland_view_set_geometry(struct wl_listener *listener,
 	if (view->scene_tree != NULL) {
 		wlr_scene_node_set_position(&view->scene_tree->node,
 			view->xsurface->x, view->xsurface->y);
+		xwayland_view_arrange(view);
+	}
+}
+
+static struct polluxdesk_xwayland_view *xwayland_view_from_node(
+		struct polluxdesk_server *server, struct wlr_scene_node *node) {
+	if (node == NULL) {
+		return NULL;
+	}
+	struct polluxdesk_xwayland_view *view;
+	wl_list_for_each(view, &server->xwayland_views, link) {
+		if (view->scene_tree == NULL) {
+			continue;
+		}
+		for (struct wlr_scene_node *n = node; n != NULL;
+				n = n->parent != NULL ? &n->parent->node : NULL) {
+			if (n == &view->scene_tree->node) {
+				return view;
+			}
+		}
+	}
+	return NULL;
+}
+
+static struct wlr_scene_node *xwayland_scene_node_at(
+		struct polluxdesk_server *server, double lx, double ly,
+		double *sx, double *sy) {
+	struct polluxdesk_xwayland_view *view;
+	wl_list_for_each(view, &server->xwayland_views, link) {
+		if (view->scene_tree == NULL || view->xsurface == NULL ||
+				view->xsurface->override_redirect) {
+			continue;
+		}
+		double vx = 0, vy = 0;
+		struct wlr_scene_node *node = wlr_scene_node_at(
+			&view->scene_tree->node, lx, ly, &vx, &vy);
+		if (node == NULL) {
+			continue;
+		}
+		if (node == &view->shadow->node) {
+			continue;
+		}
+		bool corner = false;
+		for (int i = 0; i < 4; ++i) {
+			if (node == &view->corners[i]->node) {
+				corner = true;
+				break;
+			}
+		}
+		if (corner) {
+			continue;
+		}
+		if (sx != NULL) {
+			*sx = vx;
+		}
+		if (sy != NULL) {
+			*sy = vy;
+		}
+		return node;
+	}
+	return NULL;
+}
+
+static bool xwayland_surface_is_focused(struct polluxdesk_server *server) {
+	if (server->seat == NULL) {
+		return false;
+	}
+	struct wlr_surface *focus =
+		server->seat->keyboard_state.focused_surface;
+	if (focus == NULL) {
+		return false;
+	}
+	struct polluxdesk_xwayland_view *view;
+	wl_list_for_each(view, &server->xwayland_views, link) {
+		if (view->xsurface != NULL &&
+				view->xsurface->surface == focus) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void xwayland_view_deactivate_surface(struct wlr_surface *surface) {
+	if (surface == NULL) {
+		return;
+	}
+	struct wlr_xwayland_surface *xsurface =
+		wlr_xwayland_surface_try_from_wlr_surface(surface);
+	if (xsurface == NULL || xsurface->data == NULL) {
+		return;
+	}
+	struct polluxdesk_xwayland_view *view = xsurface->data;
+	if (!view->activated) {
+		return;
+	}
+	view->activated = false;
+	wlr_xwayland_surface_activate(xsurface, false);
+	if (view->scene_tree != NULL) {
+		xwayland_view_arrange(view);
+	}
+}
+
+static void focus_xwayland_view(struct polluxdesk_xwayland_view *view) {
+	if (view == NULL || view->xsurface == NULL) {
+		return;
+	}
+	struct polluxdesk_server *server = view->server;
+	if (server->window_menu_open) {
+		window_menu_close(server);
+	}
+	if (view->minimized) {
+		view->minimized = false;
+		view->pending_thumb = false;
+		if (view->scene_tree != NULL) {
+			wlr_scene_node_set_enabled(&view->scene_tree->node, true);
+		}
+		wlr_xwayland_surface_set_minimized(view->xsurface, false);
+	}
+	struct wlr_seat *seat = server->seat;
+	struct wlr_surface *prev_surface = seat->keyboard_state.focused_surface;
+	if (prev_surface != NULL && prev_surface != view->xsurface->surface) {
+		struct wlr_xdg_toplevel *prev_toplevel =
+			wlr_xdg_toplevel_try_from_wlr_surface(prev_surface);
+		if (prev_toplevel != NULL) {
+			wlr_xdg_toplevel_set_activated(prev_toplevel, false);
+			if (prev_toplevel->base != NULL && prev_toplevel->base->data != NULL) {
+				struct wlr_scene_tree *tree = prev_toplevel->base->data;
+				struct polluxdesk_toplevel *previous = tree->node.data;
+				if (previous != NULL) {
+					previous->activated = false;
+					arrange_toplevel(previous);
+				}
+			}
+		} else {
+			xwayland_view_deactivate_surface(prev_surface);
+		}
+	}
+	wl_list_remove(&view->link);
+	wl_list_insert(&server->xwayland_views, &view->link);
+	wlr_scene_node_raise_to_top(&view->scene_tree->node);
+	view->activated = true;
+	wlr_xwayland_surface_activate(view->xsurface, true);
+	xwayland_view_arrange(view);
+	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
+	if (keyboard != NULL) {
+		wlr_seat_keyboard_notify_enter(seat, view->xsurface->surface,
+			keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
+	}
+	ime_sync_focus(server);
+	server_raise_shell_layers(server);
+	write_window_state(server);
+}
+
+static void xwayland_raise_focused_view(struct polluxdesk_server *server) {
+	if (server->seat == NULL) {
+		return;
+	}
+	struct wlr_surface *focus = server->seat->keyboard_state.focused_surface;
+	if (focus == NULL) {
+		return;
+	}
+	struct wlr_xwayland_surface *xsurface =
+		wlr_xwayland_surface_try_from_wlr_surface(focus);
+	if (xsurface == NULL || xsurface->data == NULL) {
+		return;
+	}
+	struct polluxdesk_xwayland_view *view = xsurface->data;
+	if (view->scene_tree != NULL) {
+		wlr_scene_node_raise_to_top(&view->scene_tree->node);
+	}
+}
+
+static void xwayland_view_toggle_fullscreen(struct polluxdesk_xwayland_view *view) {
+	if (view == NULL || view->xsurface == NULL) {
+		return;
+	}
+	struct polluxdesk_server *server = view->server;
+	if (!view->xsurface->fullscreen) {
+		view->fullscreen_restore_maximized = view->maximized;
+		view->fullscreen_restore_geo.x = view->scene_tree->node.x;
+		view->fullscreen_restore_geo.y = view->scene_tree->node.y;
+		view->fullscreen_restore_geo.width = view->xsurface->width;
+		view->fullscreen_restore_geo.height = view->xsurface->height;
+		view->maximized = false;
+		server->fullscreen_chrome_visible = false;
+		wlr_xwayland_surface_set_maximized(view->xsurface, false, false);
+		struct wlr_box output_box;
+		server_get_output_box(server, &output_box);
+		wlr_scene_node_set_position(&view->scene_tree->node,
+			output_box.x, output_box.y);
+		wlr_xwayland_surface_configure(view->xsurface,
+			output_box.x, output_box.y, output_box.width,
+			output_box.height);
+		wlr_xwayland_surface_set_fullscreen(view->xsurface, true);
+	} else {
+		wlr_xwayland_surface_set_fullscreen(view->xsurface, false);
+		server->fullscreen_chrome_visible = false;
+		if (view->fullscreen_restore_maximized) {
+			struct wlr_box workarea;
+			server_get_workarea_box(server, &workarea);
+			wlr_scene_node_set_position(&view->scene_tree->node,
+				workarea.x, workarea.y);
+			wlr_xwayland_surface_configure(view->xsurface,
+				workarea.x, workarea.y, workarea.width,
+				workarea.height - POLLUXDESK_TITLEBAR_HEIGHT);
+			wlr_xwayland_surface_set_maximized(view->xsurface, true, true);
+			view->maximized = true;
+		} else {
+			wlr_scene_node_set_position(&view->scene_tree->node,
+				view->fullscreen_restore_geo.x,
+				view->fullscreen_restore_geo.y);
+			wlr_xwayland_surface_configure(view->xsurface,
+				view->fullscreen_restore_geo.x,
+				view->fullscreen_restore_geo.y,
+				view->fullscreen_restore_geo.width,
+				view->fullscreen_restore_geo.height);
+			view->maximized = false;
+		}
+	}
+	xwayland_view_arrange(view);
+	server_raise_shell_layers(server);
+	write_window_state(server);
+}
+
+static void xwayland_view_toggle_maximize(struct polluxdesk_xwayland_view *view) {
+	if (view == NULL || view->xsurface == NULL) {
+		return;
+	}
+	struct polluxdesk_server *server = view->server;
+	if (view->xsurface->fullscreen) {
+		xwayland_view_toggle_fullscreen(view);
+		return;
+	}
+	if (!view->maximized) {
+		view->restore_geo.x = view->scene_tree->node.x;
+		view->restore_geo.y = view->scene_tree->node.y;
+		view->restore_geo.width = view->xsurface->width;
+		view->restore_geo.height = view->xsurface->height;
+		struct wlr_box workarea;
+		server_get_workarea_box(server, &workarea);
+		wlr_scene_node_set_position(&view->scene_tree->node,
+			workarea.x, workarea.y);
+		wlr_xwayland_surface_configure(view->xsurface,
+			workarea.x, workarea.y, workarea.width,
+			workarea.height - POLLUXDESK_TITLEBAR_HEIGHT);
+		wlr_xwayland_surface_set_maximized(view->xsurface, true, true);
+		view->maximized = true;
+	} else {
+		wlr_scene_node_set_position(&view->scene_tree->node,
+			view->restore_geo.x, view->restore_geo.y);
+		wlr_xwayland_surface_configure(view->xsurface,
+			view->restore_geo.x, view->restore_geo.y,
+			view->restore_geo.width, view->restore_geo.height);
+		wlr_xwayland_surface_set_maximized(view->xsurface, false, false);
+		view->maximized = false;
+	}
+	xwayland_view_arrange(view);
+	server_raise_shell_layers(server);
+	write_window_state(server);
+}
+
+static void xwayland_view_minimize(struct polluxdesk_xwayland_view *view) {
+	if (view == NULL || view->xsurface == NULL || view->minimized) {
+		return;
+	}
+	struct polluxdesk_server *server = view->server;
+	view->minimized = true;
+	view->activated = false;
+	wlr_xwayland_surface_activate(view->xsurface, false);
+	wlr_xwayland_surface_set_minimized(view->xsurface, true);
+	/* Keep the window visible for one grab: the shell screenshots the
+	 * rectangle from the composited output and answers thumb-ready. */
+	view->pending_thumb = true;
+	clock_gettime(CLOCK_MONOTONIC, &view->thumb_since);
+	xwayland_view_arrange(view);
+	server_raise_shell_layers(server);
+	write_window_state(server);
+}
+
+static bool xwayland_restore_minimized(struct polluxdesk_server *server,
+		unsigned long id) {
+	struct polluxdesk_xwayland_view *view;
+	wl_list_for_each(view, &server->xwayland_views, link) {
+		if ((unsigned long)view != id) {
+			continue;
+		}
+		focus_xwayland_view(view);
+		return true;
+	}
+	return false;
+}
+
+static bool xwayland_finish_pending_thumb(struct polluxdesk_server *server,
+		unsigned long id) {
+	struct polluxdesk_xwayland_view *view;
+	wl_list_for_each(view, &server->xwayland_views, link) {
+		if ((unsigned long)view != id || !view->pending_thumb) {
+			continue;
+		}
+		view->pending_thumb = false;
+		wlr_scene_node_set_enabled(&view->scene_tree->node, false);
+		struct wlr_seat *seat = server->seat;
+		if (seat != NULL &&
+				seat->keyboard_state.focused_surface == view->xsurface->surface) {
+			wlr_seat_keyboard_notify_clear_focus(seat);
+			ime_sync_focus(server);
+		}
+		return true;
+	}
+	return false;
+}
+
+static void xwayland_finish_stale_thumbnails(struct polluxdesk_server *server,
+		const struct timespec *now) {
+	bool changed = false;
+	struct polluxdesk_xwayland_view *view;
+	wl_list_for_each(view, &server->xwayland_views, link) {
+		if (!view->pending_thumb ||
+				now->tv_sec - view->thumb_since.tv_sec < 2) {
+			continue;
+		}
+		view->pending_thumb = false;
+		wlr_scene_node_set_enabled(&view->scene_tree->node, false);
+		struct wlr_seat *seat = server->seat;
+		if (seat != NULL &&
+				seat->keyboard_state.focused_surface == view->xsurface->surface) {
+			wlr_seat_keyboard_notify_clear_focus(seat);
+			ime_sync_focus(server);
+		}
+		changed = true;
+	}
+	if (changed) {
+		write_window_state(server);
+	}
+}
+
+static bool xwayland_view_handle_titlebar_press(
+		struct polluxdesk_server *server, struct wlr_scene_node *node) {
+	struct polluxdesk_xwayland_view *view = xwayland_view_from_node(server, node);
+	if (view == NULL) {
+		return false;
+	}
+	if (node == &view->titlebar->node || node == &view->title_text->node) {
+		focus_xwayland_view(view);
+		server->xwayland_dragging = view;
+		server->xwayland_drag_dx = server->cursor->x - view->scene_tree->node.x;
+		server->xwayland_drag_dy = server->cursor->y - view->scene_tree->node.y;
+		return true;
+	}
+	for (int i = 0; i < 3; ++i) {
+		if (view->titlebar_buttons[i] != NULL &&
+				node == &view->titlebar_buttons[i]->node) {
+			focus_xwayland_view(view);
+			if (i == POLLUXDESK_BUTTON_CLOSE) {
+				wlr_xwayland_surface_close(view->xsurface);
+			} else if (i == POLLUXDESK_BUTTON_MINIMIZE) {
+				xwayland_view_minimize(view);
+			} else if (i == POLLUXDESK_BUTTON_FULLSCREEN) {
+				xwayland_view_toggle_fullscreen(view);
+			}
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool xwayland_view_drag_motion(struct polluxdesk_server *server) {
+	struct polluxdesk_xwayland_view *view = server->xwayland_dragging;
+	if (view == NULL || view->scene_tree == NULL) {
+		return false;
+	}
+	int x = (int)(server->cursor->x - server->xwayland_drag_dx);
+	int y = (int)(server->cursor->y - server->xwayland_drag_dy);
+	wlr_scene_node_set_position(&view->scene_tree->node, x, y);
+	return true;
+}
+
+static void xwayland_view_end_drag(struct polluxdesk_server *server) {
+	struct polluxdesk_xwayland_view *view = server->xwayland_dragging;
+	if (view == NULL) {
+		return;
+	}
+	server->xwayland_dragging = NULL;
+	if (view->scene_tree != NULL) {
+		wlr_xwayland_surface_configure(view->xsurface,
+			view->scene_tree->node.x, view->scene_tree->node.y,
+			view->xsurface->width, view->xsurface->height);
 	}
 }
 
@@ -6337,6 +7683,9 @@ static void server_new_xwayland_surface(struct wl_listener *listener,
 	wl_signal_add(&xsurface->events.set_geometry, &view->set_geometry);
 	view->destroy.notify = xwayland_view_destroy;
 	wl_signal_add(&xsurface->events.destroy, &view->destroy);
+	view->set_title.notify = xwayland_view_set_title;
+	wl_signal_add(&xsurface->events.set_title, &view->set_title);
+	wl_list_insert(&server->xwayland_views, &view->link);
 }
 
 static void server_xwayland_ready(struct wl_listener *listener, void *data) {
@@ -6516,6 +7865,15 @@ int main(int argc, char *argv[]) {
 	 */
 	server.scene = wlr_scene_create();
 	server.scene_layout = wlr_scene_attach_output_layout(server.scene, server.output_layout);
+	server.spot_fix_tree = wlr_scene_tree_create(&server.scene->tree);
+	if (server.spot_fix_tree != NULL) {
+		server.spot_fix_buffer = wlr_scene_buffer_create(
+			server.spot_fix_tree, NULL);
+		if (server.spot_fix_buffer != NULL) {
+			wlr_scene_node_set_enabled(&server.spot_fix_buffer->node,
+				false);
+		}
+	}
 
 
 	/* Set up xdg-shell version 3. The xdg-shell is a Wayland protocol which is
@@ -6523,6 +7881,7 @@ int main(int argc, char *argv[]) {
 	 * https://drewdevault.com/2018/07/29/Wayland-shells.html.
 	 */
 	wl_list_init(&server.toplevels);
+	wl_list_init(&server.xwayland_views);
 	server.xdg_shell = wlr_xdg_shell_create(server.wl_display, 3);
 	server.new_xdg_toplevel.notify = server_new_xdg_toplevel;
 	wl_signal_add(&server.xdg_shell->events.new_toplevel, &server.new_xdg_toplevel);
@@ -6602,6 +7961,17 @@ int main(int argc, char *argv[]) {
 	wl_signal_add(&server.cursor->events.axis, &server.cursor_axis);
 	server.cursor_frame.notify = server_cursor_frame;
 	wl_signal_add(&server.cursor->events.frame, &server.cursor_frame);
+	server.cursor_touch_down.notify = server_cursor_touch_down;
+	wl_signal_add(&server.cursor->events.touch_down,
+		&server.cursor_touch_down);
+	server.cursor_touch_motion.notify = server_cursor_touch_motion;
+	wl_signal_add(&server.cursor->events.touch_motion,
+		&server.cursor_touch_motion);
+	server.cursor_touch_up.notify = server_cursor_touch_up;
+	wl_signal_add(&server.cursor->events.touch_up, &server.cursor_touch_up);
+	server.cursor_touch_frame.notify = server_cursor_touch_frame;
+	wl_signal_add(&server.cursor->events.touch_frame,
+		&server.cursor_touch_frame);
 
 	/*
 	 * Configures a seat, which is a single "seat" at which a user sits and

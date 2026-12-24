@@ -2,6 +2,7 @@
 
 #include "PolluxSettings.h"
 
+#include <dirent.h>
 #include <poll.h>
 #include <signal.h>
 #include <sys/stat.h>
@@ -514,6 +515,14 @@ bool Wifi::LinkUp()
     if (m_interface.empty()) {
         return false;
     }
+    if (m_external) {
+        // This interface lives behind a control socket rather than in the
+        // host's ifconfig list.  wpa_supplicant reports state=COMPLETED and
+        // the DHCP address; that is the same question the native path asks.
+        Status status;
+        ReadStatus(status);
+        return status.connected;
+    }
     return LinkUpFromIfconfig(
         pollux::Run(("ifconfig " + m_interface + " 2>/dev/null").c_str()));
 }
@@ -536,6 +545,34 @@ Wifi::Wifi()
             break;
         }
         start = end + 1;
+    }
+    if (m_interface.empty()) {
+        // No native wlan(4) interface.  Some setups (e.g. Wifibox) expose the
+        // radio only through an external wpa_supplicant control socket in
+        // /var/run/wpa_supplicant.  Use such a socket when its interface is
+        // not present in the host's ifconfig list; this is not tied to one
+        // interface name or to Wifibox being installed.
+        DIR *dir = ::opendir("/var/run/wpa_supplicant");
+        if (dir != nullptr) {
+            struct dirent *entry;
+            while ((entry = ::readdir(dir)) != nullptr) {
+                const std::string name = entry->d_name;
+                if (name.empty() || name.compare(0, 8, "p2p-dev-") == 0) {
+                    continue;
+                }
+                const std::string path = "/var/run/wpa_supplicant/" + name;
+                struct stat info;
+                if (::stat(path.c_str(), &info) != 0 ||
+                    !S_ISSOCK(info.st_mode) ||
+                    ::access(path.c_str(), R_OK | W_OK) != 0) {
+                    continue;
+                }
+                m_interface = name;
+                m_external = true;
+                break;
+            }
+            ::closedir(dir);
+        }
     }
 }
 
@@ -601,16 +638,56 @@ bool Wifi::WpaCli(const std::string& command, std::string& response, std::string
     WriteCommand(toChild[1], command + "\nquit\n");
     ::close(toChild[1]);
 
+    // Do not let a daemon that is still starting up hold the caller for
+    // dozens of seconds.  At boot wpa_supplicant may have created its socket
+    // before it can answer; the menu bar paints its first WiFi glyph on a
+    // 250 ms tick, so an unbounded wpa_cli read delayed the whole top bar by
+    // 20+ seconds while the dock was already visible.
+    const int timeoutMs = 800;
+    struct timespec began;
+    ::clock_gettime(CLOCK_MONOTONIC, &began);
     char buffer[512];
-    ssize_t count = 0;
-    while ((count = ::read(fromChild[0], buffer, sizeof(buffer))) > 0) {
+    bool timedOut = false;
+    for (;;) {
+        struct timespec now;
+        ::clock_gettime(CLOCK_MONOTONIC, &now);
+        const long elapsed =
+            static_cast<long>(now.tv_sec - began.tv_sec) * 1000 +
+            (now.tv_nsec - began.tv_nsec) / 1000000;
+        const int remaining = timeoutMs - static_cast<int>(elapsed);
+        if (remaining <= 0) {
+            timedOut = true;
+            break;
+        }
+        struct pollfd pfd;
+        pfd.fd = fromChild[0];
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        const int ready = ::poll(&pfd, 1, remaining);
+        if (ready < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (ready == 0) {
+            timedOut = true;
+            break;
+        }
+        const ssize_t count = ::read(fromChild[0], buffer, sizeof(buffer));
+        if (count <= 0) break;
         response.append(buffer, static_cast<size_t>(count));
     }
-    ::close(fromChild[0]);
 
     int status = 0;
+    if (timedOut) {
+        ::kill(pid, SIGKILL);
+    }
     ::waitpid(pid, &status, 0);
+    ::close(fromChild[0]);
 
+    if (timedOut) {
+        error = "wpa_supplicant 响应超时";
+        return false;
+    }
     response = ReplyFrom(response);
     if (WIFEXITED(status) && WEXITSTATUS(status) == 127) {
         error = "找不到 wpa_cli";
@@ -737,7 +814,8 @@ int Wifi::FindNetwork(const std::string& ssid)
     return -1;
 }
 
-bool Wifi::Scan(std::vector<Network>& out, std::string& error)
+bool Wifi::Scan(std::vector<Network>& out, std::string& error,
+                 bool triggerScan)
 {
     out.clear();
     if (m_interface.empty()) {
@@ -759,8 +837,10 @@ bool Wifi::Scan(std::vector<Network>& out, std::string& error)
     // matter, since it is what will do the joining.
     bool listed = false;
     if (HaveControlInterface()) {
-        std::string triggerError;
-        TriggerScan(triggerError);  // a timeout still leaves the cache to read
+        if (triggerScan) {
+            std::string triggerError;
+            TriggerScan(triggerError);  // a timeout still leaves the cache to read
+        }
         std::string listing, listError;
         if (WpaCli("scan_results", listing, listError)) {
             listed = ParseWpaScanResults(listing, out);
@@ -835,7 +915,10 @@ void Wifi::ReadStatus(Status& out)
         return;
     }
 
-    const std::string config = pollux::Run(("ifconfig " + m_interface).c_str());
+    std::string config;
+    if (!m_external) {
+        config = pollux::Run(("ifconfig " + m_interface + " 2>/dev/null").c_str());
+    }
 
     // The association line reads:
     //     ssid Redmi channel 11 (2462 MHz 11g) bssid ...

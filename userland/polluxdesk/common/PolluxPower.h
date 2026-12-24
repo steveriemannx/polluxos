@@ -43,6 +43,20 @@ inline BatteryStatus ReadBatteryStatus()
     return status;
 }
 
+// The menu-bar glyph needs the level, the adapter state and the charging bit:
+// the adapter state lights the bolt immediately, and the BST charging bit
+// later decides whether it stays a bolt or becomes a plug.  Only the
+// remaining-time estimate of ReadBatteryStatus() is skipped here.
+inline BatteryStatus ReadBatteryGlyphStatus()
+{
+    BatteryStatus status;
+    status.life = pollux_acpi_battery_life();
+    status.present = status.life >= 0;
+    status.acOnline = pollux_acpi_acline() == 1;
+    status.state = pollux_acpi_battery_state();
+    return status;
+}
+
 // The design/full capacity and cycle count come from acpiconf(8).  Failures
 // are normal on desktops and on batteries that do not expose the fields, so
 // `valid` is false rather than the caller having to inspect empty strings.
