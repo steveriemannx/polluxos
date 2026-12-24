@@ -77,6 +77,47 @@ inline void UseDefaultTerminal(U8String& exec)
     }
 }
 
+/** Chromium is started on the Wayland ozone platform from every launcher.
+ *
+ *  The package's .desktop entry is a bare `chrome %U`: Chromium then picks its
+ *  platform from the environment, which on this desktop means X11 through
+ *  Xwayland -- a window the compositor does not manage, so it gets no system
+ *  titlebar and the compositor's pinyin input never reaches it. The flags are
+ *  what the Dock passes (see PolluxOSForm's browser tile), so the launchpad and
+ *  Spotlight produce the same window as the Dock does. */
+inline void UseWaylandBrowser(U8String& exec)
+{
+    size_t begin = exec.find_first_not_of(" \t");
+    if (begin == U8String::npos) {
+        return;
+    }
+    size_t end = exec.find_first_of(" \t", begin);
+    U8String program = exec.substr(begin, end == U8String::npos
+                                            ? U8String::npos
+                                            : end - begin);
+    if (program.size() >= 2 && program.front() == '"' && program.back() == '"') {
+        program = program.substr(1, program.size() - 2);
+    }
+    const size_t slash = program.find_last_of('/');
+    if (slash != U8String::npos) {
+        program = program.substr(slash + 1);
+    }
+    const U8String browsers[] = {
+        "chrome", "chromium", "chromium-browser", "google-chrome",
+    };
+    bool browser = false;
+    for (const U8String& name : browsers) {
+        if (program == name) {
+            browser = true;
+            break;
+        }
+    }
+    if (!browser || exec.find("--ozone-platform") != U8String::npos) {
+        return;
+    }
+    exec += " --ozone-platform=wayland --enable-wayland-ime";
+}
+
 /** PolluxOS ships a small embedded icon set; the launchpad and the Dock prefer
  *  these polished SVGs over system icons for the apps we know. */
 inline U8String MapKnownPolluxIcon(const U8String& name, const U8String& exec)
@@ -279,6 +320,7 @@ inline void ScanDesktopApps(std::vector<DesktopApp>& apps)
             }
             StripExecFieldCodes(exec);
             UseDefaultTerminal(exec);
+            UseWaylandBrowser(exec);
             U8String appId(name, len - 8);   // drop ".desktop"
             apps.push_back({ displayName, exec,
                              ResolveDesktopIcon(displayName, exec, icon),
