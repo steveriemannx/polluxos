@@ -1,0 +1,31 @@
+#!/bin/sh
+# Serve the PolluxOS compositor's Wayland output over VNC. The greeter creates,
+# removes and re-creates the compositor socket during its login and renderer
+# startup attempts, so wait for a socket and restart wayvnc when it changes.
+while :; do
+    socket=""
+    for s in "$XDG_RUNTIME_DIR"/wayland-*; do
+        [ -S "$s" ] || continue
+        socket="${s##*/}"
+        break
+    done
+    if [ -z "$socket" ]; then
+        sleep 0.2
+        continue
+    fi
+
+    export WAYLAND_DISPLAY="$socket"
+    rm -f "$XDG_RUNTIME_DIR/wayvncctl"
+    wayvnc -r -n PolluxOS -S "$XDG_RUNTIME_DIR/wayvncctl" 0.0.0.0:5900 \
+        >> /tmp/polluxdesk-wayvnc.log 2>&1 &
+    vnc_pid=$!
+
+    while kill -0 "$vnc_pid" 2>/dev/null; do
+        [ -S "$XDG_RUNTIME_DIR/$socket" ] || break
+        sleep 1
+    done
+
+    kill "$vnc_pid" 2>/dev/null || true
+    wait "$vnc_pid" 2>/dev/null || true
+    sleep 0.5
+done

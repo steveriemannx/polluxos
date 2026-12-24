@@ -7,13 +7,25 @@
 #include "PolluxI18n.h"
 #include "PolluxSettings.h"
 
+#include <chrono>
 #include <functional>
 #include <set>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 class LaunchPadForm;
+
+/** The mark drawn inside the battery: bolt = charging, plug = on mains but
+ *  not charging (the macOS distinction). */
+enum class BatteryGlyphMark
+{
+    None,
+    Bolt,
+    Plug,
+};
 
 /** PolluxOS desktop shell (pure code mode, no layout XML, Wayland/wlroots).
  *
@@ -97,6 +109,22 @@ private:
      *  once while the menu bar is built and refreshed by the clock timer: the
      *  reading shells out to sysctl, so it must not run on every clock tick. */
     void UpdateBatteryLabel();
+
+    /** Keep the menu-bar battery glyph in step with the charge level and the
+     *  charger: its fill follows the percentage, with a bolt while charging
+     *  and a plug while connected but not charging.  The percentage is
+     *  resampled once a minute
+     *  (Apple's AppleSmartBattery publishes user-visible changes on the same
+     *  cadence), while devd's ACAD/CMBAT events trigger an immediate sample.
+     *  The SSAM-backed hw.acpi sysctls can take ~100 ms, so the reading runs
+     *  on a worker thread and the clock timer collects its result. */
+    void PollBatteryGlyph();
+    void ApplyBatteryGlyph();
+    /** Start the short "just plugged in, show the bolt now" window. */
+    void StartBatteryGlyphAssumption();
+    /** End the short "just plugged in, assume it will charge" window and
+     *  re-read the BST state: charging keeps the bolt, otherwise the plug. */
+    void ExpireBatteryGlyphAssumption();
 
     /** Apply the configured low/critical battery policy after a fresh
      *  reading: warn once, then give the user half a minute before the
@@ -375,6 +403,37 @@ private:
     ui::Button* m_pWifiButton = nullptr;
     ui::Button* m_pInputButton = nullptr;
     ui::Button* m_pBatteryButton = nullptr;
+    // The battery glyph follows the sampled level and charger state. Only the
+    // menu-bar form owns the button, so only it starts the sampler. The worker
+    // writes m_batteryGlyphReading under the mutex and sets `done` last; the
+    // clock timer takes the result after seeing it.
+    struct BatteryGlyphReading
+    {
+        int  life = -1;
+        bool acOnline = false;
+        bool charging = false;
+        bool done = false;
+    };
+    std::thread m_batteryGlyphThread;
+    std::mutex  m_batteryGlyphMutex;
+    BatteryGlyphReading m_batteryGlyphReading;
+    std::chrono::steady_clock::time_point m_batteryGlyphNextSample;
+    bool m_batteryGlyphKnown = false;
+    int  m_batteryGlyphLife = -1;   // last sampled level, -1 when unknown
+    bool m_batteryGlyphAcOnline = false;   // last sampled AC line state
+    bool m_batteryGlyphCharging = false;   // last sampled BST charging bit
+    // A plug event gets the bolt immediately: the EC's BST charging bit can
+    // trail the adapter event by a second or two.  While this window is
+    // open the bolt is kept; its expiry redraws the plug if charging did not
+    // start (full battery, charge limit, too weak an adapter, ...).
+    bool m_batteryGlyphAssumeCharging = false;
+    std::chrono::steady_clock::time_point m_batteryGlyphAssumeUntil;
+    // devd forwards kernel devctl events to clients on this socket. Read it
+    // from the UI clock timer; an ACAD/CMBAT record sets the pending flag so
+    // the next sample does not wait for the one-minute cadence.
+    int  m_batteryGlyphEventFd = -1;
+    int  m_batteryGlyphEventRetry = 0;   // fast checks until reconnecting
+    bool m_batteryGlyphEventPending = false;
     // The Wi-Fi glyph follows the link, not the device, and the reading costs
     // a process spawn -- so it is sampled on the clock tick instead of per
     // repaint. `m_wifiUp` is the last reading, kept so a rebuild (appearance,
@@ -389,6 +448,9 @@ private:
     ui::Label* m_pDesktopClockLabel = nullptr;
     ui::Label* m_pDesktopDateLabel = nullptr;
     size_t     m_clockTimerId = 0;
+    // The menu-bar form drains the devd socket at 100 Hz instead of waiting
+    // for the 250 ms clock tick, so an ACAD event reaches the glyph at once.
+    size_t     m_batteryGlyphTimerId = 0;
 
     // The menu-bar clock is a button so clicking it opens Notification
     // Centre, exactly as it does on macOS.

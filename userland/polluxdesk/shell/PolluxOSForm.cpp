@@ -6,15 +6,20 @@
 #include "WifiData.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <ctime>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
 #include <csignal>
+#include <fcntl.h>
 #include <string>
+#include <sys/socket.h>
 #include <sys/sysctl.h>
+#include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/un.h>
 #include <sys/user.h>
 #include <unistd.h>
 
@@ -169,6 +174,144 @@ static U8String MarginH(int px)
     return ui::StringUtil::Printf("%d,0,%d,0", px, px);
 }
 
+// ---------------------------------------------------------------------------
+// Battery status glyphs.
+//
+// The theme carries one full-battery SVG. The menu bar draws its fill from the
+// charge level and adds a bolt while charging, so each state is written as an
+// SVG into the user's cache. dui can load a bk_image from an absolute file
+// path, so this needs neither a per-percent asset in the theme nor a change to
+// the read-only embedded resource set.
+// ---------------------------------------------------------------------------
+static std::string BatteryGlyphDir()
+{
+    const char* home = std::getenv("HOME");
+    std::string dir = (home != nullptr && home[0] != '\0') ? home : "/tmp";
+    dir += "/.cache";
+    mkdir(dir.c_str(), 0700);
+    dir += "/polluxdesk";
+    mkdir(dir.c_str(), 0700);
+    dir += "/battery-glyphs";
+    mkdir(dir.c_str(), 0700);
+    return dir;
+}
+
+static std::string BatteryGlyphSvg(int life, BatteryGlyphMark mark,
+                                   const char* variant)
+{
+    // "white" is the glyph set for the dark appearance, "black" for the light
+    // one.  The bolt and the plug are cut out of the fill: their inside takes
+    // the menu bar's colour and their outline the glyph's, so they read
+    // against the empty interior and against a solid fill alike.
+    const bool lightGlyph = std::strcmp(variant, "white") == 0;
+    const char* ink = lightGlyph ? "#F5F5F7" : "#1D1D1F";
+    const char* hole = lightGlyph ? "#1C1C1E" : "#FFFFFF";
+    const int pct = std::max(0, std::min(100, life));
+
+    std::string svg =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"44\" height=\"28\" "
+        "viewBox=\"0 0 44 28\">\n"
+        "  <rect x=\"4\" y=\"7\" width=\"30\" height=\"14\" rx=\"4.5\" "
+        "fill=\"none\" stroke=\"";
+    svg += ink;
+    svg += "\" stroke-width=\"2\" opacity=\"0.55\"/>\n";
+    if (pct > 0) {
+        // The 25 px interior (6.5..31.5). Keep the height and corner radius
+        // of the theme's full-battery glyph so only the filled length moves.
+        char width[16];
+        std::snprintf(width, sizeof(width), "%.2f", 25.0 * pct / 100.0);
+        svg += "  <rect x=\"6.5\" y=\"9.5\" width=\"";
+        svg += width;
+        svg += "\" height=\"9\" rx=\"3\" fill=\"";
+        svg += ink;
+        svg += "\"/>\n";
+    }
+    svg += "  <path d=\"M36.5 11.5 h1.6 a2.4 2.4 0 0 1 2.4 2.4 v0.2 "
+           "a2.4 2.4 0 0 1 -2.4 2.4 h-1.6 z\" fill=\"";
+    svg += ink;
+    svg += "\" opacity=\"0.55\"/>\n";
+    if (mark == BatteryGlyphMark::Bolt) {
+        svg += "  <path d=\"M22.6 5.6 L14.6 15.1 H19.8 L17.5 22.8 "
+               "L25.8 12.7 H20.5 Z\" fill=\"";
+        svg += hole;
+        svg += "\" stroke=\"";
+        svg += ink;
+        svg += "\" stroke-width=\"1.3\" stroke-linejoin=\"round\"/>\n";
+    } else if (mark == BatteryGlyphMark::Plug) {
+        // A plug: two pins, the plug body and the cable.  The first stroke is
+        // the "hole" halo, the second the ink outline (same idea as the bolt).
+        static const char kPlug[] =
+            "M18.2 5.4 V10.2 M25.0 5.4 V10.2 "
+            "M16.2 10.2 H27.0 V14.7 A5.4 5.4 0 0 1 21.6 20.1 "
+            "A5.4 5.4 0 0 1 16.2 14.7 Z M21.6 20.1 V24.2";
+        svg += "  <path d=\"";
+        svg += kPlug;
+        svg += "\" fill=\"none\" stroke=\"";
+        svg += hole;
+        svg += "\" stroke-width=\"2.6\" stroke-linecap=\"round\" "
+               "stroke-linejoin=\"round\"/>\n";
+        svg += "  <path d=\"";
+        svg += kPlug;
+        svg += "\" fill=\"none\" stroke=\"";
+        svg += ink;
+        svg += "\" stroke-width=\"1.4\" stroke-linecap=\"round\" "
+               "stroke-linejoin=\"round\"/>\n";
+    }
+    svg += "</svg>\n";
+    return svg;
+}
+
+static bool WriteBatteryGlyphSvg(const std::string& path,
+                                 const std::string& text)
+{
+    FILE* fp = std::fopen(path.c_str(), "wb");
+    if (fp == nullptr) {
+        return false;
+    }
+    const size_t written = std::fwrite(text.data(), 1, text.size(), fp);
+    const bool closed = std::fclose(fp) == 0;
+    return written == text.size() && closed;
+}
+
+// devd forwards every kernel devctl event to any client connected to its
+// SOCK_SEQPACKET socket (devd(8)).  The ACPI battery and AC adapter notify
+// handlers send ACAD and CMBAT records, so listening on this socket gives the
+// shell the charger transitions without repeated hw.acpi sysctl reads.
+static const char kBatteryEventSocket[] = "/var/run/devd.seqpacket.pipe";
+
+static bool IsBatteryPowerEvent(const char* message)
+{
+    if (std::strstr(message, "system=ACPI") == nullptr) {
+        return false;
+    }
+    return std::strstr(message, "subsystem=ACAD") != nullptr ||
+           std::strstr(message, "subsystem=CMBAT") != nullptr;
+}
+
+static int OpenBatteryEventSocket()
+{
+    const int fd = ::socket(AF_UNIX, SOCK_SEQPACKET, 0);
+    if (fd < 0) {
+        return -1;
+    }
+    struct sockaddr_un sun;
+    std::memset(&sun, 0, sizeof(sun));
+    sun.sun_family = AF_UNIX;
+    std::snprintf(sun.sun_path, sizeof(sun.sun_path), "%s",
+                  kBatteryEventSocket);
+    if (::connect(fd, reinterpret_cast<struct sockaddr*>(&sun),
+                  SUN_LEN(&sun)) != 0) {
+        ::close(fd);
+        return -1;
+    }
+    const int flags = ::fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) {
+        ::close(fd);
+        return -1;
+    }
+    return fd;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -182,8 +325,8 @@ const PolluxOSForm::MenuItem PolluxOSForm::kAppMenu[] = {
     { nullptr,          nullptr, true, false },
     { "锁定屏幕",       nullptr, false, false },
     { "退出登录",       "--logout", false, true },
-    { "重新启动",       "shutdown -r now", false, true },
-    { "关机",           "shutdown -p now", false, true },
+    { "重新启动",       "/sbin/shutdown -r now", false, true },
+    { "关机",           "/sbin/shutdown -p now", false, true },
 };
 
 const PolluxOSForm::MenuItem PolluxOSForm::kFileMenu[] = {
@@ -216,6 +359,7 @@ const PolluxOSForm::MenuItem PolluxOSForm::kViewMenu[] = {
     { "切换浮动窗口",   nullptr, false, false },
     { "水平分屏",       nullptr, false, false },
     { "垂直分屏",       nullptr, false, false },
+    { nullptr,          nullptr, true, false },
 };
 
 const PolluxOSForm::MenuItem PolluxOSForm::kGoMenu[] = {
@@ -275,7 +419,7 @@ const PolluxOSForm::DockApp PolluxOSForm::kDockApps[] = {
     { "终端",   ">_",  "polluxdesk/icons/terminal.svg", "#FF4C9FDB", "#FF2E6FA3", "wayst", "wayst", 0 },
     { "启动台", "⊞",   "polluxdesk/icons/apps.svg", "#FF8E7CC3", "#FF5F4B8B", "", "", 0 },
     { "文件",   "~",   "polluxdesk/icons/files.svg", "#FFF0A35C", "#FFC97A2B", "\"$HOME/projects-main/polluxos/build/polluxdesk/bin/polluxdesk_files\" 2>/dev/null || wayst -e sh -c 'echo 未安装 polluxdesk_files; read _'", "polluxdesk_files", 0 },
-    { "浏览器", "@",   "polluxdesk/icons/browser.svg", "#FF5AA9E6", "#FF2F6FAB", "wayst -e sh -c 'firefox 2>/dev/null || chromium 2>/dev/null || (echo \"未安装浏览器\"; sleep 2)'", "firefox|chromium|chrome", 0 },
+    { "Chromium", "@", "polluxdesk/icons/chromium.png", "#FF5AA9E6", "#FF2F6FAB", "$HOME/.local/bin/chrome-wayland 2>/dev/null || wayst -e sh -c 'echo 未安装 Chromium; read _'", "chromium|chrome", 0 },
     { "设置",   "*",   "polluxdesk/icons/settings.svg", "#FF9AA4B0", "#FF6B7580", "\"$HOME/projects-main/polluxos/build/polluxdesk/bin/polluxdesk_settings\"", "polluxdesk_settings", 1 },
 };
 
@@ -323,7 +467,22 @@ PolluxOSForm::~PolluxOSForm()
         ui::GlobalManager::Instance().Timer().RemoveTimer(m_clockTimerId);
         m_clockTimerId = 0;
     }
+    if (m_batteryGlyphTimerId > 0) {
+        ui::GlobalManager::Instance().Timer().RemoveTimer(
+            m_batteryGlyphTimerId);
+        m_batteryGlyphTimerId = 0;
+    }
     StopDockAnimationTimer();
+    // The sampler lambda refers to this form; finish it before the members
+    // it writes are destroyed. A worker blocked on an SSAM ACK just delays
+    // teardown by that ACK's timeout.
+    if (m_batteryGlyphThread.joinable()) {
+        m_batteryGlyphThread.join();
+    }
+    if (m_batteryGlyphEventFd >= 0) {
+        ::close(m_batteryGlyphEventFd);
+        m_batteryGlyphEventFd = -1;
+    }
 }
 
 U8String PolluxOSForm::GetSkinFolder()
@@ -1304,6 +1463,10 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
     UpdateVolumeGlyph();
     ui::Button* pBattery = AddStatusGlyph("battery", kStatusButtonW,
                                           kStatusGlyphImageW);
+    m_pBatteryButton = pBattery;
+    // RebuildUi created a new button: put the last sampled level on it
+    // instead of leaving the theme's full-battery fallback in place.
+    ApplyBatteryGlyph();
     // Each handler opens its panel directly rather than through a shared
     // helper: the click callbacks outlive this function, so anything they
     // captured by reference would dangle the moment it returned.
@@ -1326,22 +1489,10 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
         return true;
     });
 
-    // The reading sits against its own glyph, the way macOS shows it when the
-    // percentage is switched on.
-    m_pBatteryLabel = new ui::Label(this);
-    m_pBatteryLabel->SetAttribute("font", "system_12");
-    m_pBatteryLabel->SetStateTextColor(ui::kControlStateNormal, g_pal.textDark);
-    m_pBatteryLabel->SetAttribute("text_align", "hcenter,vcenter");
-    m_pBatteryLabel->SetAttribute("width", "42");
-    m_pBatteryLabel->SetAttribute("height", "28");
-    m_pBatteryLabel->SetAttribute("margin", "0,3,0,3");
-    m_pBatteryLabel->SetText("--%");
-    m_pBatteryLabel->SetMouseEnabled(false);
-    pTopBar->AddItem(m_pBatteryLabel);
-    // Take the first reading here rather than on the clock timer's first
-    // refresh: otherwise the bar sits at "--%" for the first few seconds after
-    // login and the percentage pops in on its own, detached from the glyph.
-    UpdateBatteryLabel();
+    // Percentage and charging state are shown in the popover opened by this
+    // battery glyph; do not put the percentage back in the top bar.
+    // Do not read the battery here either: an SSAM sysctl can block on UART.
+    m_pBatteryLabel = nullptr;
 
     // The magnifier is Spotlight, not the Launchpad: macOS keeps the two
     // separate, and the app grid already has its own Dock tile. Spotlight is
@@ -1965,15 +2116,10 @@ static bool ReadVolumeMuted()
 // The SSID the wireless interface is associated with, or empty.
 static std::string CurrentSsid()
 {
-    const std::string out = pollux::Run("ifconfig wlan0 2>/dev/null");
-    const size_t pos = out.find("ssid ");
-    if (pos == std::string::npos) {
-        return std::string();
-    }
-    const size_t start = pos + 5;
-    const size_t end = out.find(' ', start);
-    return out.substr(start, end == std::string::npos ? std::string::npos
-                                                      : end - start);
+    wifi::Wifi wifi;
+    wifi::Status status;
+    wifi.ReadStatus(status);
+    return status.ssid;
 }
 
 // Double-quote a word for `sh -c`, so an SSID can be passed to the Wi-Fi
@@ -2183,9 +2329,22 @@ void PolluxOSForm::ShowWifiPanel(int x, int y)
                        "system_13");
         h += kPopoverRowH;
 
+        if (wifi.IsExternal()) {
+            const std::string address = status.ipAddress.empty()
+                ? std::string("未连接") : status.ipAddress;
+            AddPopoverText(this, pPanel,
+                           U8String(("Wifibox 热点地址：" + address).c_str()),
+                           g_pal.textBody, "system_13");
+            h += kPopoverRowH;
+        }
+
         std::vector<wifi::Network> networks;
         std::string scanError;
-        const bool scanned = wifi.Scan(networks, scanError);
+        // Do not block the whole shell waiting for a fresh scan: the Wifibox
+        // wpa_supplicant event is not delivered through its socket proxy and
+        // Scan() would wait the full 8 s timeout.  Read the cached results now;
+        // the full Wi-Fi window's "重新扫描" still runs a fresh scan async.
+        const bool scanned = wifi.Scan(networks, scanError, false);
         AddPopoverSection(this, pPanel, "网络");
         h += 1 + 8 + 4 + 20;   // the divider and its margins, then the heading
 
@@ -2348,8 +2507,13 @@ void PolluxOSForm::ShowBatteryPanel(int x, int y)
 
             std::string state;
             if (battery.acOnline) {
-                state = battery.Charging() ? "已接通电源，正在充电"
-                                           : "已接通电源";
+                if (battery.Charging()) {
+                    state = "已接通电源，正在充电";
+                } else if (battery.life >= 99) {
+                    state = "已接通电源，已充满";
+                } else {
+                    state = "已接通电源";
+                }
             } else {
                 state = "使用电池供电";
             }
@@ -3665,6 +3829,18 @@ void PolluxOSForm::StartClock()
     m_clockTimerId = ui::GlobalManager::Instance().Timer().AddTimer(GetWeakFlag(), [this]() {
         UpdateClock();
     }, 250, kRepeatForSession);
+
+    if (m_menuOverlay) {
+        // The clock tick stays at 250 ms (its labels, settings polling and
+        // Wi-Fi sampling are tuned to it).  The charger glyph does not want
+        // that latency, though: the menu-bar form drains the devd socket on
+        // a 10 ms timer.  PollBatteryGlyph() keeps its own, time-based
+        // one-minute battery sample cadence.
+        m_batteryGlyphTimerId =
+            ui::GlobalManager::Instance().Timer().AddTimer(GetWeakFlag(),
+                [this]() { PollBatteryGlyph(); }, 10,
+                kRepeatForSession);
+    }
 }
 
 void PolluxOSForm::UpdateClock()
@@ -3699,6 +3875,11 @@ void PolluxOSForm::UpdateClock()
         m_uiDirty = false;
         RebuildUi();
     }
+
+    // The battery glyph is also driven by the menu bar's 10 ms timer (see
+    // StartClock); this tick path stays before the Wi-Fi sampler so its
+    // `ifconfig` can never delay a charger event.
+    PollBatteryGlyph();
 
     // The Wi-Fi glyph has to follow the link, not the radio. Sampling costs a
     // process spawn, so it rides the clock tick every few seconds rather than
@@ -3767,15 +3948,6 @@ void PolluxOSForm::UpdateClock()
         PerformBatteryAction();
     }
 
-    // The clock ticks four times a second so a minimize is not left waiting
-    // on it; shelling out four times a second would be silly, so the reading
-    // is only taken every few seconds.
-    static int batteryTick = 0;
-    if (m_pBatteryLabel != nullptr && ++batteryTick >= 20) {
-        batteryTick = 0;
-        UpdateBatteryLabel();
-    }
-
     // The menu-bar clock shows minutes: skip SetText when the string did not
     // change, otherwise the timer invalidates the shell every second even
     // though the rendered text is identical.
@@ -3796,28 +3968,30 @@ void PolluxOSForm::UpdateClock()
 
 void PolluxOSForm::UpdateBatteryLabel()
 {
-    if (m_pBatteryLabel == nullptr) {
-        return;
-    }
+    // The top bar only keeps the battery glyph now.  This still runs to drive
+    // the low-battery warning/action policy; the percentage and charging
+    // state are rendered by ShowBatteryPanel when the glyph is clicked.
     const pollux::BatteryStatus battery = pollux::ReadBatteryStatus();
-    U8String text;
-    U8String color = g_pal.textDark;
-    if (!battery.present || battery.life < 0) {
-        text = U8String("--%");
-        color = g_pal.textHint;
-    } else {
-        text = U8String(std::to_string(battery.life).c_str()) + "%";
-        if (battery.life <= m_settings.batteryCriticalPercent) {
-            color = g_pal.danger;
-        } else if (m_settings.batteryWarnPercent > 0 &&
-                   battery.life <= m_settings.batteryWarnPercent) {
-            color = U8String("#FFFF9F0A");
+    if (m_pBatteryLabel != nullptr) {
+        U8String text;
+        U8String color = g_pal.textDark;
+        if (!battery.present || battery.life < 0) {
+            text = U8String("--%");
+            color = g_pal.textHint;
+        } else {
+            text = U8String(std::to_string(battery.life).c_str()) + "%";
+            if (battery.life <= m_settings.batteryCriticalPercent) {
+                color = g_pal.danger;
+            } else if (m_settings.batteryWarnPercent > 0 &&
+                       battery.life <= m_settings.batteryWarnPercent) {
+                color = U8String("#FFFF9F0A");
+            }
         }
+        if (m_pBatteryLabel->GetText() != text) {
+            m_pBatteryLabel->SetText(text);
+        }
+        m_pBatteryLabel->SetStateTextColor(ui::kControlStateNormal, color);
     }
-    if (m_pBatteryLabel->GetText() != text) {
-        m_pBatteryLabel->SetText(text);
-    }
-    m_pBatteryLabel->SetStateTextColor(ui::kControlStateNormal, color);
     UpdateBatteryPolicy();
 }
 
@@ -3900,6 +4074,227 @@ void PolluxOSForm::ApplyLowPowerMode(bool enabled)
         return;
     }
     pollux_power_send("lowpower", enabled ? "on" : "off", nullptr, 0);
+}
+
+void PolluxOSForm::PollBatteryGlyph()
+{
+    if (m_pBatteryButton == nullptr) {
+        return;   // only the menu-bar form owns a battery glyph
+    }
+
+    // devd forwards every kernel devctl record to its client socket. Reading
+    // it here (the menu-bar form calls this on its 10 ms timer) is cheap, and
+    // an ACAD/CMBAT record cancels the wait for the regular sample.
+    if (m_batteryGlyphEventFd < 0) {
+        if (m_batteryGlyphEventRetry > 0) {
+            --m_batteryGlyphEventRetry;
+        } else {
+            m_batteryGlyphEventFd = OpenBatteryEventSocket();
+            if (m_batteryGlyphEventFd < 0) {
+                m_batteryGlyphEventRetry = 1000;   // retry in ~10 s
+            }
+        }
+    }
+    if (m_batteryGlyphEventFd >= 0) {
+        for (;;) {
+            char message[512];
+            const ssize_t len = ::recv(m_batteryGlyphEventFd, message,
+                                       sizeof(message) - 1, 0);
+            if (len < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                if (errno != EAGAIN && errno != EWOULDBLOCK) {
+                    ::close(m_batteryGlyphEventFd);
+                    m_batteryGlyphEventFd = -1;
+                    m_batteryGlyphEventRetry = 1000;
+                }
+                break;
+            }
+            if (len == 0) {
+                // devd restarted: reconnect on a later tick.
+                ::close(m_batteryGlyphEventFd);
+                m_batteryGlyphEventFd = -1;
+                m_batteryGlyphEventRetry = 1000;
+                break;
+            }
+            message[len] = '\0';
+            if (IsBatteryPowerEvent(message)) {
+                // ACAD carries the new line state itself.  Act on that at
+                // once: the worker's acline read would be another SAM round
+                // trip, and the BST charging bit trails the event anyway.
+                if (std::strstr(message, "subsystem=ACAD") != nullptr) {
+                    const char* notify =
+                        std::strstr(message, "notify=");
+                    if (notify != nullptr) {
+                        const bool ac =
+                            std::strtol(notify + 7, nullptr, 0) != 0;
+                        if (ac && !m_batteryGlyphAcOnline) {
+                            m_batteryGlyphAcOnline = true;
+                            StartBatteryGlyphAssumption();
+                            ApplyBatteryGlyph();
+                        } else if (!ac && m_batteryGlyphAcOnline) {
+                            m_batteryGlyphAcOnline = false;
+                            if (m_batteryGlyphAssumeCharging) {
+                                // Keep the bolt for about a second after an
+                                // unplug during the "assume charging" window
+                                // (don't wait out the rest of the 2 s plug
+                                // window, and don't drop it right now: the
+                                // lagging BST bit would re-show it).
+                                const auto deadline =
+                                    std::chrono::steady_clock::now() +
+                                    std::chrono::seconds(1);
+                                if (m_batteryGlyphAssumeUntil > deadline) {
+                                    m_batteryGlyphAssumeUntil = deadline;
+                                    ui::GlobalManager::Instance().Timer()
+                                        .AddTimer(GetWeakFlag(), [this]() {
+                                            ExpireBatteryGlyphAssumption();
+                                        }, 1000, 1);
+                                }
+                            }
+                            ApplyBatteryGlyph();
+                        }
+                    }
+                }
+                m_batteryGlyphEventPending = true;
+            }
+        }
+    }
+
+    if (m_batteryGlyphThread.joinable()) {
+        BatteryGlyphReading reading;
+        {
+            std::lock_guard<std::mutex> lock(m_batteryGlyphMutex);
+            if (!m_batteryGlyphReading.done) {
+                return;   // the worker is still waiting on the UART
+            }
+            reading = m_batteryGlyphReading;
+        }
+        m_batteryGlyphThread.join();
+        const bool wasKnown = m_batteryGlyphKnown;
+        const bool wasAcOnline = m_batteryGlyphAcOnline;
+        const bool wasCharging = m_batteryGlyphCharging;
+        const int oldLife = m_batteryGlyphLife;
+
+        m_batteryGlyphKnown = true;
+        m_batteryGlyphLife = reading.life;
+        m_batteryGlyphAcOnline = reading.acOnline;
+        m_batteryGlyphCharging = reading.charging;
+
+        if (wasKnown && reading.acOnline && !wasAcOnline &&
+            !reading.charging) {
+            // The adapter just came on.  Show the bolt immediately; the BST
+            // state may keep saying "discharging" for a second or two.
+            StartBatteryGlyphAssumption();
+        } else if (reading.charging) {
+            // The BST state has confirmed charging.  (Do not end the
+            // assumption merely because acOnline went false: a short
+            // plug-then-unplug would otherwise drop and re-show the bolt
+            // when the lagging BST bit arrives.)
+            m_batteryGlyphAssumeCharging = false;
+        }
+
+        if (!wasKnown || oldLife != m_batteryGlyphLife ||
+            wasAcOnline != m_batteryGlyphAcOnline ||
+            wasCharging != m_batteryGlyphCharging) {
+            ApplyBatteryGlyph();
+        }
+    }
+
+    // AppleSmartBattery's user-visible values change about once a minute, so
+    // a one-minute fallback sample matches that cadence. The devd events above
+    // already cover the charger transitions without waiting for this timer.
+    const bool due = m_batteryGlyphEventPending || !m_batteryGlyphKnown ||
+                     std::chrono::steady_clock::now() >=
+                         m_batteryGlyphNextSample;
+    if (due) {
+        m_batteryGlyphEventPending = false;
+        m_batteryGlyphNextSample =
+            std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        {
+            std::lock_guard<std::mutex> lock(m_batteryGlyphMutex);
+            m_batteryGlyphReading = BatteryGlyphReading();
+        }
+        m_batteryGlyphThread = std::thread([this]() {
+            const pollux::BatteryStatus battery =
+                pollux::ReadBatteryGlyphStatus();
+            BatteryGlyphReading reading;
+            reading.life = battery.present ? battery.life : -1;
+            reading.acOnline = battery.present && battery.acOnline;
+            reading.charging = battery.present && battery.Charging();
+            reading.done = true;
+            std::lock_guard<std::mutex> lock(m_batteryGlyphMutex);
+            m_batteryGlyphReading = reading;
+        });
+    }
+}
+
+void PolluxOSForm::ApplyBatteryGlyph()
+{
+    if (m_pBatteryButton == nullptr) {
+        return;
+    }
+
+    BatteryGlyphMark mark = BatteryGlyphMark::None;
+    const bool assuming =
+        m_batteryGlyphAssumeCharging &&
+        std::chrono::steady_clock::now() < m_batteryGlyphAssumeUntil;
+    if (m_batteryGlyphCharging || assuming) {
+        mark = BatteryGlyphMark::Bolt;
+    } else if (m_batteryGlyphAcOnline) {
+        mark = BatteryGlyphMark::Plug;
+    }
+
+    U8String image;
+    if (m_batteryGlyphKnown && m_batteryGlyphLife >= 0) {
+        const std::string variant(g_pal.glyphVariant);
+        const char* suffix =
+            mark == BatteryGlyphMark::Bolt ? "_charging"
+            : mark == BatteryGlyphMark::Plug ? "_plug" : "";
+        const std::string path =
+            BatteryGlyphDir() + "/status_battery_" + variant + "_" +
+            std::to_string(m_batteryGlyphLife) + suffix + ".svg";
+        if (WriteBatteryGlyphSvg(path,
+                                 BatteryGlyphSvg(m_batteryGlyphLife,
+                                                 mark,
+                                                 variant.c_str()))) {
+            image = "file='" + path + "'";
+        }
+    }
+
+    if (image.empty()) {
+        // No battery, or the cache could not be written: keep the full glyph
+        // the theme ships, exactly as before.
+        image = "file='polluxdesk/icons/status_battery_" +
+                g_pal.glyphVariant + ".svg'";
+    }
+    image += " width='" + Num(kStatusGlyphImageW) + "' height='" +
+             Num(kStatusGlyphImageH) + "' halign='center' valign='center'";
+    m_pBatteryButton->SetBkImage(image);
+}
+
+void PolluxOSForm::StartBatteryGlyphAssumption()
+{
+    m_batteryGlyphAssumeCharging = true;
+    m_batteryGlyphAssumeUntil =
+        std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    ui::GlobalManager::Instance().Timer().AddTimer(GetWeakFlag(),
+        [this]() { ExpireBatteryGlyphAssumption(); }, 2000, 1);
+}
+
+void PolluxOSForm::ExpireBatteryGlyphAssumption()
+{
+    if (!m_batteryGlyphAssumeCharging ||
+        std::chrono::steady_clock::now() < m_batteryGlyphAssumeUntil) {
+        return;   // a newer plug window owns the decision
+    }
+    m_batteryGlyphAssumeCharging = false;
+    // The last sample may still have said "discharging" (the BST state
+    // trails the adapter).  Without a charging confirmation show the plug,
+    // then ask for a fresh sample for the final bit.
+    ApplyBatteryGlyph();
+    m_batteryGlyphEventPending = true;
+    PollBatteryGlyph();
 }
 
 void PolluxOSForm::UpdateWifiGlyph()

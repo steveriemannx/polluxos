@@ -66,9 +66,14 @@ class Wifi
 public:
     Wifi();
 
-    /** The wireless interface to work on: the first wlan* device, or empty
-     *  when the machine has none. */
+    /** The wireless interface to work on: the first native wlan* device, or
+     *  an external wpa_supplicant socket when there is no native one. */
     const std::string& Interface() const { return m_interface; }
+
+    /** True when the wireless interface is exposed through an external
+     *  wpa_supplicant control socket (e.g. Wifibox), rather than a native
+     *  wlan(4) device visible in the host ifconfig. */
+    bool IsExternal() const { return m_external; }
 
     /** True when wpa_cli can talk to wpa_supplicant, which is what decides
      *  whether the window can change anything or only report. */
@@ -90,7 +95,8 @@ public:
      *  root).  Without the control interface the cache is read instead, which
      *  may be stale but is all that is on offer.  A scan takes a moment, so
      *  callers run it off the refresh path that paints the window. */
-    bool Scan(std::vector<Network>& out, std::string& error);
+    bool Scan(std::vector<Network>& out, std::string& error,
+              bool triggerScan = true);
 
     /** Current connection, and the saved networks the scan turned up. */
     void ReadStatus(Status& out);
@@ -150,6 +156,7 @@ private:
     int FindNetwork(const std::string& ssid);
 
     std::string m_interface;
+    bool m_external = false;   // selected from an external wpa_supplicant socket
 };
 
 /** The SSID and key of a saved network, quoted the way wpa_cli expects. */

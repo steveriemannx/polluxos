@@ -39,11 +39,17 @@ private:
         PolluxOSForm* dock = new PolluxOSForm(true, window);
         dock->CreateWnd(nullptr, ui::WindowCreateParam("PolluxOS Dock", true));
         dock->PostQuitMsgWhenClosed(false);
-        dock->ShowWindow(ui::kSW_SHOW_NORMAL);
 
         PolluxOSForm* menuBar = new PolluxOSForm(false, window, true);
         menuBar->CreateWnd(nullptr, ui::WindowCreateParam("PolluxOS MenuBar", true));
         menuBar->PostQuitMsgWhenClosed(false);
+
+        // Both overlays are fully built before either becomes visible.
+        // ShowWindow() is otherwise called immediately after each CreateWnd(),
+        // so the dock's first frame can reach the compositor while the menu
+        // bar is still building.  Deferring both ShowWindow() calls removes
+        // that visible gap.
+        dock->ShowWindow(ui::kSW_SHOW_NORMAL);
         menuBar->ShowWindow(ui::kSW_SHOW_NORMAL);
     }
 

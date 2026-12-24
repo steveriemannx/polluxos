@@ -122,7 +122,7 @@ void DisksForm::GetCreateWindowAttributes(ui::WindowCreateAttributes& attrs)
 {
     attrs.m_bInitSizeDefined = true;
     attrs.m_szInitSize.cx = 1040;
-    attrs.m_szInitSize.cy = 680;
+    attrs.m_szInitSize.cy = 620;
     attrs.m_bShadowAttached = false;
     attrs.m_bShadowAttachedDefined = true;
     attrs.m_bIsLayeredWindow = true;

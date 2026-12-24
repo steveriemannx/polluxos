@@ -239,7 +239,7 @@ void SettingsForm::GetCreateWindowAttributes(ui::WindowCreateAttributes& attrs)
 {
     attrs.m_bInitSizeDefined = true;
     attrs.m_szInitSize.cx = 980;
-    attrs.m_szInitSize.cy = 700;
+    attrs.m_szInitSize.cy = 620;
     attrs.m_bShadowAttached = false;
     attrs.m_bShadowAttachedDefined = true;
     attrs.m_bIsLayeredWindow = true;
@@ -920,7 +920,50 @@ void SettingsForm::BuildNetworkPanel(ui::VBox* panel)
     actions->AddItem(wifi);
     panel->AddItem(actions);
 
-    AddNote(panel, "网络状态由系统自动管理。");
+    auto* proxy = AddCard(panel);
+    const bool enabled = std::system("test -f \"$HOME/.config/polluxdesk/clash-enabled\"") == 0;
+    const bool listening = std::system("nc -z -w 1 127.0.0.1 7897 >/dev/null 2>&1") == 0;
+    AddRow(proxy, "Clash · 127.0.0.1:7897", listening ? "正在监听" : "未监听");
+    AddDivider(proxy);
+    AddRow(proxy, "应用代理", enabled ? "已开启" : "已关闭");
+    AddDivider(proxy);
+    AddRow(proxy, "TUN 接口", std::system("ifconfig -l | tr ' ' '\\n' | grep -Eq '^tun[0-9]+$'") == 0
+        ? "已检测到" : "未检测到");
+    auto* toggle = MakeAction(enabled ? "关闭代理" : "开启代理", true);
+    toggle->SetEnabled(enabled || listening);
+    toggle->AttachClick([this, enabled](const ui::EventArgs&) {
+        const int result = std::system(enabled
+            ? "rm -f \"$HOME/.config/polluxdesk/clash-enabled\""
+            : "mkdir -p \"$HOME/.config/polluxdesk\" && touch \"$HOME/.config/polluxdesk/clash-enabled\"");
+        ShowSection(kNetwork);
+        if (result != 0) AddNote(m_pPanel, "无法保存代理设置，请检查配置目录权限。");
+        return true;
+    });
+    panel->AddItem(toggle);
+    AddNote(panel, "更改后请新开终端，并完全退出再启动 Chromium。");
+
+    auto* vpn = AddCard(panel);
+    for (const std::string service : {"wireguard", "openvpn"}) {
+        const std::string script = "/usr/local/etc/rc.d/" + service;
+        struct stat st{};
+        const bool installed = ::stat(script.c_str(), &st) == 0;
+        const bool running = installed && std::system((script + " onestatus >/dev/null 2>&1").c_str()) == 0;
+        if (service == "openvpn") AddDivider(vpn);
+        AddRow(vpn, service == "wireguard" ? "WireGuard" : "OpenVPN",
+               !installed ? "未安装" : running ? "服务运行中" : "未运行或状态未知");
+        if (!installed) continue;
+        for (const bool start : {true, false}) {
+            auto* button = MakeAction(start ? "启动服务" : "停止服务");
+            button->AttachClick([script, start](const ui::EventArgs&) {
+                const std::string command = "wayst -e sh -c 'sudo " + script +
+                    (start ? " onestart" : " onestop") + "; echo 按回车关闭; read answer' &";
+                std::system(command.c_str());
+                return true;
+            });
+            vpn->AddItem(button);
+        }
+    }
+    AddNote(panel, "VPN 使用系统已有配置。操作后点击刷新查看服务状态。");
 }
 
 // ---------------------------------------------------------------------------
@@ -1311,6 +1354,18 @@ void SettingsForm::BuildKeyboardPanel(ui::VBox* panel)
     m_pImeTest->SetFocus();
 
     AddNote(panel, "输入拼音后按空格选字，数字键选候选，Esc 取消。拼音输入在所有 PolluxOS 窗口内生效；终端等自绘窗口暂不支持。");
+
+    ui::VBox* gesture = AddCard(panel);
+    ui::Label* gestureTitle = MakeLabel("触屏手势", "system_bold_12",
+                                        m_pal.hint.c_str());
+    gestureTitle->SetAttribute("height", "30");
+    gesture->AddItem(gestureTitle);
+    const int twoFingerValues[] = { 0, 1, 2 };
+    const char* twoFingerNames[] = { "自动", "开启", "关闭" };
+    AddPowerChoice(gesture, "双指轻点 = 右键", "two_finger_tap",
+                   pollux::Load().twoFingerTap, twoFingerValues,
+                   twoFingerNames, 3);
+    AddNote(panel, "自动：连接键盘时关闭，无键盘时开启；也可强制开启或关闭。");
 }
 
 void SettingsForm::SetInputSource(const char* code)

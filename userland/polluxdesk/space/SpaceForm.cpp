@@ -172,7 +172,7 @@ void SpaceForm::GetCreateWindowAttributes(ui::WindowCreateAttributes& attrs)
 {
     attrs.m_bInitSizeDefined = true;
     attrs.m_szInitSize.cx = 1120;
-    attrs.m_szInitSize.cy = 720;
+    attrs.m_szInitSize.cy = 620;
     attrs.m_bShadowAttached = false;
     attrs.m_bShadowAttachedDefined = true;
     attrs.m_bIsLayeredWindow = true;

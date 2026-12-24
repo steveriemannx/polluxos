@@ -115,8 +115,12 @@ inline U8String MapKnownPolluxIcon(const U8String& name, const U8String& exec)
         name == "Editor" || name == "Gedit") {
         return "polluxdesk/icons/editor.svg";
     }
+    if (name == "Chromium" || name == "Google Chrome" ||
+        exec == "chrome" || exec == "chromium") {
+        return "polluxdesk/icons/chromium.png";
+    }
     if (name == "浏览器" || name == "Firefox" ||
-        name == "Chromium" || name == "Browser") {
+        name == "Browser") {
         return "polluxdesk/icons/browser.svg";
     }
     if (name == "设置" || name == "屏幕与外观" ||
@@ -195,9 +199,13 @@ inline void ScanDesktopApps(std::vector<DesktopApp>& apps)
 {
     const char* home = std::getenv("HOME");
     const U8String dirs[] = {
-        "/usr/local/share/applications",
-        U8String(home != nullptr ? home : "/home/shxu") +
+        // User overrides first: a ~/.local/share/applications entry with the
+        // same Name as a system one used to be discarded as a duplicate.
+        // That made the Chromium panel tile run the system Exec (plain
+        // `chrome`, no Wayland flag), which fails in PolluxDesk.
+        U8String(home != nullptr ? home : "/home/riemannx") +
             "/.local/share/applications",
+        "/usr/local/share/applications",
         "/usr/share/applications",
     };
 

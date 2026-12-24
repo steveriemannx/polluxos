@@ -2,6 +2,11 @@
 # The desktop binaries may be installed (/usr/local/bin, the default) or come
 # from a development build tree, which the environment can name instead.
 BINDIR="${POLLUXDESK_BINDIR:-/usr/local/bin}"
+# Surface Pro 6: the panel exposes only its 2736x1824 native mode; use the
+# 2x-scaled 1368x912 mode so the 1x PolluxDesk UI is readable. The custom
+# DRM mode is applied before any client connects.
+POLLUX_TEST_OUTPUT="${POLLUX_TEST_OUTPUT:-1368x912}"
+export POLLUX_TEST_OUTPUT
 # PolluxOS desktop session: the wlroots compositor draws the wallpaper and
 # server-side macOS titlebars + shadows; the dui desktop shell is its startup
 # client and draws only the desktop UI (menu bar / dock).

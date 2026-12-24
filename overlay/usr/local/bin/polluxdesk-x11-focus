@@ -1,0 +1,11 @@
+#!/bin/sh
+# Focus the wlroots X11 backend's full-screen output window. There is no window
+# manager in this Xorg session, so keyboard input would otherwise follow the
+# pointer/focus from X's default state instead of going to the compositor.
+while :; do
+    wid=$(xwininfo -root -tree 2>/dev/null | awk '/wlroots - X11-1/ {print $1; exit}')
+    if [ -n "$wid" ]; then
+        xdotool windowfocus "$wid" 2>/dev/null || true
+    fi
+    sleep 1
+done

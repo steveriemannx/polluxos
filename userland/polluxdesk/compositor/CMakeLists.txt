@@ -62,7 +62,6 @@ find_library(EXECINFO_LIBRARY NAMES execinfo)
 target_link_libraries(polluxdesk-compositor PRIVATE
     "${WLROOTS_LIBRARY}"
     ${EXECINFO_LIBRARY}
-    wlfixes
     ${WAYLAND_SERVER_LIBRARIES}
     ${PIXMAN_LIBRARIES}
     ${XKBCOMMON_LIBRARIES}
