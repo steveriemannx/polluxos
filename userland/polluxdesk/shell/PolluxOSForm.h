@@ -55,6 +55,11 @@ public:
     virtual LRESULT OnPaintMsg(const ui::UiRect& rcPaint, const ui::NativeMsg& nativeMsg,
                                bool& bHandled) override;
 
+    /** Drops the dock's hover name when the pointer leaves the dock's surface;
+     *  the window is full-screen, so dui's own leave test never fires for it. */
+    virtual LRESULT OnMouseLeaveMsg(const ui::NativeMsg& nativeMsg,
+                                    bool& bHandled) override;
+
     /** A single native menu entry. `cmd == nullptr` + enabled == false means a
      *  disabled item; `separator` renders a hairline divider. */
     struct MenuItem
@@ -322,6 +327,15 @@ private:
     bool m_dockHitAreaValid = false;
     bool m_dockMenuOpen = false;
     std::vector<ui::Control*> m_dockDotAnchors;
+
+    // The name shown above the tile under the pointer, macOS style: one
+    // rounded pill inside the dock's own surface. dui's tooltip is a separate
+    // native window, which the compositor would frame with a system titlebar
+    // and list in the dock like an application, so the dock draws its own.
+    ui::Label* m_pDockTip = nullptr;
+    ui::Control* m_dockTipAnchor = nullptr;   // tile the pill currently names
+    void ShowDockTip(ui::Control* pAnchor, const U8String& text);
+    void HideDockTip(ui::Control* pAnchor = nullptr);
 
     // Window state published by the compositor, refreshed on the clock timer.
     // Polled rather than signalled: the shell already ticks once a second and

@@ -1,4 +1,5 @@
 #include "SpotlightForm.h"
+#include "PolluxDesktopApps.h"
 #include "PolluxIme.h"
 #include "PolluxPaths.h"
 #include "PolluxSettings.h"
@@ -92,31 +93,6 @@ static void SetRadius(ui::Control* control, int radius, bool interactive)
                           ui::StringUtil::Printf("%d,%d", radius, radius));
 }
 
-// Freedesktop field codes (%f %F %u %U ...) that /bin/sh cannot interpret.
-static void StripExecFieldCodes(std::string& exec)
-{
-    std::string out;
-    out.reserve(exec.size());
-    for (size_t i = 0; i < exec.size(); ++i) {
-        if (exec[i] == '%' && i + 1 < exec.size()) {
-            ++i;
-            continue;
-        }
-        out.push_back(exec[i]);
-    }
-    exec = out;
-}
-
-// PolluxOS ships wayst as its terminal; a .desktop file may still name foot.
-static void UseDefaultTerminal(std::string& exec)
-{
-    if (exec == "foot") {
-        exec = "wayst";
-    } else if (exec.compare(0, 5, "foot ") == 0) {
-        exec.replace(0, 4, "wayst");
-    }
-}
-
 struct RawApp
 {
     std::string name;
@@ -194,8 +170,13 @@ static void ScanDesktopApps(std::vector<RawApp>& apps)
             if (noDisplay || hidden || name.empty() || exec.empty()) {
                 continue;
             }
-            StripExecFieldCodes(exec);
-            UseDefaultTerminal(exec);
+            // Same three rewrites the Launchpad applies (PolluxDesktopApps.h):
+            // field codes out, foot -> wayst, and Chromium on the Wayland
+            // ozone platform so a Spotlight launch gets the compositor's
+            // system titlebar and input method like the Dock's browser tile.
+            pollux::StripExecFieldCodes(exec);
+            pollux::UseDefaultTerminal(exec);
+            pollux::UseWaylandBrowser(exec);
 
             bool duplicate = false;
             for (const RawApp& existing : apps) {

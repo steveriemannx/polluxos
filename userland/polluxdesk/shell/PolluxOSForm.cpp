@@ -59,6 +59,12 @@ struct Palette
     U8String glyphVariant;
     U8String dockCanBody;    // trash-can fill, translucent like the reference
     U8String dockCanEdge;
+    // The hover name above the dock: a light pill in both appearances, because
+    // its text is black on purpose (macOS' tooltip reads that way over every
+    // wallpaper, and a dark pill would need white text instead).
+    U8String dockTipBg;
+    U8String dockTipLine;
+    U8String dockTipText;
 };
 
 Palette g_pal;
@@ -92,6 +98,11 @@ void BuildPalette(const pollux::Settings& settings)
     g_pal.barHot       = AccentWash(accent, "22");
     g_pal.menuItemHot  = AccentWash(accent, "33");
     g_pal.chipHot      = AccentWash(accent, "33");
+    // The dock's hover name: a translucent light pill with black text, the way
+    // macOS draws it, over the wallpaper in either appearance.
+    g_pal.dockTipBg    = "#F2F7F7FA";
+    g_pal.dockTipLine  = "#26000000";
+    g_pal.dockTipText  = "#FF000000";
 
     if (dark) {
         g_pal.barBg        = "#D91C1C1E";
@@ -275,7 +286,12 @@ const PolluxOSForm::DockApp PolluxOSForm::kDockApps[] = {
     { "终端",   ">_",  "polluxdesk/icons/terminal.svg", "#FF4C9FDB", "#FF2E6FA3", "wayst", "wayst", 0 },
     { "启动台", "⊞",   "polluxdesk/icons/apps.svg", "#FF8E7CC3", "#FF5F4B8B", "", "", 0 },
     { "文件",   "~",   "polluxdesk/icons/files.svg", "#FFF0A35C", "#FFC97A2B", "\"$HOME/projects-main/polluxos/build/polluxdesk/bin/polluxdesk_files\" 2>/dev/null || wayst -e sh -c 'echo 未安装 polluxdesk_files; read _'", "polluxdesk_files", 0 },
-    { "浏览器", "@",   "polluxdesk/icons/browser.svg", "#FF5AA9E6", "#FF2F6FAB", "wayst -e sh -c 'firefox 2>/dev/null || chromium 2>/dev/null || (echo \"未安装浏览器\"; sleep 2)'", "firefox|chromium|chrome", 0 },
+    // The browser is Chromium spoken to directly, not through wayst: the
+    // terminal wrapper was hiding its window behind a shell. The Wayland ozone
+    // platform is what puts the window under the compositor (X11 clients go
+    // through Xwayland and get no system titlebar), and --enable-wayland-ime is
+    // what makes the compositor's pinyin input reach its text fields.
+    { "浏览器", "@",   "polluxdesk/icons/browser.svg", "#FF5AA9E6", "#FF2F6FAB", "chrome --ozone-platform=wayland --enable-wayland-ime 2>/dev/null || wayst -e sh -c 'echo 未安装 Chromium; read _'", "chrome|chromium|chromium-browser|google-chrome", 0 },
     { "设置",   "*",   "polluxdesk/icons/settings.svg", "#FF9AA4B0", "#FF6B7580", "\"$HOME/projects-main/polluxos/build/polluxdesk/bin/polluxdesk_settings\"", "polluxdesk_settings", 1 },
 };
 
@@ -425,6 +441,84 @@ void PolluxOSForm::UpdateDockHitArea()
 // Defined with the rest of the drawing helpers further down; the dock
 // animation below runs before that definition and needs it.
 static void SetRadius(ui::Control* pControl, int radius, bool interactive);
+
+// ---------------------------------------------------------------------------
+// Dock hover name
+//
+// macOS puts the application name in a small rounded label above the tile the
+// pointer is over. The label lives in the dock's own surface rather than in
+// dui's tooltip: that one is a separate native window, and the compositor
+// would frame it with a system titlebar and list it in the dock as an open
+// application -- a tooltip that behaves like a window.
+// ---------------------------------------------------------------------------
+void PolluxOSForm::ShowDockTip(ui::Control* pAnchor, const U8String& text)
+{
+    if (m_pDockTip == nullptr || pAnchor == nullptr || m_pDockBar == nullptr ||
+            text.empty()) {
+        HideDockTip();
+        return;
+    }
+    m_dockTipAnchor = pAnchor;
+    m_pDockTip->SetText(text);
+
+    const int kTipHeight = 24;
+    const int kTipPadX = 12;
+    const int kTipMaxWidth = 420;
+    // The label sizes itself to its text: a fixed width would clip the window
+    // titles the running tiles show, and an auto width cannot be positioned
+    // around its centre before the layout has run.
+    int textWidth = 0;
+    if (ui::IRender* pRender = GetRender()) {
+        ui::MeasureStringParam measure = m_pDockTip->GetMeasureParam();
+        if (measure.pFont != nullptr) {
+            textWidth = pRender->MeasureString(text, measure).Width();
+        }
+    }
+    if (textWidth <= 0) {
+        // No renderer to ask (or a font id that did not resolve): estimate
+        // wide enough for the text instead of drawing an unsized pill. A CJK
+        // glyph is about one em wide at 13px, an ASCII glyph about half.
+        for (size_t i = 0; i < text.size(); ++i) {
+            textWidth += static_cast<unsigned char>(text[i]) < 0x80 ? 7 : 13;
+        }
+    }
+    const int width = std::min(std::max(32, textWidth + kTipPadX * 2),
+                               kTipMaxWidth);
+
+    // The bar's rect carries the transparent bounce headroom at the top; the
+    // plate the compositor draws is only its bottom strip (see BuildDock).
+    const ui::UiRect bar = m_pDockBar->GetRect();
+    const int barHeight = pollux::DockIconPx(m_settings) + 12;
+    const int plateTop = bar.bottom - barHeight;
+    const ui::UiRect icon = pAnchor->GetRect();
+    ui::UiRect window;
+    GetClientRect(window);
+
+    int x = (icon.left + icon.right - width) / 2;
+    const int kEdge = 4;
+    const int maxX = std::max(kEdge, window.right - width - kEdge);
+    x = std::clamp(x, kEdge, maxX);
+    int y = std::max(kEdge, plateTop - kTipHeight - 6);
+
+    m_pDockTip->SetAttribute("width", Num(width));
+    m_pDockTip->SetAttribute("height", Num(kTipHeight));
+    m_pDockTip->SetPos(ui::UiRect(x, y, x + width, y + kTipHeight));
+    m_pDockTip->SetVisible(true);
+}
+
+void PolluxOSForm::HideDockTip(ui::Control* pAnchor)
+{
+    if (pAnchor != nullptr && pAnchor != m_dockTipAnchor) {
+        // Moving from one tile to the next: the leave of the old tile arrives
+        // before the enter of the new one, so only the tile that still owns
+        // the pill may hide it.
+        return;
+    }
+    m_dockTipAnchor = nullptr;
+    if (m_pDockTip != nullptr) {
+        m_pDockTip->SetVisible(false);
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Dock launch bounce
@@ -1102,6 +1196,18 @@ LRESULT PolluxOSForm::OnPaintMsg(const ui::UiRect& rcPaint, const ui::NativeMsg&
     return lResult;
 }
 
+LRESULT PolluxOSForm::OnMouseLeaveMsg(const ui::NativeMsg& nativeMsg,
+                                      bool& bHandled)
+{
+    /* The dock's window covers the whole screen, so the base class's "is the
+     * pointer really outside this window" test can never pass and the hover
+     * state is deliberately left alone. The hover name is not left alone: a
+     * leave means the compositor handed the pointer to another surface, which
+     * is exactly when the name above the tile has to go. */
+    HideDockTip();
+    return BaseClass::OnMouseLeaveMsg(nativeMsg, bHandled);
+}
+
 void PolluxOSForm::RebuildUi()
 {
     HideMenuPanel();
@@ -1111,6 +1217,9 @@ void PolluxOSForm::RebuildUi()
     // ones BuildUi() and BuildDock() recreate are reassigned there.
     m_pMenuPanel = nullptr;
     m_pDockBar = nullptr;
+    // The hover name and the tile it named go with the tree.
+    m_pDockTip = nullptr;
+    m_dockTipAnchor = nullptr;
     StopDockAnimationTimer();
     m_dockItems.clear();
     m_dockBounceIndex = -1;
@@ -1684,8 +1793,9 @@ void PolluxOSForm::GrabPendingThumbnail()
 }
 
 // A tile's `exe` field is a "|"-separated list of program names, so one tile
-// can stand for any of several programs -- the browser tile covers whichever
-// of firefox/chromium got installed.
+// can stand for any of several programs -- the browser tile takes whichever
+// Chromium the install names (chrome / chromium / chromium-browser), and its
+// dot lights up for any of them.
 static bool ExeListHas(const char* exeList, const std::string& exe)
 {
     if (exeList == nullptr || exeList[0] == '\0' || exe.empty()) {
@@ -1784,7 +1894,7 @@ static ui::ButtonVBox* MakeTrashTile(ui::Window* pWindow, int size)
     pTile->SetBorderColor(ui::kControlStateNormal, g_pal.transparent);
     pTile->SetBorderColor(ui::kControlStateHot, g_pal.accent);
     pTile->SetAttribute("cursor_type", "hand");
-    pTile->SetToolTipText("废纸篓");
+    // The hover name is attached in BuildDock, where the dock's pill lives.
     SetRadius(pTile, scale(14, 56), true);
 
     // dui splits centring in a VBox between the layout and the child:
@@ -3346,7 +3456,16 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
         pIcon->SetBorderColor(ui::kControlStateNormal, U8String(kDockApps[i].color2));
         pIcon->SetBorderColor(ui::kControlStateHot, g_pal.accent);
         pIcon->SetAttribute("cursor_type", "hand");
-        pIcon->SetToolTipText(U8String(kDockApps[i].label));
+        // The name above the tile comes from the dock's own pill, not from
+        // dui's tooltip (see ShowDockTip).
+        pIcon->AttachMouseEnter([this, pIcon, i](const ui::EventArgs& /*args*/) {
+            ShowDockTip(pIcon, U8String(kDockApps[i].label));
+            return true;
+        });
+        pIcon->AttachMouseLeave([this, pIcon](const ui::EventArgs& /*args*/) {
+            HideDockTip(pIcon);
+            return true;
+        });
         pIcon->AttachClick([this, i, dockItemIndex](const ui::EventArgs& /*args*/) {
             HideMenuPanel();
             StartDockBounce(dockItemIndex);
@@ -3472,7 +3591,18 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
             pIcon->SetBorderColor(ui::kControlStateNormal, colour2);
             pIcon->SetBorderColor(ui::kControlStateHot, g_pal.accent);
             pIcon->SetAttribute("cursor_type", "hand");
-            pIcon->SetToolTipText(U8String(info.title.c_str()));
+            // A running tile names its window (the title is what the user
+            // recognises), falling back to the executable when the client has
+            // not set one.
+            const std::string tipText = info.title.empty() ? info.exe : info.title;
+            pIcon->AttachMouseEnter([this, pIcon, tipText](const ui::EventArgs& /*args*/) {
+                ShowDockTip(pIcon, U8String(tipText.c_str()));
+                return true;
+            });
+            pIcon->AttachMouseLeave([this, pIcon](const ui::EventArgs& /*args*/) {
+                HideDockTip(pIcon);
+                return true;
+            });
 
             const unsigned long id = info.id;
             pIcon->AttachClick([this, id, dockItemIndex](const ui::EventArgs& /*args*/) {
@@ -3565,7 +3695,15 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
         pChip->SetBorderColor(ui::kControlStateHot, g_pal.accent);
         pChip->SetAttribute("border_size", "1");
         SetRadius(pChip, std::max(4, iconPx / 8), true);
-        pChip->SetToolTipText(U8String(info.title.c_str()));
+        const std::string chipTitle = info.title.empty() ? info.exe : info.title;
+        pChip->AttachMouseEnter([this, pChip, chipTitle](const ui::EventArgs& /*args*/) {
+            ShowDockTip(pChip, U8String(chipTitle.c_str()));
+            return true;
+        });
+        pChip->AttachMouseLeave([this, pChip](const ui::EventArgs& /*args*/) {
+            HideDockTip(pChip);
+            return true;
+        });
 
         const int dockItemIndex = static_cast<int>(m_dockItems.size());
         const std::string shot = pollux::ThumbPath(info.id);
@@ -3621,7 +3759,32 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
         ShowTrashMenu(args.ptMouse.x, args.ptMouse.y);
         return true;
     });
+    pTrash->AttachMouseEnter([this, pTrash](const ui::EventArgs& /*args*/) {
+        ShowDockTip(pTrash, U8String("废纸篓"));
+        return true;
+    });
+    pTrash->AttachMouseLeave([this, pTrash](const ui::EventArgs& /*args*/) {
+        HideDockTip(pTrash);
+        return true;
+    });
     pDock->AddItem(pTrash);
+
+    // The hover name. Created last so it sits on top of every tile in the
+    // window's child order; it stays hidden until a tile under the pointer
+    // asks for it (ShowDockTip).
+    m_pDockTip = new ui::Label(this);
+    m_pDockTip->SetAttribute("font", "system_13");
+    m_pDockTip->SetAttribute("text_align", "hcenter,vcenter");
+    m_pDockTip->SetStateTextColor(ui::kControlStateNormal, g_pal.dockTipText);
+    m_pDockTip->SetBkColor(g_pal.dockTipBg);
+    m_pDockTip->SetBorderColor(ui::kControlStateNormal, g_pal.dockTipLine);
+    m_pDockTip->SetAttribute("border_size", "1");
+    SetRadius(m_pDockTip, 7, false);
+    m_pDockTip->SetMouseEnabled(false);
+    m_pDockTip->SetFloat(true);
+    m_pDockTip->SetKeepFloatPos(true);
+    m_pDockTip->SetVisible(false);
+    pRoot->AddItem(m_pDockTip);
 
     // The hop is decided by the poll but performed here: the tile it moves is
     // what BuildDock creates, so bouncing any earlier would move a control

@@ -203,6 +203,13 @@ docs/               hardware notes: surface-pro-6.md (Wi-Fi, dd to the SSD)
   and `net.wlan.devices` is empty, so no `wlan0` is ever created.
   `overlay/etc/devd/pollux_wifi.conf` plus `/usr/local/sbin/pollux-wifi-hotplug`
   do the same for an adapter plugged in after boot (devd starts after netif).
+  China 2.4GHz channels 12/13: FreeBSD maps the country code CN to the ROW
+  regdomain, whose 2.4GHz band stops at channel 11. A Chinese phone hotspot
+  on channel 13 is then never seen (the Wi-Fi window shows an empty scan,
+  not a failed authentication). `patches/0001-regdomain-cn-apac.patch` maps
+  CN to APAC (channels 1-13 and the 5GHz ranges used in China) and
+  `config/rc.conf` sets `ifconfig_wlan0="... country CN"` so the interface
+  actually uses that mapping.
   Surface Pro 6: the built-in Marvell AVASTAR 88W8897 has **no** FreeBSD driver
   (`mwifiex` was never ported; base only has `mwl(4)` for the older 88W8363), so
   no build option can bring it up — Wi-Fi on that machine means a USB adapter.

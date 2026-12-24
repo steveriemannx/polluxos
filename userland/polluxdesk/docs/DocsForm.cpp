@@ -821,9 +821,16 @@ void DocsForm::OpenLink(const std::string& href)
 void DocsForm::OpenExternal(const std::string& url)
 {
     const std::string quoted = ShellQuote(url);
+    // Chromium first, and on the Wayland ozone platform: a link that opened an
+    // X11 (Xwayland) window would come up without the compositor's system
+    // titlebar, and the compositor's pinyin input could not reach it. Firefox
+    // and Epiphany stay as fallbacks for a host with no Chromium installed.
     const std::string command =
-        "firefox " + quoted + " 2>/dev/null || chromium " + quoted +
-        " 2>/dev/null || epiphany " + quoted + " 2>/dev/null || true";
+        "chrome --ozone-platform=wayland --enable-wayland-ime " + quoted +
+        " 2>/dev/null || chromium --ozone-platform=wayland"
+        " --enable-wayland-ime " + quoted +
+        " 2>/dev/null || firefox " + quoted + " 2>/dev/null || epiphany " +
+        quoted + " 2>/dev/null || true";
 
     pid_t pid = fork();
     if (pid < 0) {

@@ -1,0 +1,32 @@
+From 5282c3034bbe06513e02714ad932b06db3bd2605 Mon Sep 17 00:00:00 2001
+From: steveriemannx <steveriemannx@outlook.com>
+Date: Thu, 24 Dec 2026 17:54:59 +0800
+Subject: [PATCH] regdomain: map China to the APAC channel set
+
+FreeBSD maps CN to the ROW regdomain, which only allows 2.4GHz channels
+1-11. Chinese hotspots commonly use channel 12 or 13; the APAC regdomain
+used by Hong Kong and other neighbours supports 1-13 and the 5GHz
+channels used in China. Map CN to APAC so ifconfig country CN can see
+channel 13.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ lib/lib80211/regdomain.xml | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/lib/lib80211/regdomain.xml b/lib/lib80211/regdomain.xml
+index 16b74445f..e89a86b80 100644
+--- a/lib/lib80211/regdomain.xml
++++ b/lib/lib80211/regdomain.xml
+@@ -1745,7 +1745,7 @@
+   <isocc>152</isocc> <name>Chile</name> <rd ref="row"/>
+ </country>
+ <country id="CN">
+-  <isocc>156</isocc> <name>China</name> <rd ref="row"/>
++  <isocc>156</isocc> <name>China</name> <rd ref="apac"/>
+ </country>
+ <country id="CO">
+   <isocc>170</isocc> <name>Colombia</name> <rd ref="fcc"/>
+-- 
+2.54.0
+

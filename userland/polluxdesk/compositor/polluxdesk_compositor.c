@@ -4,6 +4,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <assert.h>
+#include <ctype.h>
 #include <execinfo.h>
 #include <getopt.h>
 #include <stdbool.h>
@@ -16,6 +17,8 @@
 #include <signal.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 #include <fontconfig/fontconfig.h>
 #include <ft2build.h>
@@ -183,6 +186,8 @@ struct polluxdesk_server {
 	struct wlr_xwayland *xwayland;
 	struct wl_listener new_xwayland_surface;
 	struct wl_listener xwayland_ready;
+	struct wl_list xwayland_views;          /* struct polluxdesk_xwayland_view */
+	struct wlr_xwayland_surface *focused_xwayland;
 
 	struct wlr_cursor *cursor;
 	struct wlr_xcursor_manager *cursor_mgr;
@@ -487,6 +492,12 @@ struct polluxdesk_toplevel {
 	bool is_overlay;
 	bool overlay_positioned;
 	bool client_side_decorated;
+	/* The decoration mode last sent to this window. Every commit re-runs the
+	 * negotiation, and re-sending an unchanged mode would schedule a configure
+	 * nobody needs -- a client that keeps asking for a client-side titlebar
+	 * (Chromium does) would otherwise get one configure per frame. */
+	bool decoration_mode_sent;
+	enum wlr_xdg_toplevel_decoration_v1_mode decoration_mode;
 	bool alpha_debugged;
 	/* Commits that carried a buffer. dui's first frame after a window maps is
 	 * its bare window background (flat dark #2D2D30) before the controls are
@@ -507,6 +518,12 @@ struct polluxdesk_toplevel {
 	struct wlr_xdg_toplevel_decoration_v1 *decoration;
 	struct wl_listener decoration_request_mode;
 	struct wl_listener decoration_destroy;
+	/* Whether this window is put back on the system titlebar whatever the
+	 * client asks for (Chromium; see toplevel_client_is_chromium), and whether
+	 * that has been decided yet -- the answer depends on the client process,
+	 * so it is worked out once, at the first decoration negotiation. */
+	bool wants_server_titlebar;
+	bool titlebar_decided;
 	bool maximized;
 	bool restore_geometry_pending;
 	bool fullscreen;
@@ -2796,6 +2813,25 @@ static void toplevel_update_shell_flags(struct polluxdesk_toplevel *toplevel) {
 	}
 }
 
+/*
+ * Apps that draw their own titlebar but never negotiate xdg-decoration.
+ * SDL2 without libdecor asks for a normal frame and draws its own titlebar
+ * inside the client area, which would otherwise give the window two titlebars
+ * (the compositor's and the app's). Treat these like a client-side decorated
+ * window: skip the compositor titlebar, but keep the drop shadow and the
+ * rounded corners. The client's top strip is used as the move handle (see
+ * server_cursor_button()).
+ */
+static bool toplevel_draws_own_titlebar(struct polluxdesk_toplevel *toplevel) {
+	const char *app_id = toplevel->xdg_toplevel->app_id;
+
+	if (app_id == NULL) {
+		return false;
+	}
+	/* TaskFlow: a self-drawn macOS-style titlebar on the X11/Wayland demo. */
+	return strcmp(app_id, "taskflow") == 0;
+}
+
 static void toplevel_update_shadow(struct polluxdesk_toplevel *toplevel,
 		int width, int window_h, bool show_shadows) {
 	int alpha = toplevel->activated
@@ -2915,7 +2951,8 @@ static void arrange_toplevel(struct polluxdesk_toplevel *toplevel) {
 	}
 
 	bool has_server_titlebar = !toplevel->is_borderless &&
-		!toplevel->client_side_decorated;
+		!toplevel->client_side_decorated &&
+		!toplevel_draws_own_titlebar(toplevel);
 	struct polluxdesk_toplevel *menu_bar = server_get_menu_bar(toplevel->server);
 	bool fullscreen_chrome_visible = toplevel->server->fullscreen_chrome_visible ||
 		(menu_bar != NULL && menu_bar->menu_open);
@@ -3056,6 +3093,7 @@ static void arrange_toplevel(struct polluxdesk_toplevel *toplevel) {
  * draws its own chrome / the window is borderless). */
 static int toplevel_titlebar_height(struct polluxdesk_toplevel *toplevel) {
 	if (toplevel->is_borderless || toplevel->client_side_decorated ||
+		toplevel_draws_own_titlebar(toplevel) ||
 		toplevel->fullscreen) {
 		return 0;
 	}
@@ -3778,6 +3816,9 @@ static void server_force_full_damage(struct polluxdesk_server *server) {
 static void begin_interactive(struct polluxdesk_toplevel *toplevel,
 		enum polluxdesk_cursor_mode mode, uint32_t edges);
 
+struct polluxdesk_xwayland_view;
+static void xwayland_view_update_decoration(
+		struct polluxdesk_xwayland_view *view);
 static void focus_toplevel(struct polluxdesk_toplevel *toplevel);
 
 /* Put the menu's owner on the left or right half of the output. macOS calls
@@ -3906,6 +3947,17 @@ static void focus_toplevel(struct polluxdesk_toplevel *toplevel) {
 	struct wlr_seat *seat = server->seat;
 	struct wlr_surface *prev_surface = seat->keyboard_state.focused_surface;
 	struct wlr_surface *surface = toplevel->xdg_toplevel->base->surface;
+
+	/* A managed window is taking the keyboard back from an X11 window. */
+	if (server->focused_xwayland != NULL) {
+		struct polluxdesk_xwayland_view *xview =
+			server->focused_xwayland->data;
+		wlr_xwayland_surface_activate(server->focused_xwayland, false);
+		server->focused_xwayland = NULL;
+		if (xview != NULL) {
+			xwayland_view_update_decoration(xview);
+		}
+	}
 
 	/* Launchpad overlay dismissal: focusing ANY other toplevel (clicking
 	 * another window, Alt-Tab, ...) closes the overlay. */
@@ -4583,7 +4635,8 @@ static int titlebar_button_at(struct polluxdesk_toplevel *toplevel,
 
 static bool titlebar_button_group_at(struct polluxdesk_toplevel *toplevel,
 		double lx, double ly) {
-	if (toplevel->is_borderless || toplevel->client_side_decorated) {
+	if (toplevel->is_borderless || toplevel->client_side_decorated ||
+	    toplevel_draws_own_titlebar(toplevel)) {
 		return false;
 	}
 	struct polluxdesk_toplevel *menu_bar =
@@ -5052,6 +5105,9 @@ static void server_cursor_motion_absolute(
 	process_cursor_motion(server, event->time_msec);
 }
 
+static void xwayland_view_raise_at(struct polluxdesk_server *server,
+		double lx, double ly);
+
 static void server_cursor_button(struct wl_listener *listener, void *data) {
 	/* This event is forwarded by the cursor when a pointer emits a button
 	 * event. Button presses on the server-drawn titlebar stay in the
@@ -5144,6 +5200,21 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 	struct wlr_scene_node *node = NULL;
 	struct polluxdesk_toplevel *toplevel = desktop_toplevel_at(server,
 		server->cursor->x, server->cursor->y, NULL, &sx, &sy, &node);
+	/* X11/XWayland windows are not polluxdesk_toplevels: clicking one
+	 * raises it above the Wayland windows and hands it the keyboard, the
+	 * same way clicking a managed window does. A managed (Wayland) window
+	 * or an interactive desktop element on top still wins. */
+	bool over_x11 = (toplevel == NULL) ||
+		(toplevel->is_desktop &&
+		 !desktop_shell_consumes_input(server, toplevel,
+			server->cursor->x, server->cursor->y)) ||
+		(toplevel->is_dock &&
+		 !dock_shell_consumes_input(server, toplevel,
+			server->cursor->x, server->cursor->y));
+	if (over_x11) {
+		xwayland_view_raise_at(server,
+			server->cursor->x, server->cursor->y);
+	}
 	if (toplevel == NULL) {
 		wlr_seat_pointer_notify_button(server->seat,
 			event->time_msec, event->button, event->state);
@@ -5187,6 +5258,20 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 	}
 
 	focus_toplevel(toplevel);
+
+	if (toplevel_draws_own_titlebar(toplevel) && !toplevel->fullscreen) {
+		/* The client draws the titlebar itself, so there is no compositor
+		 * node to hit-test: use the top strip of the window as the move
+		 * handle. The leftmost ~90px holds the client's traffic lights;
+		 * leave that part to the client so the buttons still work. */
+		double lx = server->cursor->x - toplevel->scene_tree->node.x;
+		double ly = server->cursor->y - toplevel->scene_tree->node.y;
+
+		if (ly >= 0 && ly < POLLUXDESK_TITLEBAR_HEIGHT && lx >= 90) {
+			begin_interactive(toplevel, POLLUXDESK_CURSOR_MOVE, 0);
+			return;
+		}
+	}
 
 	if ((node == &toplevel->titlebar->node ||
 			node == &toplevel->title_text->node) && !toplevel->fullscreen) {
@@ -5786,6 +5871,14 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 
 	toplevel_update_shell_flags(toplevel);
 
+	/* The decoration mode has to be part of the window's first configure: a
+	 * client told about it only after it maps draws its own titlebar for those
+	 * frames, next to the compositor's (Chromium does exactly that, and its
+	 * client-side frame is what the system titlebar replaces). */
+	if (toplevel->decoration != NULL && toplevel->xdg_toplevel->base->initialized) {
+		xdg_toplevel_decoration_apply(toplevel);
+	}
+
 	if (toplevel->xdg_toplevel->base->initial_commit) {
 		/* When an xdg_surface performs an initial commit, the compositor must
 		 * reply with a configure so the client can map the surface. The dui
@@ -5838,9 +5931,6 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 		}
 	}
 
-	if (toplevel->decoration != NULL && toplevel->xdg_toplevel->base->initialized) {
-		xdg_toplevel_decoration_apply(toplevel);
-	}
 	if (toplevel->restore_geometry_pending &&
 			toplevel->xdg_toplevel->base->geometry.width ==
 				toplevel->restore_geo.width &&
@@ -6102,11 +6192,82 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	wl_signal_add(&xdg_toplevel->events.request_fullscreen, &toplevel->request_fullscreen);
 }
 
+/* A name that means the browser: "chrome" for the package's
+ * /usr/local/bin/chrome wrapper and for the binary, "chromium-browser" and
+ * "google-chrome" for packages that name it that way. Compared
+ * case-insensitively -- an app_id is whatever string the client put there. */
+static bool chromium_name_matches(const char *name) {
+	if (name == NULL || name[0] == '\0') {
+		return false;
+	}
+	static const char *const kChromiumNames[] = {
+		"chrome", "chromium", "chromium-browser", "google-chrome",
+	};
+	for (size_t i = 0; i < sizeof(kChromiumNames) / sizeof(kChromiumNames[0]); ++i) {
+		const char *want = kChromiumNames[i];
+		size_t j = 0;
+		while (name[j] != '\0' && want[j] != '\0' &&
+				tolower((unsigned char)name[j]) == want[j]) {
+			++j;
+		}
+		if (want[j] == '\0' && name[j] == '\0') {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Is the client behind this window Chromium?
+ *
+ * Chromium's Wayland backend asks for a client-side titlebar (it only sets
+ * SERVER_SIDE itself for windows it explicitly gives a native frame, such as
+ * a tab dragged out of the tab strip) and expects the compositor to override
+ * it, the way KWin and every other desktop with its own window frame does.
+ * Left unanswered, the browser is the one window on the desktop with foreign
+ * window controls, and its frame ignores the theme.
+ *
+ * The app_id says so for a plain launch ("chrome"), but it is not the whole
+ * story: Chromium takes the app_id from CHROME_DESKTOP when that variable is
+ * in its environment, which is what an Electron parent sets for its children
+ * -- the same binary then reports itself as the parent's desktop file, and no
+ * name list catches it. The executable behind the Wayland client cannot be
+ * renamed that way (KERN_PROC_PATHNAME goes through the client's pid), so that
+ * is what the decision is based on; the app_id is the fallback for a client
+ * whose process cannot be looked up. */
+static bool toplevel_client_is_chromium(struct polluxdesk_toplevel *toplevel) {
+	struct wlr_surface *surface = toplevel->xdg_toplevel->base->surface;
+	struct wl_resource *resource = surface != NULL ? surface->resource : NULL;
+	struct wl_client *client = resource != NULL
+		? wl_resource_get_client(resource) : NULL;
+	if (client != NULL) {
+		pid_t pid = 0;
+		uid_t uid = 0;
+		gid_t gid = 0;
+		wl_client_get_credentials(client, &pid, &uid, &gid);
+		if (pid > 0) {
+			int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, (int)pid };
+			char path[1024];
+			size_t size = sizeof(path);
+			memset(path, 0, sizeof(path));
+			if (sysctl(mib, 4, path, &size, NULL, 0) == 0 && size > 0 &&
+					size < sizeof(path)) {
+				path[size] = '\0';
+				const char *base = strrchr(path, '/');
+				if (chromium_name_matches(base != NULL ? base + 1 : path)) {
+					return true;
+				}
+			}
+		}
+	}
+	return chromium_name_matches(toplevel->xdg_toplevel->app_id);
+}
+
 /* Answer the decoration mode the client asked for. CLIENT_SIDE is what a dui
  * window with a self-drawn titlebar requests: the compositor then skips its own
  * titlebar/traffic lights and only draws the drop shadow (see arrange_toplevel).
  * SERVER_SIDE keeps the compositor titlebar, which is what the desktop shell
- * windows and any client that does not negotiate expect. */
+ * windows and any client that does not negotiate expect. Chromium is answered
+ * with SERVER_SIDE whatever it asks for (toplevel_client_is_chromium). */
 static void xdg_toplevel_decoration_apply(struct polluxdesk_toplevel *toplevel) {
 	struct wlr_xdg_toplevel_decoration_v1 *decoration = toplevel->decoration;
 	if (decoration == NULL) {
@@ -6116,6 +6277,30 @@ static void xdg_toplevel_decoration_apply(struct polluxdesk_toplevel *toplevel) 
 	if (mode != WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE) {
 		mode = WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
 	}
+	if (!toplevel->titlebar_decided) {
+		toplevel->wants_server_titlebar = toplevel_client_is_chromium(toplevel);
+		toplevel->titlebar_decided = true;
+	}
+	if (toplevel->wants_server_titlebar) {
+		mode = WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
+	}
+	/* Commits call this on every frame; answering with the mode already on its
+	 * way would schedule a configure each time (and Chromium re-requests its
+	 * client-side frame, so nothing would settle). */
+	if (toplevel->decoration_mode_sent && toplevel->decoration_mode == mode) {
+		return;
+	}
+	toplevel->decoration_mode_sent = true;
+	toplevel->decoration_mode = mode;
+	/* One line per decision, so a client that frames itself (or ignores the
+	 * answer) can be identified from the session log. */
+	wlr_log(WLR_INFO, "decoration: app_id=%s title=\"%s\" -> %s",
+		toplevel->xdg_toplevel->app_id != NULL
+			? toplevel->xdg_toplevel->app_id : "(none)",
+		toplevel->xdg_toplevel->title != NULL
+			? toplevel->xdg_toplevel->title : "",
+		mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
+			? "client-side" : "server-side");
 	wlr_xdg_toplevel_decoration_v1_set_mode(decoration, mode);
 	toplevel->client_side_decorated =
 		(mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
@@ -6164,6 +6349,9 @@ static void server_new_xdg_decoration(struct wl_listener *listener, void *data) 
 		return;
 	}
 	toplevel->decoration = decoration;
+	/* A fresh decoration starts its own negotiation: the mode from a previous
+	 * decoration object on the same window says nothing about this one. */
+	toplevel->decoration_mode_sent = false;
 	toplevel->decoration_request_mode.notify = xdg_toplevel_decoration_request_mode;
 	wl_signal_add(&decoration->events.request_mode,
 		&toplevel->decoration_request_mode);
@@ -6234,13 +6422,207 @@ static void server_new_xdg_popup(struct wl_listener *listener, void *data) {
 struct polluxdesk_xwayland_view {
 	struct polluxdesk_server *server;
 	struct wlr_xwayland_surface *xsurface;
-	struct wlr_scene_tree *scene_tree;
+	struct wlr_scene_tree *scene_tree;   /* root, positioned at the window */
+	struct wlr_scene_tree *content_tree; /* the X11 surface itself */
+	struct wlr_scene_buffer *shadow;     /* compositor soft shadow */
+	struct wlr_scene_buffer *corners[4]; /* rounded-corner wallpaper masks */
+	int shadow_w, shadow_h, shadow_alpha;
+	int corner_abs_y, corner_shadow_alpha;
+	struct wl_list link;               /* server->xwayland_views */
 	struct wl_listener associate;
 	struct wl_listener dissociate;
 	struct wl_listener destroy;
 	struct wl_listener request_configure;
 	struct wl_listener set_geometry;
 };
+
+/*
+ * Give the keyboard to an X11 window and raise it above the managed (Wayland)
+ * windows, so that clicking a window that ended up under another one behaves
+ * like clicking a managed window.
+ */
+static void xwayland_view_focus(struct polluxdesk_xwayland_view *view) {
+	struct polluxdesk_server *server = view->server;
+	struct wlr_seat *seat = server->seat;
+	struct wlr_surface *surface = view->xsurface->surface;
+
+	if (surface == NULL || view->scene_tree == NULL) {
+		return;
+	}
+	if (seat->keyboard_state.focused_surface != surface) {
+		struct wlr_surface *prev = seat->keyboard_state.focused_surface;
+		if (prev != NULL) {
+			/* Deactivate the managed window that had the keyboard. */
+			struct wlr_xdg_toplevel *prev_toplevel =
+				wlr_xdg_toplevel_try_from_wlr_surface(prev);
+			if (prev_toplevel != NULL) {
+				wlr_xdg_toplevel_set_activated(prev_toplevel, false);
+				if (prev_toplevel->base != NULL &&
+				    prev_toplevel->base->data != NULL) {
+					struct wlr_scene_tree *tree =
+						prev_toplevel->base->data;
+					struct polluxdesk_toplevel *previous =
+						tree->node.data;
+					if (previous != NULL) {
+						previous->activated = false;
+						arrange_toplevel(previous);
+					}
+				}
+			}
+		}
+	}
+	if (server->focused_xwayland != NULL &&
+	    server->focused_xwayland != view->xsurface) {
+		wlr_xwayland_surface_activate(server->focused_xwayland, false);
+	}
+	server->focused_xwayland = view->xsurface;
+
+	/* Re-stack the shell first (this raises every managed window above the
+	 * desktop), then put the X11 window on top of the managed ones. Doing it
+	 * the other way round would let the shell re-raise the managed windows
+	 * over the X11 window we were asked to bring forward. */
+	server_raise_shell_layers(server);
+	wlr_scene_node_raise_to_top(&view->scene_tree->node);
+	wlr_xwayland_surface_activate(view->xsurface, true);
+	xwayland_view_update_decoration(view);
+
+	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
+	if (keyboard != NULL) {
+		wlr_seat_keyboard_notify_enter(seat, surface,
+			keyboard->keycodes, keyboard->num_keycodes,
+			&keyboard->modifiers);
+	}
+}
+
+/*
+ * Compositor-drawn chrome for an X11 window: the same soft shadow and rounded
+ * corner masks as a managed (Wayland) window, so an X11 app looks native. The
+ * window content and its self-drawn titlebar stay untouched; the masks only
+ * hide the square corner slivers.
+ */
+static void xwayland_view_update_decoration(
+		struct polluxdesk_xwayland_view *view) {
+	struct polluxdesk_server *server = view->server;
+	const int r = POLLUXDESK_WINDOW_RADIUS;
+	struct wlr_box obox;
+	int x, y, w, h, i;
+	bool fullscreen, show_corners;
+	int alpha, cx[4], cy[4];
+
+	if (view->scene_tree == NULL || view->shadow == NULL ||
+	    view->xsurface->surface == NULL) {
+		return;
+	}
+	w = view->xsurface->width;
+	h = view->xsurface->height;
+	if (w <= 0 || h <= 0) {
+		return;
+	}
+	if (!wlr_scene_node_coords(&view->scene_tree->node, &x, &y)) {
+		return;
+	}
+
+	server_get_output_box(server, &obox);
+	fullscreen = x <= obox.x && y <= obox.y &&
+		x + w >= obox.x + obox.width &&
+		y + h >= obox.y + obox.height;
+
+	if (view->xsurface->override_redirect || fullscreen || w <= 2 || h <= 2) {
+		wlr_scene_node_set_enabled(&view->shadow->node, false);
+		for (i = 0; i < 4; ++i) {
+			wlr_scene_node_set_enabled(&view->corners[i]->node, false);
+		}
+		return;
+	}
+
+	alpha = (server->focused_xwayland == view->xsurface)
+		? POLLUXDESK_SHADOW_MAX_ALPHA
+		: POLLUXDESK_SHADOW_INACTIVE_ALPHA;
+	if (view->shadow_w != w || view->shadow_h != h ||
+	    view->shadow_alpha != alpha) {
+		struct wlr_buffer *buf = shadow_buffer_create(w, h, alpha);
+		if (buf != NULL) {
+			wlr_scene_buffer_set_buffer(view->shadow, buf);
+			wlr_buffer_drop(buf);
+		}
+		wlr_scene_node_set_position(&view->shadow->node,
+			-POLLUXDESK_SHADOW_BLUR, -POLLUXDESK_SHADOW_BLUR);
+		view->shadow_w = w;
+		view->shadow_h = h;
+		view->shadow_alpha = alpha;
+	}
+	wlr_scene_node_set_enabled(&view->shadow->node, true);
+
+	show_corners = w > r * 2 && h > r * 2;
+	for (i = 0; i < 4; ++i) {
+		wlr_scene_node_set_enabled(&view->corners[i]->node, show_corners);
+	}
+	if (!show_corners) {
+		return;
+	}
+
+	cx[0] = 0;      cx[1] = w - r;  cx[2] = 0;      cx[3] = w - r;
+	cy[0] = 0;      cy[1] = 0;      cy[2] = h - r;  cy[3] = h - r;
+	if (view->corner_abs_y != y || view->corner_shadow_alpha != alpha) {
+		for (i = 0; i < 4; ++i) {
+			struct wlr_buffer *buf = corner_mask_buffer_create(
+				server, r, i, y + cy[i], alpha);
+			if (buf != NULL) {
+				wlr_scene_buffer_set_buffer(view->corners[i], buf);
+				wlr_buffer_drop(buf);
+			}
+			wlr_scene_node_set_position(&view->corners[i]->node,
+				cx[i], cy[i]);
+		}
+		view->corner_abs_y = y;
+		view->corner_shadow_alpha = alpha;
+	} else {
+		for (i = 0; i < 4; ++i) {
+			wlr_scene_node_set_position(&view->corners[i]->node,
+				cx[i], cy[i]);
+		}
+	}
+}
+
+/* Return the X11 view covering a point in scene coordinates, topmost first. */
+static bool xwayland_view_contains(struct polluxdesk_xwayland_view *view,
+		double lx, double ly) {
+	int x, y;
+
+	if (view->scene_tree == NULL || view->xsurface->surface == NULL) {
+		return false;
+	}
+	if (!wlr_scene_node_coords(&view->scene_tree->node, &x, &y)) {
+		return false;
+	}
+	return lx >= x && lx < x + view->xsurface->width &&
+		ly >= y && ly < y + view->xsurface->height;
+}
+
+static struct polluxdesk_xwayland_view *xwayland_view_at_point(
+		struct polluxdesk_server *server, double lx, double ly) {
+	struct polluxdesk_xwayland_view *view;
+
+	/* Newest (topmost) first: raised views are moved to the head. */
+	wl_list_for_each(view, &server->xwayland_views, link) {
+		if (xwayland_view_contains(view, lx, ly)) {
+			return view;
+		}
+	}
+	return NULL;
+}
+
+static void xwayland_view_raise_at(struct polluxdesk_server *server,
+		double lx, double ly) {
+	struct polluxdesk_xwayland_view *view =
+		xwayland_view_at_point(server, lx, ly);
+
+	if (view != NULL) {
+		wl_list_remove(&view->link);
+		wl_list_insert(&server->xwayland_views, &view->link);
+		xwayland_view_focus(view);
+	}
+}
 
 static void xwayland_view_associate(struct wl_listener *listener, void *data) {
 	struct polluxdesk_xwayland_view *view =
@@ -6250,16 +6632,40 @@ static void xwayland_view_associate(struct wl_listener *listener, void *data) {
 	if (view->scene_tree == NULL) {
 		return;
 	}
-	wlr_scene_surface_create(view->scene_tree, view->xsurface->surface);
+	/* Child order is z-order: shadow, content, corner masks on top. */
+	view->shadow = wlr_scene_buffer_create(view->scene_tree, NULL);
+	wlr_scene_node_set_enabled(&view->shadow->node, false);
+	view->content_tree = wlr_scene_tree_create(view->scene_tree);
+	wlr_scene_surface_create(view->content_tree, view->xsurface->surface);
+	for (int i = 0; i < 4; ++i) {
+		view->corners[i] = wlr_scene_buffer_create(view->scene_tree, NULL);
+		wlr_scene_node_set_enabled(&view->corners[i]->node, false);
+	}
 	wlr_scene_node_set_position(&view->scene_tree->node,
 		view->xsurface->x, view->xsurface->y);
-	wlr_xwayland_surface_activate(view->xsurface, true);
+	if (view->xsurface->override_redirect ||
+	    view->xsurface->width <= 1 || view->xsurface->height <= 1) {
+		/* X11 menus, tooltips and toolkit helper windows never take the
+		 * keyboard. */
+		wlr_xwayland_surface_activate(view->xsurface, true);
+	} else {
+		xwayland_view_focus(view);
+	}
+	xwayland_view_update_decoration(view);
 }
 
 static void xwayland_view_dissociate(struct wl_listener *listener, void *data) {
 	struct polluxdesk_xwayland_view *view =
 		wl_container_of(listener, view, dissociate);
 
+	if (view->server->focused_xwayland == view->xsurface) {
+		struct wlr_seat *seat = view->server->seat;
+		if (seat != NULL && seat->keyboard_state.focused_surface ==
+		    view->xsurface->surface) {
+			wlr_seat_keyboard_clear_focus(seat);
+		}
+		view->server->focused_xwayland = NULL;
+	}
 	if (view->scene_tree != NULL) {
 		wlr_scene_node_destroy(&view->scene_tree->node);
 		view->scene_tree = NULL;
@@ -6270,10 +6676,20 @@ static void xwayland_view_destroy(struct wl_listener *listener, void *data) {
 	struct polluxdesk_xwayland_view *view =
 		wl_container_of(listener, view, destroy);
 
+	if (view->server->focused_xwayland == view->xsurface) {
+		struct wlr_seat *seat = view->server->seat;
+		if (seat != NULL && view->xsurface->surface != NULL &&
+		    seat->keyboard_state.focused_surface ==
+		    view->xsurface->surface) {
+			wlr_seat_keyboard_clear_focus(seat);
+		}
+		view->server->focused_xwayland = NULL;
+	}
 	if (view->scene_tree != NULL) {
 		wlr_scene_node_destroy(&view->scene_tree->node);
 		view->scene_tree = NULL;
 	}
+	wl_list_remove(&view->link);
 	wl_list_remove(&view->associate.link);
 	wl_list_remove(&view->dissociate.link);
 	wl_list_remove(&view->request_configure.link);
@@ -6293,6 +6709,7 @@ static void xwayland_view_request_configure(struct wl_listener *listener,
 	if (view->scene_tree != NULL) {
 		wlr_scene_node_set_position(&view->scene_tree->node,
 			event->x, event->y);
+		xwayland_view_update_decoration(view);
 	}
 }
 
@@ -6304,6 +6721,7 @@ static void xwayland_view_set_geometry(struct wl_listener *listener,
 	if (view->scene_tree != NULL) {
 		wlr_scene_node_set_position(&view->scene_tree->node,
 			view->xsurface->x, view->xsurface->y);
+		xwayland_view_update_decoration(view);
 	}
 }
 
@@ -6320,6 +6738,7 @@ static void server_new_xwayland_surface(struct wl_listener *listener,
 	view->server = server;
 	view->xsurface = xsurface;
 	xsurface->data = view;
+	wl_list_insert(&server->xwayland_views, &view->link);
 
 	view->associate.notify = xwayland_view_associate;
 	wl_signal_add(&xsurface->events.associate, &view->associate);
@@ -6518,6 +6937,7 @@ int main(int argc, char *argv[]) {
 	 * https://drewdevault.com/2018/07/29/Wayland-shells.html.
 	 */
 	wl_list_init(&server.toplevels);
+	wl_list_init(&server.xwayland_views);
 	server.xdg_shell = wlr_xdg_shell_create(server.wl_display, 3);
 	server.new_xdg_toplevel.notify = server_new_xdg_toplevel;
 	wl_signal_add(&server.xdg_shell->events.new_toplevel, &server.new_xdg_toplevel);
