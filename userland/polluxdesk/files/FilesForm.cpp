@@ -2,6 +2,7 @@
 #include "PolluxIme.h"
 #include "PolluxSettings.h"
 
+#include <memory>
 #include <cerrno>
 #include <ctime>
 #include <cstdio>
@@ -500,7 +501,8 @@ void FilesForm::OnInitWindow()
 
 void FilesForm::BuildUi()
 {
-    ui::VBox* pRoot = new ui::VBox(this);
+    auto pRootOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pRoot = pRootOwner.get();
     pRoot->SetBkColor(kListBg);
     pRoot->SetBorderColor(kTransparent);
     pRoot->SetAttribute("border_size", "0");
@@ -524,7 +526,7 @@ void FilesForm::BuildUi()
     };
     pRoot->AttachButtonDown(clearOnBlank);
 
-    AttachBox(pRoot);
+    AttachBoxOwned(std::move(pRootOwner));
 }
 
 void FilesForm::BuildToolbar(ui::VBox* pRoot)

@@ -15,7 +15,7 @@ From the repository root on FreeBSD, select the relevant target:
 | `make fetch` | Initialize pinned submodules using [fetch.sh](../scripts/fetch.sh) |
 | `make world` | Fetch, inject `config/KERNCONF/POLLUXOS`, apply patches, build and install world into `build/root` |
 | `make kernel` | Build and install the kernel after world |
-| `make dui` | Build and install native Wayland dui with `DUI_OS_POLLUXOS=ON` |
+| `make dui` | Build and install native Wayland dui with `DUI_OS_POLLUXOS=ON`; dui tests and CEF examples are disabled |
 | `make wayst` | Build and stage the patched terminal |
 | `make userland` | Build dui, Wayst and desktop clients; invoke CMake install |
 | `make image` or `make` | Request kernel, userland and image assembly |
@@ -90,7 +90,12 @@ sequence.
   the [temporary patch policy](DuiIntegration.md#temporary-downstream-patches)
   when a fix cannot yet be adopted. `make dui` currently builds directly from
   `userland/dui/` and does not apply a patch series. The FreeBSD patch script
-  handles only top-level `patches/*.patch`.
+  handles only top-level `patches/*.patch`. `make dui` passes
+  `-DDUI_BUILD_TESTS=OFF` and `-DDUI_BUILD_CEF_EXAMPLES=OFF`: dui's own tests
+  fetch Catch2 at configure time, while PolluxOS builds stay offline. Run dui
+  tests in an independent dui checkout when validating a framework change or
+  pin. The pinned dui package also installs its licenses, documentation and
+  Wayland package dependency metadata under the selected prefix.
 - Preserve [Wayst port flags](../userland/wayst/README.polluxos.md). Regenerate derived
   data from its inputs; document generator, provenance and reproducibility.
 - `config/src.conf` controls base; keep wireless enabled. Ports and packages

@@ -5,6 +5,7 @@
 #include "PolluxPaths.h"
 #include "PolluxSettings.h"
 
+#include <memory>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -337,16 +338,18 @@ void SettingsForm::BuildUi()
     BuildPalette();
     m_showLanguagePicker = false;
 
-    ui::HBox* root = new ui::HBox(this);
+    auto rootOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* root = rootOwner.get();
     root->SetBkColor(m_pal.windowBg);
     root->SetAttribute("padding", "0,0,0,0");
 
     // Sidebar ---------------------------------------------------------------
-    m_pSidebar = new ui::VBox(this);
+    auto sidebarOwner = std::make_unique<ui::VBox>(this);
+    m_pSidebar = sidebarOwner.get();
     m_pSidebar->SetBkColor(m_pal.sidebarBg);
     m_pSidebar->SetAttribute("width", "238");
     m_pSidebar->SetAttribute("padding", "14,18,14,14");
-    root->AddItem(m_pSidebar);
+    root->AddOwnedItem(std::move(sidebarOwner));
 
     auto group = [this](const char* title) {
         ui::Label* label = new ui::Label(this);
@@ -378,17 +381,19 @@ void SettingsForm::BuildUi()
     m_pSidebar->AddItem(MakeSidebarItem("关于本机", kAbout));
 
     // Content ---------------------------------------------------------------
-    m_pContent = new ui::VBox(this);
+    auto contentOwner = std::make_unique<ui::VBox>(this);
+    m_pContent = contentOwner.get();
     m_pContent->SetAttribute("width", "stretch");
     m_pContent->SetBkColor(m_pal.windowBg);
     m_pContent->SetAttribute("padding", "30,22,30,20");
-    root->AddItem(m_pContent);
+    root->AddOwnedItem(std::move(contentOwner));
 
-    m_pPanel = new ui::VBox(this);
+    auto panelOwner = std::make_unique<ui::VBox>(this);
+    m_pPanel = panelOwner.get();
     m_pPanel->SetAttribute("width", "stretch");
-    m_pContent->AddItem(m_pPanel);
+    m_pContent->AddOwnedItem(std::move(panelOwner));
 
-    AttachBox(root);
+    AttachBoxOwned(std::move(rootOwner));
 
     // argv[1] lets the shell's clock popover open Date & Time directly, and the
     // input-source menu open Keyboard, instead of leaving the user to hunt for
@@ -511,7 +516,7 @@ void SettingsForm::ScheduleRebuild()
     if (m_rebuildTimerId != 0) {
         return;
     }
-    // Deferred: AttachBox() deletes the control tree synchronously, which would
+    // Deferred: AttachBoxOwned() deletes the control tree synchronously, which would
     // destroy the button whose click is still on the stack.
     m_rebuildTimerId = ui::GlobalManager::Instance().Timer().AddTimer(
         GetWeakFlag(), [this]() {

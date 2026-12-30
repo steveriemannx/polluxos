@@ -2,6 +2,7 @@
 
 #include "PolluxDiskUsage.h"
 
+#include <memory>
 #include <unistd.h>
 
 #include <algorithm>
@@ -140,7 +141,7 @@ void ActivityForm::OnTick()
 {
     PollSettings();
     if (m_uiDirty) {
-        // Between ticks, never inside an event handler: AttachBox deletes the
+        // Between ticks, never inside an event handler: AttachBoxOwned deletes the
         // previous control tree synchronously.
         m_uiDirty = false;
         RebuildUi();
@@ -333,7 +334,8 @@ void ActivityForm::BuildUi()
         m_pColumnButtons[i] = nullptr;
     }
 
-    ui::VBox* pRoot = new ui::VBox(this);
+    auto pRootOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pRoot = pRootOwner.get();
     pRoot->SetBkColor(m_pal.windowBg);
     pRoot->SetBorderColor("#00000000");
     pRoot->SetAttribute("border_size", "0");
@@ -353,15 +355,16 @@ void ActivityForm::BuildUi()
     pBody->SetAttribute("padding", "16,10,16,6");
     pRoot->AddItem(pBody);
 
-    m_pPanelHost = new ui::VBox(this);
+    auto panelHostOwner = std::make_unique<ui::VBox>(this);
+    m_pPanelHost = panelHostOwner.get();
     m_pPanelHost->SetAttribute("height", "stretch");
     m_pPanelHost->SetAttribute("width", "stretch");
-    pBody->AddItem(m_pPanelHost);
+    pBody->AddOwnedItem(std::move(panelHostOwner));
 
     BuildProcessCard(pBody);
     BuildStatusBar(pRoot);
 
-    AttachBox(pRoot);
+    AttachBoxOwned(std::move(pRootOwner));
 
     ShowPanel(m_panel);
     UpdateTabStyles();

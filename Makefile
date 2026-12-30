@@ -68,11 +68,15 @@ BACKEND =
 dui:
 	# DUI_OS_POLLUXOS tells dui this FreeBSD build targets the PolluxOS
 	# desktop: windows default to the compositor-drawn caption bar and the
-	# default theme is themes/polluxos.
+	# default theme is themes/polluxos. Tests are disabled here so the build
+	# stays offline and does not fetch Catch2; run them from a separate dui
+	# checkout when changing the framework or verifying a pin.
 	$(CMAKE) -S userland/dui -G "$(GENERATOR)" -B $(BUILD)/dui -DCMAKE_BUILD_TYPE=Release \
 	    -DDUI_ENABLE_WAYLAND=ON \
 	    -DDUI_OS_POLLUXOS=ON \
-	    -DDUI_BUILD_EXAMPLES=OFF $(BACKEND)
+	    -DDUI_BUILD_EXAMPLES=OFF \
+	    -DDUI_BUILD_CEF_EXAMPLES=OFF \
+	    -DDUI_BUILD_TESTS=OFF $(BACKEND)
 	$(CMAKE) --build $(BUILD)/dui -j$(JOBS)
 	$(CMAKE) --install $(BUILD)/dui --prefix $(PREFIX)
 

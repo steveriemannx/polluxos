@@ -111,6 +111,46 @@ std::vector<std::string> ListMarkdown(const std::string& directory)
     return names;
 }
 
+void AppendMarkdownRecursive(const std::string& directory,
+                             const std::string& prefix,
+                             std::vector<std::string>& out)
+{
+    std::vector<std::string> names;
+    DIR* dir = ::opendir(directory.c_str());
+    if (dir == nullptr) {
+        return;
+    }
+    while (struct dirent* entry = ::readdir(dir)) {
+        const std::string name = entry->d_name;
+        if (name.empty() || name[0] == '.') {
+            continue;
+        }
+        names.push_back(name);
+    }
+    ::closedir(dir);
+    std::sort(names.begin(), names.end());
+    for (const std::string& name : names) {
+        const std::string path = directory + "/" + name;
+        struct stat st;
+        if (::stat(path.c_str(), &st) != 0) {
+            continue;
+        }
+        if (S_ISDIR(st.st_mode)) {
+            AppendMarkdownRecursive(path, prefix + name + "/", out);
+        } else if (S_ISREG(st.st_mode) && EndsWith(name, ".md")) {
+            out.push_back(prefix + name);
+        }
+    }
+}
+
+std::vector<std::string> ListMarkdownRecursive(const std::string& directory)
+{
+    std::vector<std::string> names;
+    AppendMarkdownRecursive(directory, "", names);
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
 }  // namespace
 
 std::string Root()
@@ -221,7 +261,7 @@ std::vector<DocEntry> Catalog()
         entries.push_back({ "dui 手册", "dui 总览", overview });
     }
 
-    for (const std::string& name : ListMarkdown(duiRoot + "/docs")) {
+    for (const std::string& name : ListMarkdownRecursive(duiRoot + "/docs")) {
         const std::string path = duiRoot + "/docs/" + name;
         entries.push_back({ "dui 手册", TitleOf(path), path });
     }

@@ -63,6 +63,9 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../dui/README.md")
         DESTINATION share/doc/polluxos/dui)
 endif()
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../dui/docs")
+    # JSON audit ledgers stay in the source tree; the installed Help browser
+    # only renders the Markdown manual.
     install(DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/../dui/docs"
-        DESTINATION share/doc/polluxos/dui)
+        DESTINATION share/doc/polluxos/dui
+        PATTERN "*.json" EXCLUDE)
 endif()

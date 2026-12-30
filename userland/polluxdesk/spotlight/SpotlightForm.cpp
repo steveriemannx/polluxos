@@ -4,6 +4,7 @@
 #include "PolluxPaths.h"
 #include "PolluxSettings.h"
 
+#include <memory>
 #include <algorithm>
 #include <functional>
 #include <cctype>
@@ -316,7 +317,8 @@ void SpotlightForm::LoadApps()
 
 void SpotlightForm::BuildUi()
 {
-    ui::VBox* pRoot = new ui::VBox(this);
+    auto pRootOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pRoot = pRootOwner.get();
     pRoot->SetBkColor(m_bg);
     pRoot->SetBorderColor(m_border);
     pRoot->SetAttribute("border_size", "1");
@@ -504,7 +506,7 @@ void SpotlightForm::BuildUi()
     pFooter->AddItem(pEscHint);
     pRoot->AddItem(pFooter);
 
-    AttachBox(pRoot);
+    AttachBoxOwned(std::move(pRootOwner));
     RefreshResults();
 }
 

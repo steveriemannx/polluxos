@@ -105,6 +105,32 @@ Track each patch in [the patch register](../patches/dui/README.md):
    redundant patch. For rollback, restore the matching pin, series and
    consumer changes together.
 
+## Adoption record
+
+### 2026-12-31: dui `ea1fd71d`
+
+- **Pinned revision:** `ea1fd71db4dc2545fa3f5fe3a5dd4dcef13900f3`, an
+  upstream commit on `main`; previous pin `6aff9935` (41 commits behind).
+- **Upstream reference:** `https://github.com/steveriemannx/dui` commit
+  `ea1fd71d` (`docs: refresh ownership audit after final RAII pass`).
+- **Compatibility impact:** dui keeps its legacy raw-pointer and
+  `AttachBox`/`AddItem` adapters, so existing PolluxDesk construction remains
+  valid. The update changes default ownership paths, removes the SDL backend,
+  reorganizes the documentation tree and defaults `DUI_BUILD_TESTS` to `ON`
+  with a Catch2 download. PolluxOS keeps no upstream fork or temporary patch.
+- **PolluxDesk changes:** forms hand their root tree over with
+  `AttachBoxOwned`; the IME candidate strip, shared menu panel, settings
+  panels, LaunchPad pager and Space columns use explicit owned/detached
+  transfers; the Docs browser recursively lists the reorganized dui manual;
+  `make dui` passes `-DDUI_BUILD_TESTS=OFF -DDUI_BUILD_CEF_EXAMPLES=OFF` to
+  remain offline; installed dui docs exclude JSON audit ledgers.
+- **Verification:** host portable checks (`sh scripts/check.sh`: shell syntax,
+  Markdown links, path hygiene, header and mocked-service tests) passed on
+  macOS. FreeBSD Debug/Release builds, installed-SDK consumer verification,
+  VM boot/session tests and physical-device runs were not run on this host
+  and remain required evidence before release. Rotation: restore the
+  previous pin and PolluxDesk/doc changes together if adoption fails.
+
 ## Build modes
 
 **Current:** The [build](Build.md) uses a pinned submodule with native Wayland

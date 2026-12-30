@@ -3,6 +3,7 @@
 #include "PolluxIme.h"
 #include "PolluxPaths.h"
 
+#include <memory>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -261,7 +262,8 @@ void WifiForm::BuildUi()
     m_pHintLabel = nullptr;
     m_pSetupLabel = nullptr;
 
-    ui::VBox* pRoot = new ui::VBox(this);
+    auto pRootOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pRoot = pRootOwner.get();
     pRoot->SetBkColor(m_pal.windowBg);
     pRoot->SetBorderColor("#00000000");
     pRoot->SetAttribute("border_size", "0");
@@ -272,7 +274,7 @@ void WifiForm::BuildUi()
     BuildNetworkList(pRoot);
     BuildConnectBar(pRoot);
 
-    AttachBox(pRoot);
+    AttachBoxOwned(std::move(pRootOwner));
 }
 
 void WifiForm::BuildHeader(ui::VBox* pRoot)

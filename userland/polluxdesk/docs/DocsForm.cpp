@@ -2,6 +2,7 @@
 
 #include "Markdown.h"
 
+#include <memory>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -211,7 +212,8 @@ void DocsForm::BuildUi()
     m_pBack = nullptr;
     m_pForward = nullptr;
 
-    ui::VBox* pRoot = new ui::VBox(this);
+    auto pRootOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pRoot = pRootOwner.get();
     pRoot->SetBkColor(m_pal.windowBg);
     pRoot->SetBorderColor(kTransparent);
     pRoot->SetAttribute("border_size", "0");
@@ -228,7 +230,7 @@ void DocsForm::BuildUi()
 
     BuildBody(pRoot);
 
-    AttachBox(pRoot);
+    AttachBoxOwned(std::move(pRootOwner));
 
     for (ui::VScrollBox* box : { m_pSidebarScroll, m_pDocScroll }) {
         if (box != nullptr) {
@@ -374,7 +376,7 @@ void DocsForm::RebuildUi()
     m_settings = pollux::Load();
     ApplyAppearance();
 
-    // Between ticks, never inside an event handler: AttachBox deletes the
+    // Between ticks, never inside an event handler: AttachBoxOwned deletes the
     // previous control tree synchronously.
     BuildUi();
     RenderSidebar();

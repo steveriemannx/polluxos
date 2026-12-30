@@ -3,6 +3,7 @@
 #include "PolluxI18n.h"
 #include "PolluxSettings.h"
 
+#include <memory>
 #include <cstdio>
 #include <functional>
 #include <string>
@@ -238,7 +239,8 @@ void SpotFixForm::BuildUi()
 {
     BuildPalette();
 
-    ui::VBox* panel = new ui::VBox(this);
+    auto panelOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* panel = panelOwner.get();
     panel->SetBkColor(m_pal.windowBg);
     panel->SetAttribute("padding", "22,18,22,14");
 
@@ -573,7 +575,7 @@ void SpotFixForm::BuildUi()
             "也可用旁边的 − / + 按钮；点击左侧预览可设置圆心。"
             "屏幕上的圆形会实时变化。它只改变显示内容，不会修复显示器硬件。");
 
-    AttachBox(panel);
+    AttachBoxOwned(std::move(panelOwner));
 }
 
 void SpotFixForm::SelectSlider(ui::Slider* slider)

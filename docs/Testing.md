@@ -9,6 +9,23 @@ the privileged service scripts with mocked commands. The same checks run in
 or boot-test runner yet; the checks below remain review requirements. A
 framework test alone cannot validate a desktop image.
 
+## Latest dui pin verification
+
+For the dui `ea1fd71d` adoption recorded in [DuiIntegration](DuiIntegration.md):
+
+| Check | Environment | Result |
+| --- | --- | --- |
+| Portable review gate (`sh scripts/check.sh`) | macOS host, Python 3, C++20 host compiler | pass |
+| FreeBSD `make dui` / `make userland` Debug and Release builds | FreeBSD 15.x amd64 | not run (requires FreeBSD host) |
+| Installed-SDK consumer check | FreeBSD host without source tree | not run |
+| VM boot and session smoke, including IME candidate strip and dynamic menu/panel rebuilds | FreeBSD UEFI guest | not run |
+| Physical-device and hardware checks | Supported hardware | not run |
+
+The PolluxOS build disables dui's own Catch2 tests; framework test evidence
+comes from the at-pin upstream dui CI or a separate dui checkout at
+`ea1fd71d`. Do not report the FreeBSD or VM rows as passed until they are
+run and recorded with host, compiler, renderer, scale and compositor details.
+
 ## Select checks by impact
 
 | Change | Minimum evidence |

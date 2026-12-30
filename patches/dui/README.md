@@ -1,6 +1,7 @@
 # Temporary dui patch register
 
 No active patches. Follow the [upstream and removal policy](../../docs/DuiIntegration.md#temporary-downstream-patches).
+The `ea1fd71d` pin review found no downstream patch required.
 
 For each active patch record its filename, base dui SHA, rationale, owner,
 status, upstream reference (or submission plan), regression results and

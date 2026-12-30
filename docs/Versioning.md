@@ -21,6 +21,9 @@ and maintenance window for each release. Never reuse a published version.
   removal version and recovery. Test old data and mixed-version peers.
 - Keep the kernel, external modules and userland compatible. Record package and
   firmware revisions. Recheck dependent binaries after a base or dui update.
+  Record each dui pin change in the
+  [adoption record](DuiIntegration.md#adoption-record) with old/new SHAs,
+  compatibility impact and verification gaps.
 - Migrations must tolerate interruption and repeated execution. Document whether
   data written by the new version can be read after rollback.
 

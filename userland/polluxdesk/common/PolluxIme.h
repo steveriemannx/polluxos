@@ -42,6 +42,7 @@
 #include <algorithm>
 #include <cctype>
 #include <functional>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -455,7 +456,8 @@ private:
         }
 
         const std::string accent = "#FF0A84FF";
-        ui::HBox* panel = new ui::HBox(window);
+        auto panelOwner = std::make_unique<ui::HBox>(window);
+        ui::HBox* panel = panelOwner.get();
         panel->SetFloat(true);
         panel->SetKeepFloatPos(true);
         panel->SetBkColor("#F7FFFFFF");
@@ -469,7 +471,9 @@ private:
         // Add first, position last: a float control keeps the position it is
         // given after it has a parent, but the first arrange pass resets one
         // that was positioned before it was added.
-        window->GetRoot()->AddItem(panel);
+        if (!window->GetRoot()->AddOwnedItem(std::move(panelOwner))) {
+            return;
+        }
         panel->SetVisible(false);
 
         int width = 22;
@@ -576,7 +580,11 @@ private:
         }
         ui::Window* window = GetWindow();
         if (window != nullptr && window->GetRoot() != nullptr) {
-            window->GetRoot()->RemoveItem(m_pPanel);
+            // Detach first: the returned owner destroys the strip after the
+            // container has dropped every reference to it.
+            std::unique_ptr<ui::Control> detached =
+                window->GetRoot()->DetachOwnedItem(m_pPanel);
+            detached.reset();
         }
         m_pPanel = nullptr;
     }

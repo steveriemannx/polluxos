@@ -4,6 +4,7 @@
 #include "PolluxPaths.h"
 #include "PolluxSettings.h"
 
+#include <memory>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -158,7 +159,8 @@ void LaunchPadForm::BuildUi()
 {
     // The window IS the frosted panel: transparent root over a rounded
     // frosted card that fills the whole overlay surface.
-    ui::VBox* pRoot = new ui::VBox(this);
+    auto pRootOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pRoot = pRootOwner.get();
     pRoot->SetBkColor("#00000000");
     pRoot->SetAttribute("padding", "0,0,0,0");
 
@@ -194,7 +196,7 @@ void LaunchPadForm::BuildUi()
     m_pGrid->SetMouseEnabled("true");
     pCard->AddItem(m_pGrid);
 
-    AttachBox(pRoot);
+    AttachBoxOwned(std::move(pRootOwner));
 }
 
 void LaunchPadForm::RefreshAndShow()
@@ -332,7 +334,9 @@ void LaunchPadForm::RefreshAndShow()
     // so paging works even without a mouse wheel.
     if (m_pCard != nullptr) {
         if (m_pNav != nullptr) {
-            m_pCard->RemoveItem(m_pNav);
+            std::unique_ptr<ui::Control> detached =
+                m_pCard->DetachOwnedItem(m_pNav);
+            detached.reset();
             m_pNav = nullptr;
         }
         if (hasPager) {
@@ -340,10 +344,11 @@ void LaunchPadForm::RefreshAndShow()
                 "%d / %d", m_firstRow + 1,
                 static_cast<int>((totalRows - 1) / kMaxVisibleRows) + 1);
 
-            m_pNav = new ui::HBox(this);
+            auto navOwner = std::make_unique<ui::HBox>(this);
+            m_pNav = navOwner.get();
             m_pNav->SetAttribute("height", "32");
             m_pNav->SetAttribute("child_align", "hcenter");
-            m_pCard->AddItem(m_pNav);
+            m_pCard->AddOwnedItem(std::move(navOwner));
 
             auto makeNavButton = [this](const U8String& text) {
                 ui::Button* pBtn = new ui::Button(this);

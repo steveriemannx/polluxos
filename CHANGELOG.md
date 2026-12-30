@@ -20,6 +20,18 @@ Record shipped changes by release, newest first. Follow [Versioning](docs/Versio
 
 ### Changed
 
+- Updated the `userland/dui` pin from `6aff9935` to
+  `ea1fd71db4dc2545fa3f5fe3a5dd4dcef13900f3` (41 upstream commits: ownership
+  and RAII modernization, explicit owned/borrowed `Box` children, owned
+  control factories, SDL backend removal, Catch2 tests, reorganized English
+  documentation and install-package updates). PolluxDesk forms now hand their
+  root control tree to `AttachBoxOwned`, and the IME candidate strip,
+  dynamic menus/panels, LaunchPad pager and Space columns use explicit
+  owned/detach operations instead of relying on legacy removal side effects.
+  The Docs browser recursively lists the reorganized dui manual. `make dui`
+  disables dui tests and CEF examples to keep the PolluxOS build offline.
+  Host portable checks passed; FreeBSD builds and VM/session tests were not
+  run on the macOS host.
 - Atomic settings writes use a unique same-directory temporary, explicit mode
   and directory fsync; timestamp handling is portable across FreeBSD and macOS.
 - Privileged service scripts use trusted `PATH`/`umask`, validate bounded

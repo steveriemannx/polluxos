@@ -5,6 +5,7 @@
 #include "PolluxPower.h"
 #include "WifiData.h"
 
+#include <memory>
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
@@ -1231,7 +1232,8 @@ bool PolluxOSForm::ShouldMenuStayOpenForPress(const ui::UiPoint& pt) const
 
 void PolluxOSForm::BuildUi()
 {
-    ui::VBox* pRoot = new ui::VBox(this);
+    auto pRootOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pRoot = pRootOwner.get();
     /* The wlroots compositor owns the Big Sur wallpaper, every app-window
      * titlebar and every drop shadow. The dui shell paints the macOS-style
      * desktop menu bar, dock and native dropdowns, so its surface is
@@ -1258,7 +1260,8 @@ void PolluxOSForm::BuildUi()
     // Native in-window dropdown panel (shared by the desktop right-click
     // quick menu). It is created once, rebuilt per menu and positioned at the
     // click point.
-    m_pMenuPanel = new ui::VBox(this);
+    auto menuPanelOwner = std::make_unique<ui::VBox>(this);
+    m_pMenuPanel = menuPanelOwner.get();
     m_pMenuPanel->SetFloat(true);
     // Keep the explicitly positioned dropdown where ShowMenuPanel() put it.
     m_pMenuPanel->SetKeepFloatPos(true);
@@ -1273,7 +1276,7 @@ void PolluxOSForm::BuildUi()
     m_pMenuPanel->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(10, 10), false);
     m_pMenuPanel->SetAttribute("border_round", "10,10");
     m_pMenuPanel->SetVisible(false);
-    pRoot->AddItem(m_pMenuPanel);
+    pRoot->AddOwnedItem(std::move(menuPanelOwner));
 
     if (!m_handlersAttached) {
         // One-shot: the callbacks below are appended to the window's event
@@ -1283,7 +1286,7 @@ void PolluxOSForm::BuildUi()
         AttachMenuDismissHandlers();
     }
 
-    AttachBox(pRoot);
+    AttachBoxOwned(std::move(pRootOwner));
 
     // The dots and chips all live in the tree that has just been replaced.
     ApplyRunningIndicators();
@@ -1366,7 +1369,7 @@ void PolluxOSForm::RebuildUi()
 {
     HideMenuPanel();
 
-    // AttachBox() destroys the old tree synchronously, so every pointer into
+    // AttachBoxOwned() destroys the old tree synchronously, so every pointer into
     // it is dangling the moment BuildUi() runs again. Drop them first; the
     // ones BuildUi() and BuildDock() recreate are reassigned there.
     m_pMenuPanel = nullptr;
@@ -1856,7 +1859,7 @@ void PolluxOSForm::UpdateMinimizedShelf()
     // The shelf is built by BuildDock(), so a change to it means the dock has
     // to be built again -- dui will not recompute a laid-out rect just
     // because a control was resized afterwards. Rebuilding here would be a
-    // use-after-free (AttachBox deletes the tree synchronously and this runs
+    // use-after-free (AttachBoxOwned deletes the tree synchronously and this runs
     // from a state poll), so it is deferred to the next timer tick.
     m_uiDirty = true;
 }

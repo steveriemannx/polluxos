@@ -2,6 +2,7 @@
 
 #include "PolluxPaths.h"
 
+#include <memory>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -170,7 +171,8 @@ void LauncherForm::OnInitWindow()
 
 void LauncherForm::BuildUi()
 {
-    ui::VBox* pRoot = new ui::VBox(this);
+    auto pRootOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pRoot = pRootOwner.get();
     /* Transparent root: the wlroots compositor paints the wallpaper, window
      * chrome and shadows. The login card / top bar / session pills are the
      * only pixels this client draws. */
@@ -183,7 +185,7 @@ void LauncherForm::BuildUi()
     BuildLoginCard(pRoot);
     BuildSessionBar(pRoot);
 
-    AttachBox(pRoot);
+    AttachBoxOwned(std::move(pRootOwner));
 }
 
 void LauncherForm::BuildTopBar(ui::VBox* pRoot)

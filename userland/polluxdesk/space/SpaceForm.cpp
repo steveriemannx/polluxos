@@ -3,6 +3,7 @@
 #include "PolluxDiskUsage.h"
 #include "PolluxPaths.h"
 
+#include <memory>
 #include <sys/param.h>
 #include <sys/mount.h>
 #include <sys/types.h>
@@ -264,7 +265,7 @@ void SpaceForm::OnTick()
     }
     if (m_settingsDirty) {
         m_settingsDirty = false;
-        // Between ticks, never inside an event handler: AttachBox deletes the
+        // Between ticks, never inside an event handler: AttachBoxOwned deletes the
         // previous control tree synchronously.
         RebuildUi();
     }
@@ -577,7 +578,8 @@ void SpaceForm::BuildUi()
     m_placeRows.clear();
     m_columnWidgets.clear();
 
-    ui::VBox* pRoot = new ui::VBox(this);
+    auto pRootOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pRoot = pRootOwner.get();
     pRoot->SetAttribute("width", "stretch");
     pRoot->SetAttribute("height", "stretch");
     pRoot->SetBkColor(m_pal.windowBg);
@@ -595,7 +597,7 @@ void SpaceForm::BuildUi()
     BuildBody(pRoot);
     BuildStatusBar(pRoot);
 
-    AttachBox(pRoot);
+    AttachBoxOwned(std::move(pRootOwner));
 }
 
 void SpaceForm::BuildHeader(ui::VBox* pRoot)
@@ -861,15 +863,17 @@ void SpaceForm::AddColumnWidget(size_t index)
 
     ColumnWidgets widgets;
     if (index > 0) {
-        widgets.separator = new ui::Control(this);
+        auto separatorOwner = std::make_unique<ui::Control>(this);
+        widgets.separator = separatorOwner.get();
         widgets.separator->SetAttribute("width", "1");
         widgets.separator->SetAttribute("height", "stretch");
         widgets.separator->SetBkColor(m_pal.hairline);
         widgets.separator->SetMouseEnabled(false);
-        m_pColumns->AddItem(widgets.separator);
+        m_pColumns->AddOwnedItem(std::move(separatorOwner));
     }
 
-    widgets.box = new ui::VBox(this);
+    auto boxOwner = std::make_unique<ui::VBox>(this);
+    widgets.box = boxOwner.get();
     widgets.box->SetAttribute("width", Num(kColumnWidth));
     widgets.box->SetAttribute("height", "stretch");
     // Adjacent columns alternate by half a shade; the 1 px separator does the
@@ -912,7 +916,7 @@ void SpaceForm::AddColumnWidget(size_t index)
     }
     widgets.box->AddItem(widgets.list);
 
-    m_pColumns->AddItem(widgets.box);
+    m_pColumns->AddOwnedItem(std::move(boxOwner));
     m_columnWidgets.push_back(std::move(widgets));
     BuildColumnRows(m_columnWidgets.size() - 1);
 }
@@ -926,15 +930,19 @@ void SpaceForm::RemoveColumnWidgetsFrom(size_t count)
     const size_t from = (std::min)(count, m_columnWidgets.size());
     for (size_t i = m_columnWidgets.size(); i > from; --i) {
         ColumnWidgets& widgets = m_columnWidgets[i - 1];
-        // RemoveItem deletes the control; the box goes before its separator so
-        // the strip never re-lays-out an orphan separator.
+        // Detach first, then drop the returned owner: the box goes before its
+        // separator so the strip never re-lays-out an orphan separator.
         if (widgets.box != nullptr) {
-            m_pColumns->RemoveItem(widgets.box);
+            std::unique_ptr<ui::Control> detached =
+                m_pColumns->DetachOwnedItem(widgets.box);
+            detached.reset();
             widgets.box = nullptr;
             widgets.list = nullptr;
         }
         if (widgets.separator != nullptr) {
-            m_pColumns->RemoveItem(widgets.separator);
+            std::unique_ptr<ui::Control> detached =
+                m_pColumns->DetachOwnedItem(widgets.separator);
+            detached.reset();
             widgets.separator = nullptr;
         }
     }
