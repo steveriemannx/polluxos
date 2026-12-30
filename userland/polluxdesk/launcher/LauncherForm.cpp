@@ -284,15 +284,15 @@ void LauncherForm::BuildLoginCard(ui::VBox* pRoot)
 
     auto pCardRowOwner = std::make_unique<ui::HBox>(this);
     ui::HBox* pCardRow = pCardRowOwner.get();
-    pCardRow->SetAttribute("height", "500");
+    pCardRow->SetAttribute("height", "470");
     pCardRow->SetAttribute("child_align", "hcenter");
     pCenter->AddOwnedItem(std::move(pCardRowOwner));
 
     auto pCardOwner = std::make_unique<ui::VBox>(this);
     ui::VBox* pCard = pCardOwner.get();
     pCard->SetAttribute("width", "400");
-    pCard->SetAttribute("height", "500");
-    pCard->SetAttribute("padding", "28,32,28,44");
+    pCard->SetAttribute("height", "470");
+    pCard->SetAttribute("padding", "28,32,28,28");
     pCard->SetBkColor(kCardBg);
     pCard->SetBorderColor(kCardBorder);
     pCard->SetAttribute("border_size", "1");
@@ -508,7 +508,7 @@ void LauncherForm::BuildLoginCard(ui::VBox* pRoot)
     pHint->SetAttribute("text_align", "hcenter,vcenter");
     pHint->SetAttribute("width", "stretch");
     pHint->SetAttribute("height", "20");
-    pHint->SetAttribute("margin", "10,0,0,0");
+    pHint->SetAttribute("margin", "16,0,0,0");
     pCard->AddOwnedItem(std::move(pHintOwner));
 }
 
