@@ -20,6 +20,27 @@ needed by clients so PolluxDesk never has to locate `libskia.a` itself.
 Future FreeBSD `pkg` distribution should expose that same SDK to third-party
 developers without requiring a PolluxOS checkout. See the [roadmap](Roadmap.md).
 
+## Maintenance and platform policy
+
+Treat FreeBSD base and dui differently because PolluxOS owns dui but consumes
+FreeBSD as an external upstream. FreeBSD keeps a pinned submodule and a
+reviewed format-patch series. dui follows Upstream First, Platform Native,
+Zero Permanent Patches: develop and release framework changes in the
+independent dui repository, then update the PolluxOS pin. PolluxKit remains in
+this repository until its extraction criteria are met; PolluxDesk evolves with
+the OS; third-party libraries come from ports or packages when practical.
+
+Maintain dui on `main` and release branches as needed. Do not create a
+long-lived PolluxOS-only branch. PolluxOS is a native dui platform: put
+generic defects and rendering behavior in dui core, protocol and platform
+behavior in its backends, PolluxOS-only appearance and caption defaults in its
+platform profile, and compositor or service policy in PolluxOS. Do not scatter
+`DUI_OS_POLLUXOS` conditionals through generic controls.
+
+Runtime behavior such as theme, fonts, animation, DPI and accessibility uses
+public dui configuration and system settings. PolluxOS decides policy and dui
+provides capabilities; neither dui nor PolluxKit depends on the other.
+
 ## Route a change
 
 | Symptom or need | First owner to investigate |
@@ -62,11 +83,12 @@ internals or maintain a private framework fork.
 
 ## Temporary downstream patches
 
-Prefer a reviewed upstream fix or stable-branch backport. When PolluxOS
-needs to validate a change on the desktop or cannot wait for a usable
-upstream revision, a temporary patch may bridge the gap. Keep lasting
-platform behavior in the upstream backend or profile and desktop policy
-in PolluxOS.
+Use this order: a reviewed upstream fix on `main`, a fix backported to the
+upstream stable branch when adopting a new release is unsafe, then a
+temporary PolluxOS patch. When PolluxOS needs to validate a change on the
+desktop or cannot wait for a usable upstream revision, the temporary patch
+may bridge the gap. Keep lasting platform behavior in the upstream backend
+or profile and desktop policy in PolluxOS.
 
 Track each patch in [the patch register](../patches/dui/README.md):
 

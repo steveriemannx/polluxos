@@ -23,14 +23,22 @@ private machine configuration or a sibling checkout.
 - Keep dui independently maintained and released. Pin its upstream commit
   through the `userland/dui/` Git submodule. Use the public SDK for new
   client integrations; do not extend dependencies on dui source or build
-  paths. Follow [dui integration](docs/DuiIntegration.md) for migration and review.
+  paths. Treat dui as a native platform: fix reusable behavior upstream, keep
+  PolluxOS-specific defaults in the dui platform backend or profile, and avoid
+  platform conditionals in generic controls. Keep compositor, system-service
+  and application policy in the owning PolluxOS layer. Follow
+  [dui integration](docs/DuiIntegration.md) for migration and review.
   State the concrete benefit of modernization and measure performance-sensitive changes.
+- Change dui runtime behavior through public configuration and system settings
+  rather than source patches. Do not maintain a long-lived PolluxOS branch.
 - Follow the [staging layout](docs/Build.md#staging-layout). Keep project SDKs
   local to the build, separate from runtime files and the image root. Never
   install them into the build host's `/usr/local` as part of an OS build.
 - Never edit `base/freebsd-src/` directly or merge upstream in-tree. Deliver base
   changes as numbered format-patches. Do not hand-edit generated or staged copies.
-- Prefer reviewed upstream dui commits. Allow [temporary dui patches](docs/DuiIntegration.md#temporary-downstream-patches)
+- Follow Upstream First, Platform Native, Zero Permanent Patches for dui:
+  prefer a reviewed upstream fix on `main`, then a stable-branch backport,
+  then a [temporary dui patch](docs/DuiIntegration.md#temporary-downstream-patches)
   only in an isolated build checkout, never in `userland/dui/`. Track upstream
   submission and remove each patch when the verified pin includes the fix.
   Do not maintain permanent patches or a long-lived PolluxOS fork.
