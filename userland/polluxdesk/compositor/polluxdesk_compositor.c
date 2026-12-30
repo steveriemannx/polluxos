@@ -50,6 +50,7 @@
 #include <wlr/types/wlr_text_input_v3.h>
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include <wlr/types/wlr_virtual_pointer_v1.h>
+#include <wlr/types/wlr_viewporter.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
@@ -7840,6 +7841,10 @@ int main(int argc, char *argv[]) {
 	 * see the handling of the request_set_selection event below.*/
 	server.compositor = wlr_compositor_create(server.wl_display, 5, server.renderer);
 	wlr_subcompositor_create(server.wl_display);
+	/* Expose wp_viewporter. Wine's native Wayland driver requires it for
+	 * surface scaling/cropping; the wlroots scene graph already consumes the
+	 * viewport source box. */
+	wlr_viewporter_create(server.wl_display);
 	wlr_data_device_manager_create(server.wl_display);
 	/* PRIMARY selection is a separate protocol: exposing it is what makes
 	 * select-then-middle-click paste work, and what lets terminals such as

@@ -41,6 +41,10 @@ wl_display (wayland-server)
 - Overlays (`PolluxOS Launchpad`, `PolluxOS Spotlight`) are borderless, centered
   above every app, dismissed by Escape or a click outside, and never listed in
   `state.conf`.
+- The compositor advertises `wp_viewporter`. Wine 11's native Wayland driver
+  requires it; the wlroots scene graph consumes the viewport source box, so
+  surfaces can be clipped/scaled correctly. With this enabled, Wine's
+  WinForms and WPF examples run through `winewayland` under PolluxOS.
 - `Alt+Tab` cycles windows and restores minimized ones. `Alt+Space` toggles
   Spotlight; the compositor finds `polluxdesk_spotlight` next to itself (or via
   `POLLUXDESK_BINDIR` / `/usr/local/bin`).

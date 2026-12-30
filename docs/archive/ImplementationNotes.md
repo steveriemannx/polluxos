@@ -137,6 +137,9 @@ docs/               hardware notes: surface-pro-6.md (Wi-Fi, dd to the SSD)
   old `host:/full/path%`.
 - compositor primary selection: implemented (`zwp_primary_selection_device_manager_v1`)
   so mouse-selection / middle-click paste works
+- compositor viewporter: implemented (`wp_viewporter`), required by Wine 11's
+  native Wayland driver (`winewayland.drv`); WinForms and WPF have been run
+  through `winewayland` with it
 - compositor choice (weston vs sway) undecided; `config/rc.conf` has commented templates
 - time: Settings → 「日期与时间」 sets the clock/time zone/NTP. The desktop's
   zone is a `TZ` value in `~/.config/polluxdesk/settings.conf` (no root, applies
@@ -194,6 +197,15 @@ docs/               hardware notes: surface-pro-6.md (Wi-Fi, dd to the SSD)
   (`POLLUX_SPACE_MAX_NODES` lowers the cap for tests); the walk still totals
   everything. `POLLUX_SPACE_TRACE=1` prints the tick trace and each column
   open/collapse with its build time
+- whiteboard: `polluxdesk_whiteboard` (`userland/polluxdesk/whiteboard/`, 白板)
+  is a pure-code dui app (no layout XML): freehand pen/eraser on one
+  self-painting canvas, eight colours, three widths, undo/redo and an undoable
+  clear. Strokes are saved as vectors in
+  `~/.local/share/polluxdesk/whiteboard/board.wbd`; a 350 ms timer writes a
+  dirty board through a temporary file plus rename, and the window flushes a
+  pending save on close. It is listed in Launchpad, Spotlight and the shell
+  menus, with a running icons entry. `导出`/Ctrl+E writes a BMP to `~/Desktop`
+  (the screen chrome and empty-canvas hint are not part of the document).
 - wifi: the 802.11 userland is part of the product — `config/src.conf` must keep
   `MK_WIRELESS` on. `WITHOUT_WIRELESS=yes` removes `wpa_supplicant`/`wpa_cli`,
   ifconfig's 802.11 support (`ifieee80211.c`) and `/etc/rc.d/wpa_supplicant`,

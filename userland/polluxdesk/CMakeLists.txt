@@ -39,7 +39,7 @@ if(NOT DEFINED EPOLL_SHIM_LIBRARY AND EXISTS "/usr/local/lib/libepoll-shim.so")
     set(EPOLL_SHIM_LIBRARY "/usr/local/lib/libepoll-shim.so")
 endif()
 
-foreach(component launcher shell apps files settings activity wifi spotlight disks space docs spotfix compositor)
+foreach(component launcher shell apps files settings activity wifi spotlight disks space docs spotfix whiteboard compositor)
     add_subdirectory(${component})
 endforeach()
 

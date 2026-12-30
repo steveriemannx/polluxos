@@ -18,14 +18,14 @@ include_directories("${CMAKE_CURRENT_LIST_DIR}/../common")
 include("${DUI_SRC_ROOT_DIR}/cmake/dui_app.cmake")
 
 # The application owns its target: sources are listed, not globbed, and
-# dui::app carries the C++20 standard and the Skia usage requirements.
+# Dui::App carries the C++20 standard and the Skia usage requirements.
 add_executable(${PROJECT_NAME}
     DisksData.cpp
     DisksForm.cpp
     DiskWidgets.cpp
     main.cpp
 )
-target_link_libraries(${PROJECT_NAME} PRIVATE dui::app)
+target_link_libraries(${PROJECT_NAME} PRIVATE Dui::App)
 dui_finalize_app(${PROJECT_NAME})
 
 install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION bin)

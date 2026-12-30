@@ -17,7 +17,7 @@ dui + Skia rendering).
 The desktop session is the small wlroots compositor in
 `userland/polluxdesk/compositor` plus dui clients (`polluxdesk` shell,
 `polluxdesk_launcher` login screen, `polluxdesk_spotlight`, files, settings,
-activity, Wi-Fi). It deliberately follows macOS:
+activity, Wi-Fi, whiteboard). It deliberately follows macOS:
 
 - **Menu bar** with working app menus (文件 / 编辑 / 显示 / 前往 / 窗口 / 帮助),
   status items, Control Centre, and a live clock.
@@ -54,6 +54,10 @@ activity, Wi-Fi). It deliberately follows macOS:
 - **Window menu**: right-click any compositor-drawn title bar for minimize,
   zoom, fullscreen, left/right half-screen and close. The menu is drawn by the
   compositor, so it also works over client content.
+- **Wine-compatible viewporter**: the compositor exposes `wp_viewporter`,
+  which Wine 11's native Wayland driver requires. The scene graph already
+  applies the viewport source box, so Wine's WinForms and WPF examples can run
+  through `winewayland`.
 - **About PolluxOS** (Apple-menu slot) and a keyboard-shortcuts panel, both
   drawn by the shell instead of a terminal.
 - **Disk manager**: a Disk Utility-shaped window listing every disk and
@@ -70,6 +74,12 @@ activity, Wi-Fi). It deliberately follows macOS:
   next column without reading the disk again. It never follows symlinks or
   crosses a mount point; at most 1000 rows per folder and 500k tree nodes per
   walk are kept (the counts and sizes stay exact).
+- **Whiteboard**: `白板` (`polluxdesk_whiteboard`) is a pure-code dui drawing
+  window (`userland/polluxdesk/whiteboard/`): freehand pen and eraser, eight
+  colours, three widths, undo/redo, an undoable clear, autosave to
+  `~/.local/share/polluxdesk/whiteboard/board.wbd`, and BMP export to
+  `~/Desktop`. There is no layout XML; the canvas paints its own strokes and
+  the toolbar is built in C++.
 
 ## Layout
 

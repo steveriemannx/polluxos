@@ -138,6 +138,11 @@ void LaunchPadForm::ScanDesktopApps(std::vector<DesktopApp>& apps)
         apps.push_back({ "文件扫描", spaceExec,
                          "public/filesystem/folder.svg" });
 
+        U8String whiteboardExec = U8String("\"") + POLLUX_BIN +
+                                  "/polluxdesk_whiteboard\"";
+        apps.push_back({ "白板", whiteboardExec,
+                         "polluxdesk/icons/app-generic.svg" });
+
         U8String spotfixExec = U8String("\"") + POLLUX_BIN +
                                "/polluxdesk_spotfix\"";
         apps.push_back({ "亮点修复", spotfixExec,
