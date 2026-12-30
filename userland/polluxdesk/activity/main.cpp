@@ -2,6 +2,7 @@
 #include "PolluxTheme.h"
 #include "PolluxPaths.h"
 #include "dui/Utils/AppEntry.h"
+#include <memory>
 
 /** App: FrameworkThread subclass that serves as the DUI_APP_ENTRY target.
  *  Launches the PolluxOS activity monitor (a regular floating app window on
@@ -24,13 +25,14 @@ private:
         ui::GlobalManager::Instance().Startup(
             PolluxResParam());
 
-        ActivityForm* window = new ActivityForm();
+        auto window = std::make_unique<ActivityForm>();
         window->CreateWnd(nullptr, ui::WindowCreateParam("活动监视器", true));
         // Clicking the compositor's red traffic light sends an xdg close:
         // without this the window is destroyed but the process lingers
         // invisibly (the "traffic lights do not work" symptom).
         window->PostQuitMsgWhenClosed(true);
         window->ShowWindow(ui::kSW_SHOW_NORMAL);
+        window.release();
     }
 
     virtual void OnCleanup() override

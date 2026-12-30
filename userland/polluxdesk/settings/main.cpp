@@ -5,6 +5,7 @@
 #include "dui/Utils/AppEntry.h"
 
 #include <string>
+#include <memory>
 
 class App : public ui::FrameworkThread
 {
@@ -39,11 +40,12 @@ private:
         // The language is read before the first control is created: every
         // string is translated at build time.
         pollux::ApplyLanguage();
-        SettingsForm* window = new SettingsForm(m_section);
+        auto window = std::make_unique<SettingsForm>(m_section);
         window->CreateWnd(nullptr,
                           ui::WindowCreateParam(pollux::T("系统设置"), true));
         window->PostQuitMsgWhenClosed(true);
         window->ShowWindow(ui::kSW_SHOW_NORMAL);
+        window.release();
     }
     void OnCleanup() override
     {

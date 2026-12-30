@@ -3,6 +3,7 @@
 
 #include "dui/dui.h"
 
+#include <memory>
 #include <string>
 
 /** Standalone screen spot-fix panel.
@@ -45,13 +46,13 @@ private:
 
     void BuildPalette();
     void BuildUi();
-    ui::Label* MakeLabel(const char* text, const char* font,
+    std::unique_ptr<ui::Label> MakeLabel(const char* text, const char* font,
                          const char* color);
     ui::Label* AddTitle(ui::VBox* panel, const char* text);
     ui::VBox* AddCard(ui::VBox* panel);
     void AddDivider(ui::VBox* card);
     ui::Label* AddNote(ui::VBox* panel, const char* text);
-    ui::Button* MakeAction(const char* text, bool primary = false);
+    std::unique_ptr<ui::Button> MakeAction(const char* text, bool primary = false);
     void NudgeActiveSlider(int delta);
     void SelectSlider(ui::Slider* slider);
 

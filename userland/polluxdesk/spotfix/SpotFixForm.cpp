@@ -127,35 +127,38 @@ void SpotFixForm::BuildPalette()
     }
 }
 
-ui::Label* SpotFixForm::MakeLabel(const char* text, const char* font,
-                                   const char* color)
+std::unique_ptr<ui::Label> SpotFixForm::MakeLabel(const char* text, const char* font,
+                                                    const char* color)
 {
-    ui::Label* label = new ui::Label(this);
+    auto labelOwner = std::make_unique<ui::Label>(this);
+    ui::Label* label = labelOwner.get();
     label->SetText(U8String(text));
     label->SetAttribute("font", font);
     label->SetStateTextColor(ui::kControlStateNormal, color);
     label->SetAttribute("text_align", "left,vcenter");
     label->SetAttribute("valign", "center");
     label->SetMouseEnabled(false);
-    return label;
+    return labelOwner;
 }
 
 ui::Label* SpotFixForm::AddTitle(ui::VBox* panel, const char* text)
 {
-    ui::Label* title = new ui::Label(this);
+    auto titleOwner = std::make_unique<ui::Label>(this);
+    ui::Label* title = titleOwner.get();
     title->SetText(U8String(pollux::T(text)));
     title->SetAttribute("font", "system_bold_22");
     title->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
     title->SetAttribute("height", "40");
     title->SetAttribute("text_align", "left,vcenter");
     title->SetMouseEnabled(false);
-    panel->AddItem(title);
+    panel->AddOwnedItem(std::move(titleOwner));
     return title;
 }
 
 ui::VBox* SpotFixForm::AddCard(ui::VBox* panel)
 {
-    ui::VBox* card = new ui::VBox(this);
+    auto cardOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* card = cardOwner.get();
     card->SetBkColor(m_pal.cardBg);
     card->SetAttribute("height", "auto");
     card->SetBorderColor(m_pal.cardBorder);
@@ -164,23 +167,25 @@ ui::VBox* SpotFixForm::AddCard(ui::VBox* panel)
     card->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(12, 12), false);
     card->SetAttribute("padding", "16,4,16,4");
     card->SetAttribute("margin", "0,10,0,0");
-    panel->AddItem(card);
+    panel->AddOwnedItem(std::move(cardOwner));
     return card;
 }
 
 void SpotFixForm::AddDivider(ui::VBox* card)
 {
-    ui::Control* line = new ui::Control(this);
+    auto lineOwner = std::make_unique<ui::Control>(this);
+    ui::Control* line = lineOwner.get();
     line->SetBkColor(m_pal.cardBorder);
     line->SetAttribute("height", "1");
     line->SetAttribute("width", "stretch");
     line->SetMouseEnabled(false);
-    card->AddItem(line);
+    card->AddOwnedItem(std::move(lineOwner));
 }
 
 ui::Label* SpotFixForm::AddNote(ui::VBox* panel, const char* text)
 {
-    ui::Label* note = new ui::Label(this);
+    auto noteOwner = std::make_unique<ui::Label>(this);
+    ui::Label* note = noteOwner.get();
     note->SetText(U8String(pollux::T(text)));
     note->SetAttribute("font", "system_12");
     note->SetStateTextColor(ui::kControlStateNormal, m_pal.hint);
@@ -192,13 +197,14 @@ ui::Label* SpotFixForm::AddNote(ui::VBox* panel, const char* text)
     note->SetAttribute("margin", "4,8,4,0");
     note->SetAttribute("text_align", "left,top");
     note->SetMouseEnabled(false);
-    panel->AddItem(note);
+    panel->AddOwnedItem(std::move(noteOwner));
     return note;
 }
 
-ui::Button* SpotFixForm::MakeAction(const char* text, bool primary)
+std::unique_ptr<ui::Button> SpotFixForm::MakeAction(const char* text, bool primary)
 {
-    ui::Button* button = new ui::Button(this);
+    auto buttonOwner = std::make_unique<ui::Button>(this);
+    ui::Button* button = buttonOwner.get();
     button->SetText(U8String(pollux::T(text)));
     button->SetAttribute("font", "system_14");
     button->SetAttribute("text_align", "hcenter,vcenter");
@@ -232,7 +238,7 @@ ui::Button* SpotFixForm::MakeAction(const char* text, bool primary)
                                    ui::UiSize(8, 8), false);
     }
     button->SetAttribute("fade_hot", "false");
-    return button;
+    return buttonOwner;
 }
 
 void SpotFixForm::BuildUi()
@@ -284,16 +290,19 @@ void SpotFixForm::BuildUi()
 
     ui::VBox* card = AddCard(panel);
 
-    ui::HBox* toggleRow = new ui::HBox(this);
+    auto toggleRowOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* toggleRow = toggleRowOwner.get();
     toggleRow->SetAttribute("width", "stretch");
     toggleRow->SetAttribute("height", "46");
-    ui::Label* toggleName = MakeLabel("在屏幕上显示圆形亮度遮罩",
+    auto toggleNameOwner = MakeLabel("在屏幕上显示圆形亮度遮罩",
                                       "system_14", m_pal.text.c_str());
+    ui::Label* toggleName = toggleNameOwner.get();
     toggleName->SetAttribute("width", "stretch");
-    toggleRow->AddItem(toggleName);
-    ui::Button* toggle = MakeAction(
+    toggleRow->AddOwnedItem(std::move(toggleNameOwner));
+    auto toggleOwner = MakeAction(
         settings.spotFixEnabled ? "关闭屏幕上的圆形遮罩"
                                 : "开启屏幕上的圆形遮罩");
+    ui::Button* toggle = toggleOwner.get();
     toggle->AttachClick([this, toggle](const ui::EventArgs&) {
         const bool enabled = pollux::Load().spotFixEnabled;
         pollux::SaveKey(pollux::kKeySpotFixEnabled, enabled ? "0" : "1");
@@ -302,17 +311,19 @@ void SpotFixForm::BuildUi()
                                           : "关闭屏幕上的圆形遮罩"));
         return true;
     });
-    toggleRow->AddItem(toggle);
-    card->AddItem(toggleRow);
+    toggleRow->AddOwnedItem(std::move(toggleOwner));
+    card->AddOwnedItem(std::move(toggleRowOwner));
     AddDivider(card);
 
-    ui::HBox* body = new ui::HBox(this);
+    auto bodyOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* body = bodyOwner.get();
     body->SetAttribute("width", "stretch");
     body->SetAttribute("height", "212");
     body->SetAttribute("margin", "0,6,0,4");
-    card->AddItem(body);
+    card->AddOwnedItem(std::move(bodyOwner));
 
-    ui::Control* preview = new ui::Control(this);
+    auto previewOwner = std::make_unique<ui::Control>(this);
+    ui::Control* preview = previewOwner.get();
     preview->SetAttribute("width", "300");
     preview->SetAttribute("height", "200");
     preview->SetAttribute("margin", "0,0,14,0");
@@ -320,15 +331,17 @@ void SpotFixForm::BuildUi()
     preview->SetAttribute("border_size", "1");
     preview->SetAttribute("border_round", "8,8");
     preview->SetAttribute("cursor_type", "hand");
-    body->AddItem(preview);
+    body->AddOwnedItem(std::move(previewOwner));
 
-    ui::VBox* controls = new ui::VBox(this);
+    auto controlsOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* controls = controlsOwner.get();
     controls->SetAttribute("width", "stretch");
     controls->SetAttribute("height", "auto");
-    body->AddItem(controls);
+    body->AddOwnedItem(std::move(controlsOwner));
 
     auto makeSlider = [this](int lo, int hi, int value) {
-        SpotFixSlider* slider = new SpotFixSlider(this);
+        auto sliderOwner = std::make_unique<SpotFixSlider>(this);
+        SpotFixSlider* slider = sliderOwner.get();
         slider->SetClass("slider_horizontal_green");
         slider->SetBkImage(U8String());
         slider->SetAttribute("width", "stretch");
@@ -343,12 +356,13 @@ void SpotFixForm::BuildUi()
         slider->SetMaxValue(hi);
         slider->SetValue(value);
         slider->SetOnSelect([this, slider]() { SelectSlider(slider); });
-        return slider;
+        return sliderOwner;
     };
 
     auto makeNudgeButton = [this](const char* text, ui::Slider* slider,
                                   int delta) {
-        ui::Button* button = new ui::Button(this);
+        auto buttonOwner = std::make_unique<ui::Button>(this);
+        ui::Button* button = buttonOwner.get();
         button->SetText(U8String(text));
         button->SetAttribute("font", "system_bold_14");
         button->SetAttribute("text_align", "hcenter,vcenter");
@@ -382,22 +396,26 @@ void SpotFixForm::BuildUi()
         };
         button->AttachButtonDown(step);
         button->AttachEvent(ui::kEventMouseDoubleClick, step, 0);
-        return button;
+        return buttonOwner;
     };
 
     auto addSliderRow = [&](const char* label, int lo, int hi, int value,
                             const char* unit, ui::Slider** outSlider,
                             ui::Label** outValue) {
-        ui::HBox* row = new ui::HBox(this);
+        auto rowOwner = std::make_unique<ui::HBox>(this);
+        ui::HBox* row = rowOwner.get();
         row->SetAttribute("width", "stretch");
         row->SetAttribute("height", "42");
-        ui::Label* name = MakeLabel(label, "system_13", m_pal.text.c_str());
+        auto nameOwner = MakeLabel(label, "system_13", m_pal.text.c_str());
+        ui::Label* name = nameOwner.get();
         name->SetAttribute("width", "76");
-        row->AddItem(name);
-        ui::Slider* slider = makeSlider(lo, hi, value);
-        row->AddItem(slider);
-        row->AddItem(makeNudgeButton("\xE2\x88\x92", slider, -1));
-        ui::Label* valueLabel = new ui::Label(this);
+        row->AddOwnedItem(std::move(nameOwner));
+        auto sliderOwner = makeSlider(lo, hi, value);
+        ui::Slider* slider = sliderOwner.get();
+        row->AddOwnedItem(std::move(sliderOwner));
+        row->AddOwnedItem(makeNudgeButton("\xE2\x88\x92", slider, -1));
+        auto valueLabelOwner = std::make_unique<ui::Label>(this);
+        ui::Label* valueLabel = valueLabelOwner.get();
         valueLabel->SetAttribute("font", "system_12");
         valueLabel->SetStateTextColor(ui::kControlStateNormal, m_pal.hint);
         valueLabel->SetAttribute("text_align", "right,vcenter");
@@ -406,9 +424,9 @@ void SpotFixForm::BuildUi()
         valueLabel->SetMouseEnabled(false);
         valueLabel->SetText(
             U8String((std::to_string(value) + unit).c_str()));
-        row->AddItem(valueLabel);
-        row->AddItem(makeNudgeButton("+", slider, 1));
-        controls->AddItem(row);
+        row->AddOwnedItem(std::move(valueLabelOwner));
+        row->AddOwnedItem(makeNudgeButton("+", slider, 1));
+        controls->AddOwnedItem(std::move(rowOwner));
         *outSlider = slider;
         *outValue = valueLabel;
     };

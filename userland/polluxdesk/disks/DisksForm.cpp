@@ -331,14 +331,15 @@ ui::Label* DisksForm::MakeLabel(ui::Box* parent, const U8String& text,
                                 const U8String& align, const U8String& width,
                                 const U8String& height, const U8String& margin)
 {
-    ui::Label* label = new ui::Label(this);
+    auto labelOwner = std::make_unique<ui::Label>(this);
+    ui::Label* label = labelOwner.get();
     label->SetText(text);
     label->SetAttribute("font", font);
     label->SetStateTextColor(ui::kControlStateNormal, colour);
     label->SetStateTextColor(ui::kControlStateDisabled, colour);
     label->SetAttribute("text_align", align);
     label->SetMouseEnabled(false);
-    // The size attributes have to be in place before AddItem(): dui arranges a
+    // The size attributes have to be in place before AddOwnedItem(): dui arranges a
     // box when a child is added, and setting a width afterwards does not run
     // that arrangement again.
     if (!width.empty()) {
@@ -350,16 +351,15 @@ ui::Label* DisksForm::MakeLabel(ui::Box* parent, const U8String& text,
     if (!margin.empty()) {
         label->SetAttribute("margin", margin);
     }
-    if (parent != nullptr) {
-        parent->AddItem(label);
-    }
+    parent->AddOwnedItem(std::move(labelOwner));
     return label;
 }
 
-ui::Button* DisksForm::MakeToolButton(const U8String& text,
-                                      const U8String& tip)
+std::unique_ptr<ui::Button> DisksForm::MakeToolButton(const U8String& text,
+                                                      const U8String& tip)
 {
-    ui::Button* button = new ui::Button(this);
+    auto buttonOwner = std::make_unique<ui::Button>(this);
+    ui::Button* button = buttonOwner.get();
     button->SetText(text);
     button->SetAttribute("font", "system_14");
     button->SetAttribute("width", "72");
@@ -383,12 +383,13 @@ ui::Button* DisksForm::MakeToolButton(const U8String& text,
     button->SetStateTextColor(ui::kControlStateDisabled, m_pal.textHint);
     SetRadius(button, 7, true);
     button->SetToolTipText(tip);
-    return button;
+    return buttonOwner;
 }
 
-ui::Button* DisksForm::MakeActionButton(const U8String& text, bool primary)
+std::unique_ptr<ui::Button> DisksForm::MakeActionButton(const U8String& text, bool primary)
 {
-    ui::Button* button = new ui::Button(this);
+    auto buttonOwner = std::make_unique<ui::Button>(this);
+    ui::Button* button = buttonOwner.get();
     button->SetText(text);
     button->SetAttribute("font", "system_14");
     button->SetAttribute("width", "76");
@@ -414,28 +415,30 @@ ui::Button* DisksForm::MakeActionButton(const U8String& text, bool primary)
         button->SetStateTextColor(ui::kControlStateDisabled, m_pal.textHint);
     }
     SetRadius(button, 7, true);
-    return button;
+    return buttonOwner;
 }
 
 /** The disk icon: the same artwork the Dock and the Launchpad show for this
  *  app (`public/filesystem/drive-harddisk.svg`, with the offset correction in
  *  common/PolluxAppIcons.h).  The window used to paint its own flat drive out
  *  of boxes, so the icon inside the app did not look like the app's icon. */
-ui::Control* DisksForm::MakeDriveIcon(int size)
+std::unique_ptr<ui::Control> DisksForm::MakeDriveIcon(int size)
 {
-    ui::Control* pIcon = new ui::Control(this);
+    auto pIconOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pIcon = pIconOwner.get();
     pIcon->SetAttribute("width", Num(size));
     pIcon->SetAttribute("height", Num(size));
     pIcon->SetAttribute("valign", "center");
     pIcon->SetMouseEnabled(false);
     pIcon->SetBkImage(U8String(pollux::TileIconImage(
         "public/filesystem/drive-harddisk.svg", size, size).c_str()));
-    return pIcon;
+    return pIconOwner;
 }
 
-ui::VBox* DisksForm::MakeFolderGlyph(int size)
+std::unique_ptr<ui::VBox> DisksForm::MakeFolderGlyph(int size)
 {
-    ui::VBox* glyph = new ui::VBox(this);
+    auto glyphOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* glyph = glyphOwner.get();
     glyph->SetAttribute("width", Num(size * 13 / 10));
     glyph->SetAttribute("height", Num(size * 4 / 5));
     glyph->SetBkColor(m_pal.accent);
@@ -444,7 +447,8 @@ ui::VBox* DisksForm::MakeFolderGlyph(int size)
     SetRadius(glyph, (std::max)(2, size / 6), false);
     glyph->SetMouseEnabled(false);
 
-    ui::Control* tab = new ui::Control(this);
+    auto tabOwner = std::make_unique<ui::Control>(this);
+    ui::Control* tab = tabOwner.get();
     tab->SetAttribute("width", Num(size * 3 / 5));
     tab->SetAttribute("height", Num((std::max)(2, size / 5)));
     tab->SetAttribute("margin", "-1,-2,0,0");
@@ -452,13 +456,14 @@ ui::VBox* DisksForm::MakeFolderGlyph(int size)
     tab->SetBkColor("#66FFFFFF");
     SetRadius(tab, (std::max)(1, size / 12), false);
     tab->SetMouseEnabled(false);
-    glyph->AddItem(tab);
-    return glyph;
+    glyph->AddOwnedItem(std::move(tabOwner));
+    return glyphOwner;
 }
 
-ui::VBox* DisksForm::MakeFileGlyph(int size)
+std::unique_ptr<ui::VBox> DisksForm::MakeFileGlyph(int size)
 {
-    ui::VBox* glyph = new ui::VBox(this);
+    auto glyphOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* glyph = glyphOwner.get();
     glyph->SetAttribute("width", Num(size * 9 / 10));
     glyph->SetAttribute("height", Num(size));
     glyph->SetBkColor(m_pal.cardBg);
@@ -469,21 +474,23 @@ ui::VBox* DisksForm::MakeFileGlyph(int size)
     glyph->SetMouseEnabled(false);
     for (int i = 0; i < 3; ++i) {
         if (i > 0) {
-            ui::Control* gap = new ui::Control(this);
+            auto gapOwner = std::make_unique<ui::Control>(this);
+            ui::Control* gap = gapOwner.get();
             gap->SetAttribute("height", "2");
             gap->SetMouseEnabled(false);
-            glyph->AddItem(gap);
+            glyph->AddOwnedItem(std::move(gapOwner));
         }
-        ui::Control* line = new ui::Control(this);
+        auto lineOwner = std::make_unique<ui::Control>(this);
+        ui::Control* line = lineOwner.get();
         line->SetAttribute("height", "1");
         line->SetAttribute("width", "stretch");
         line->SetAttribute("margin", "2,0,2,0");
         line->SetAttribute("halign", "center");
         line->SetBkColor(m_pal.textHint);
         line->SetMouseEnabled(false);
-        glyph->AddItem(line);
+        glyph->AddOwnedItem(std::move(lineOwner));
     }
-    return glyph;
+    return glyphOwner;
 }
 
 // ---------------------------------------------------------------------------
@@ -528,12 +535,13 @@ void DisksForm::BuildUi()
 
     BuildHeader(pRoot);
 
-    ui::Control* pHairline = new ui::Control(this);
+    auto pHairlineOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pHairline = pHairlineOwner.get();
     pHairline->SetAttribute("height", "1");
     pHairline->SetAttribute("width", "stretch");
     pHairline->SetBkColor(m_pal.hairline);
     pHairline->SetMouseEnabled(false);
-    pRoot->AddItem(pHairline);
+    pRoot->AddOwnedItem(std::move(pHairlineOwner));
 
     BuildBody(pRoot);
     BuildStatusBar(pRoot);
@@ -543,7 +551,8 @@ void DisksForm::BuildUi()
 
 void DisksForm::BuildHeader(ui::VBox* pRoot)
 {
-    ui::HBox* pHeader = new ui::HBox(this);
+    auto pHeaderOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pHeader = pHeaderOwner.get();
     pHeader->SetAttribute("height", "56");
     pHeader->SetAttribute("width", "stretch");
     pHeader->SetAttribute("padding", "16,0,16,0");
@@ -553,61 +562,68 @@ void DisksForm::BuildHeader(ui::VBox* pRoot)
     m_pTitle = MakeLabel(pHeader, "磁盘管理器", "system_bold_20",
                          m_pal.textStrong, "left,vcenter", "auto", "stretch");
 
-    ui::Control* pSpacer = new ui::Control(this);
+    auto pSpacerOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pSpacer = pSpacerOwner.get();
     pSpacer->SetAttribute("width", "stretch");
     pSpacer->SetMouseEnabled(false);
-    pHeader->AddItem(pSpacer);
+    pHeader->AddOwnedItem(std::move(pSpacerOwner));
 
-    m_pRefreshButton = MakeToolButton("刷新", "重新扫描磁盘与分区");
+    auto m_pRefreshButtonOwner = MakeToolButton("刷新", "重新扫描磁盘与分区");
+    m_pRefreshButton = m_pRefreshButtonOwner.get();
     m_pRefreshButton->AttachClick([this](const ui::EventArgs&) {
         RefreshData(true);
         RefreshUi();
         SetMessage("已重新扫描磁盘。", false);
         return true;
     });
-    pHeader->AddItem(m_pRefreshButton);
+    pHeader->AddOwnedItem(std::move(m_pRefreshButtonOwner));
 
-    pRoot->AddItem(pHeader);
+    pRoot->AddOwnedItem(std::move(pHeaderOwner));
 }
 
 void DisksForm::BuildBody(ui::VBox* pRoot)
 {
-    ui::HBox* pBody = new ui::HBox(this);
+    auto pBodyOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pBody = pBodyOwner.get();
     pBody->SetAttribute("width", "stretch");
     pBody->SetAttribute("height", "stretch");
     BuildSidebar(pBody);
 
-    ui::Control* pHairline = new ui::Control(this);
+    auto pHairlineOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pHairline = pHairlineOwner.get();
     pHairline->SetAttribute("width", "1");
     pHairline->SetAttribute("height", "stretch");
     pHairline->SetBkColor(m_pal.hairline);
     pHairline->SetMouseEnabled(false);
-    pBody->AddItem(pHairline);
+    pBody->AddOwnedItem(std::move(pHairlineOwner));
 
     BuildContent(pBody);
-    pRoot->AddItem(pBody);
+    pRoot->AddOwnedItem(std::move(pBodyOwner));
 }
 
 void DisksForm::BuildSidebar(ui::HBox* pParent)
 {
-    m_pSidebar = new ui::VBox(this);
+    auto m_pSidebarOwner = std::make_unique<ui::VBox>(this);
+    m_pSidebar = m_pSidebarOwner.get();
     m_pSidebar->SetAttribute("width", Num(kSidebarWidth));
     m_pSidebar->SetAttribute("height", "stretch");
     m_pSidebar->SetAttribute("padding", "10,8,10,8");
     m_pSidebar->SetBkColor(m_pal.sidebarBg);
 
-    m_pSidebarScroll = new ui::VScrollBox(this);
+    auto m_pSidebarScrollOwner = std::make_unique<ui::VScrollBox>(this);
+    m_pSidebarScroll = m_pSidebarScrollOwner.get();
     m_pSidebarScroll->SetAttribute("width", "stretch");
     m_pSidebarScroll->SetAttribute("height", "stretch");
     PrepareScrollBox(m_pSidebarScroll);
-    m_pSidebar->AddItem(m_pSidebarScroll);
+    m_pSidebar->AddOwnedItem(std::move(m_pSidebarScrollOwner));
 
-    pParent->AddItem(m_pSidebar);
+    pParent->AddOwnedItem(std::move(m_pSidebarOwner));
 }
 
 void DisksForm::BuildContent(ui::HBox* pParent)
 {
-    m_pContent = new ui::VBox(this);
+    auto m_pContentOwner = std::make_unique<ui::VBox>(this);
+    m_pContent = m_pContentOwner.get();
     m_pContent->SetAttribute("width", "stretch");
     m_pContent->SetAttribute("height", "stretch");
     m_pContent->SetAttribute("padding", "16,12,16,10");
@@ -616,18 +632,20 @@ void DisksForm::BuildContent(ui::HBox* pParent)
     // One host, swapped between the disk inventory and the file-space walk.
     // Switching happens from the header's tabs, so emptying this box cannot
     // delete the control that is handling the click.
-    m_pViewHost = new ui::VBox(this);
+    auto m_pViewHostOwner = std::make_unique<ui::VBox>(this);
+    m_pViewHost = m_pViewHostOwner.get();
     m_pViewHost->SetAttribute("width", "stretch");
     m_pViewHost->SetAttribute("height", "stretch");
-    m_pContent->AddItem(m_pViewHost);
+    m_pContent->AddOwnedItem(std::move(m_pViewHostOwner));
     BuildActiveView();
 
-    pParent->AddItem(m_pContent);
+    pParent->AddOwnedItem(std::move(m_pContentOwner));
 }
 
 void DisksForm::BuildDiskCard(ui::VBox* pParent)
 {
-    m_pDiskCard = new ui::VBox(this);
+    auto m_pDiskCardOwner = std::make_unique<ui::VBox>(this);
+    m_pDiskCard = m_pDiskCardOwner.get();
     m_pDiskCard->SetAttribute("width", "stretch");
     m_pDiskCard->SetAttribute("height", "auto");
     m_pDiskCard->SetAttribute("margin", "0,0,0,12");
@@ -637,25 +655,28 @@ void DisksForm::BuildDiskCard(ui::VBox* pParent)
     m_pDiskCard->SetAttribute("border_size", "1");
     SetRadius(m_pDiskCard, 12, false);
 
-    ui::HBox* pTop = new ui::HBox(this);
+    auto pTopOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pTop = pTopOwner.get();
     pTop->SetAttribute("width", "stretch");
     pTop->SetAttribute("height", "52");
     pTop->SetAttribute("child_align", "vcenter");
-    m_pDiskCard->AddItem(pTop);
+    m_pDiskCard->AddOwnedItem(std::move(pTopOwner));
 
-    m_pDiskIconCell = new ui::HBox(this);
+    auto m_pDiskIconCellOwner = std::make_unique<ui::HBox>(this);
+    m_pDiskIconCell = m_pDiskIconCellOwner.get();
     m_pDiskIconCell->SetAttribute("width", "60");
     m_pDiskIconCell->SetAttribute("height", "52");
     m_pDiskIconCell->SetAttribute("child_align", "hcenter");
     m_pDiskIconCell->SetMouseEnabled(false);
-    m_pDiskIconCell->AddItem(MakeDriveIcon(40));
-    pTop->AddItem(m_pDiskIconCell);
+    m_pDiskIconCell->AddOwnedItem(MakeDriveIcon(40));
+    pTop->AddOwnedItem(std::move(m_pDiskIconCellOwner));
 
-    ui::VBox* pInfo = new ui::VBox(this);
+    auto pInfoOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pInfo = pInfoOwner.get();
     pInfo->SetAttribute("width", "stretch");
     pInfo->SetAttribute("height", "52");
     pInfo->SetAttribute("padding", "4,0,0,0");
-    pTop->AddItem(pInfo);
+    pTop->AddOwnedItem(std::move(pInfoOwner));
 
     m_pDiskTitle = MakeLabel(pInfo, "未选择磁盘", "system_bold_18",
                              m_pal.textStrong, "left,vcenter",
@@ -668,25 +689,27 @@ void DisksForm::BuildDiskCard(ui::VBox* pParent)
                               "hcenter,vcenter", "64", "24");
     m_pSchemePill->SetBkColor(m_pal.track);
     SetRadius(m_pSchemePill, 6, false);
-    pTop->AddItem(m_pSchemePill);
 
-    m_pMap = new diskui::PartitionMap(this);
+    auto m_pMapOwner = std::make_unique<diskui::PartitionMap>(this);
+    m_pMap = m_pMapOwner.get();
     m_pMap->SetAttribute("width", "stretch");
     m_pMap->SetAttribute("height", "28");
     m_pMap->SetAttribute("margin", "0,8,0,0");
     m_pMap->SetTrackColour(m_pal.track);
-    m_pDiskCard->AddItem(m_pMap);
+    m_pDiskCard->AddOwnedItem(std::move(m_pMapOwner));
 
-    ui::HBox* pLegend = new ui::HBox(this);
+    auto pLegendOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pLegend = pLegendOwner.get();
     pLegend->SetAttribute("width", "stretch");
     pLegend->SetAttribute("height", "22");
     pLegend->SetAttribute("margin", "0,6,0,0");
     pLegend->SetAttribute("child_align", "vcenter");
-    m_pDiskCard->AddItem(pLegend);
+    m_pDiskCard->AddOwnedItem(std::move(pLegendOwner));
 
     auto addLegend = [this, pLegend](const U8String& colour, const char* text,
                                      bool outlined) {
-        ui::Control* pDot = new ui::Control(this);
+        auto pDotOwner = std::make_unique<ui::Control>(this);
+        ui::Control* pDot = pDotOwner.get();
         pDot->SetAttribute("width", "8");
         pDot->SetAttribute("height", "8");
         pDot->SetAttribute("margin", "0,0,6,0");
@@ -698,34 +721,37 @@ void DisksForm::BuildDiskCard(ui::VBox* pParent)
         }
         SetRadius(pDot, 4, false);
         pDot->SetMouseEnabled(false);
-        pLegend->AddItem(pDot);
+        pLegend->AddOwnedItem(std::move(pDotOwner));
 
         MakeLabel(pLegend, text, "system_12", m_pal.textHint,
                   "left,vcenter", "auto", "stretch");
 
-        ui::Control* pGap = new ui::Control(this);
+        auto pGapOwner = std::make_unique<ui::Control>(this);
+        ui::Control* pGap = pGapOwner.get();
         pGap->SetAttribute("width", "14");
         pGap->SetMouseEnabled(false);
-        pLegend->AddItem(pGap);
+        pLegend->AddOwnedItem(std::move(pGapOwner));
     };
     addLegend(m_pal.accent, "已装载", false);
     addLegend(m_pal.mapInactive, "未装载", false);
     addLegend(m_pal.mapFree, "未分区空间", true);
 
-    ui::Control* pSpacer = new ui::Control(this);
+    auto pSpacerOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pSpacer = pSpacerOwner.get();
     pSpacer->SetAttribute("width", "stretch");
     pSpacer->SetMouseEnabled(false);
-    pLegend->AddItem(pSpacer);
+    pLegend->AddOwnedItem(std::move(pSpacerOwner));
 
     m_pMapTotalLabel = MakeLabel(pLegend, "", "system_12", m_pal.textHint,
                                  "right,vcenter", "auto", "stretch");
 
-    pParent->AddItem(m_pDiskCard);
+    pParent->AddOwnedItem(std::move(m_pDiskCardOwner));
 }
 
 void DisksForm::BuildTableCard(ui::VBox* pParent)
 {
-    m_pTableCard = new ui::VBox(this);
+    auto m_pTableCardOwner = std::make_unique<ui::VBox>(this);
+    m_pTableCard = m_pTableCardOwner.get();
     m_pTableCard->SetAttribute("width", "stretch");
     m_pTableCard->SetAttribute("height", "stretch");
     m_pTableCard->SetBkColor(m_pal.cardBg);
@@ -733,13 +759,14 @@ void DisksForm::BuildTableCard(ui::VBox* pParent)
     m_pTableCard->SetAttribute("border_size", "1");
     SetRadius(m_pTableCard, 12, false);
 
-    ui::HBox* pHeader = new ui::HBox(this);
+    auto pHeaderOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pHeader = pHeaderOwner.get();
     pHeader->SetAttribute("width", "stretch");
     pHeader->SetAttribute("height", Num(kHeaderHeight));
     pHeader->SetAttribute("padding", "12,0,12,0");
     pHeader->SetAttribute("child_align", "vcenter");
     pHeader->SetBkColor(m_pal.headerBg);
-    m_pTableCard->AddItem(pHeader);
+    m_pTableCard->AddOwnedItem(std::move(pHeaderOwner));
 
     auto addColumn = [this, pHeader](const char* text, int width,
                                      const char* align,
@@ -755,38 +782,43 @@ void DisksForm::BuildTableCard(ui::VBox* pParent)
     addColumn("状态", kStatusW, "left,vcenter");
     addColumn("使用", kUsageW, "left,vcenter");
 
-    ui::Control* pHairline = new ui::Control(this);
+    auto pHairlineOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pHairline = pHairlineOwner.get();
     pHairline->SetAttribute("height", "1");
     pHairline->SetAttribute("width", "stretch");
     pHairline->SetBkColor(m_pal.hairline);
     pHairline->SetMouseEnabled(false);
-    m_pTableCard->AddItem(pHairline);
+    m_pTableCard->AddOwnedItem(std::move(pHairlineOwner));
 
-    m_pTable = new ui::VScrollBox(this);
+    auto m_pTableOwner = std::make_unique<ui::VScrollBox>(this);
+    m_pTable = m_pTableOwner.get();
     m_pTable->SetAttribute("width", "stretch");
     m_pTable->SetAttribute("height", "stretch");
     PrepareScrollBox(m_pTable);
-    m_pTableCard->AddItem(m_pTable);
+    m_pTableCard->AddOwnedItem(std::move(m_pTableOwner));
 
-    ui::Control* pBottomLine = new ui::Control(this);
+    auto pBottomLineOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pBottomLine = pBottomLineOwner.get();
     pBottomLine->SetAttribute("height", "1");
     pBottomLine->SetAttribute("width", "stretch");
     pBottomLine->SetBkColor(m_pal.hairline);
     pBottomLine->SetMouseEnabled(false);
-    m_pTableCard->AddItem(pBottomLine);
+    m_pTableCard->AddOwnedItem(std::move(pBottomLineOwner));
 
-    ui::HBox* pActions = new ui::HBox(this);
+    auto pActionsOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pActions = pActionsOwner.get();
     pActions->SetAttribute("width", "stretch");
     pActions->SetAttribute("height", "58");
     pActions->SetAttribute("padding", "12,0,12,0");
     pActions->SetAttribute("child_align", "vcenter");
-    m_pTableCard->AddItem(pActions);
+    m_pTableCard->AddOwnedItem(std::move(pActionsOwner));
 
-    ui::VBox* pInfo = new ui::VBox(this);
+    auto pInfoOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pInfo = pInfoOwner.get();
     pInfo->SetAttribute("width", "stretch");
     pInfo->SetAttribute("height", "58");
     pInfo->SetAttribute("padding", "8,0,0,0");
-    pActions->AddItem(pInfo);
+    pActions->AddOwnedItem(std::move(pInfoOwner));
 
     m_pActionTitle = MakeLabel(pInfo, "未选择分区", "system_bold_14",
                                m_pal.textStrong, "left,vcenter",
@@ -796,28 +828,31 @@ void DisksForm::BuildTableCard(ui::VBox* pParent)
                                 "system_12", m_pal.textHint,
                                 "left,vcenter", "stretch", "18");
 
-    m_pMountButton = MakeActionButton("装载", true);
+    auto m_pMountButtonOwner = MakeActionButton("装载", true);
+    m_pMountButton = m_pMountButtonOwner.get();
     m_pMountButton->AttachClick([this](const ui::EventArgs&) {
         DoMount();
         return true;
     });
-    pActions->AddItem(m_pMountButton);
+    pActions->AddOwnedItem(std::move(m_pMountButtonOwner));
 
-    m_pUnmountButton = MakeActionButton("卸载", false);
+    auto m_pUnmountButtonOwner = MakeActionButton("卸载", false);
+    m_pUnmountButton = m_pUnmountButtonOwner.get();
     m_pUnmountButton->AttachClick([this](const ui::EventArgs&) {
         DoUnmount();
         return true;
     });
-    pActions->AddItem(m_pUnmountButton);
+    pActions->AddOwnedItem(std::move(m_pUnmountButtonOwner));
 
-    m_pOpenButton = MakeActionButton("打开", false);
+    auto m_pOpenButtonOwner = MakeActionButton("打开", false);
+    m_pOpenButton = m_pOpenButtonOwner.get();
     m_pOpenButton->AttachClick([this](const ui::EventArgs&) {
         OpenInFiles();
         return true;
     });
-    pActions->AddItem(m_pOpenButton);
+    pActions->AddOwnedItem(std::move(m_pOpenButtonOwner));
 
-    pParent->AddItem(m_pTableCard);
+    pParent->AddOwnedItem(std::move(m_pTableCardOwner));
 }
 
 void DisksForm::BuildActiveView()
@@ -851,20 +886,22 @@ void DisksForm::BuildActiveView()
 
 void DisksForm::BuildStatusBar(ui::VBox* pRoot)
 {
-    ui::Control* pHairline = new ui::Control(this);
+    auto pHairlineOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pHairline = pHairlineOwner.get();
     pHairline->SetAttribute("height", "1");
     pHairline->SetAttribute("width", "stretch");
     pHairline->SetBkColor(m_pal.hairline);
     pHairline->SetMouseEnabled(false);
-    pRoot->AddItem(pHairline);
+    pRoot->AddOwnedItem(std::move(pHairlineOwner));
 
-    ui::HBox* pStatus = new ui::HBox(this);
+    auto pStatusOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pStatus = pStatusOwner.get();
     pStatus->SetAttribute("width", "stretch");
     pStatus->SetAttribute("height", "30");
     pStatus->SetAttribute("padding", "12,0,12,0");
     pStatus->SetAttribute("child_align", "vcenter");
     pStatus->SetBkColor(m_pal.windowBg);
-    pRoot->AddItem(pStatus);
+    pRoot->AddOwnedItem(std::move(pStatusOwner));
 
     m_pStatusLabel = MakeLabel(pStatus, "", "system_12", m_pal.textBody,
                                "left,vcenter", "stretch", "stretch");
@@ -955,13 +992,14 @@ void DisksForm::RebuildSidebar()
     }
 
     for (const disks::Disk& disk : m_disks) {
-        ui::ButtonHBox* pRow = MakeDiskRow(
+        auto pRowOwner = MakeDiskRow(
             disk, disk.name == m_selectedDisk);
+        ui::ButtonHBox* pRow = pRowOwner.get();
         pRow->AttachClick([this, name = disk.name](const ui::EventArgs&) {
             SelectDisk(name);
             return true;
         });
-        m_pSidebarScroll->AddItem(pRow);
+        m_pSidebarScroll->AddOwnedItem(std::move(pRowOwner));
         DiskRowRef ref;
         ref.button = pRow;
         ref.name = disk.name;
@@ -994,16 +1032,17 @@ void DisksForm::RebuildSidebar()
             if (part.freeSpace || !part.mounted) {
                 continue;
             }
-            ui::ButtonHBox* pRow = MakeVolumeRow(
+            auto pRowOwner = MakeVolumeRow(
                 disk, part, disk.name == m_selectedDisk &&
                                part.name == m_selectedPart);
+            ui::ButtonHBox* pRow = pRowOwner.get();
             pRow->AttachClick([this, diskName = disk.name,
                                partName = part.name](const ui::EventArgs&) {
                 SelectDisk(diskName);
                 SelectPartition(partName);
                 return true;
             });
-            m_pSidebarScroll->AddItem(pRow);
+            m_pSidebarScroll->AddOwnedItem(std::move(pRowOwner));
             VolumeRowRef ref;
             ref.button = pRow;
             ref.disk = disk.name;
@@ -1015,9 +1054,10 @@ void DisksForm::RebuildSidebar()
     SyncScrollRange(m_pSidebarScroll);
 }
 
-ui::ButtonHBox* DisksForm::MakeDiskRow(const disks::Disk& disk, bool selected)
+std::unique_ptr<ui::ButtonHBox> DisksForm::MakeDiskRow(const disks::Disk& disk, bool selected)
 {
-    ui::ButtonHBox* pRow = new ui::ButtonHBox(this);
+    auto pRowOwner = std::make_unique<ui::ButtonHBox>(this);
+    ui::ButtonHBox* pRow = pRowOwner.get();
     pRow->SetAttribute("width", "stretch");
     pRow->SetAttribute("height", "46");
     pRow->SetAttribute("margin", "0,1,0,1");
@@ -1027,7 +1067,8 @@ ui::ButtonHBox* DisksForm::MakeDiskRow(const disks::Disk& disk, bool selected)
     SetRadius(pRow, 7, true);
     pRow->SetToolTipText(disk.model.empty() ? disk.name : disk.model);
 
-    ui::HBox* pIconCell = new ui::HBox(this);
+    auto pIconCellOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pIconCell = pIconCellOwner.get();
     pIconCell->SetAttribute("width", "32");
     pIconCell->SetAttribute("height", "stretch");
     pIconCell->SetAttribute("child_align", "hcenter");
@@ -1035,14 +1076,15 @@ ui::ButtonHBox* DisksForm::MakeDiskRow(const disks::Disk& disk, bool selected)
     // The icon's own valign, not the cell's child_align: dui centres a child
     // inside a stretch-height cell only when the child asks for it, and an
     // unasked icon ends up 17 px high with an invisible gap underneath.
-    pIconCell->AddItem(MakeDriveIcon(18));
-    pRow->AddItem(pIconCell);
+    pIconCell->AddOwnedItem(MakeDriveIcon(18));
+    pRow->AddOwnedItem(std::move(pIconCellOwner));
 
     MakeLabel(pRow, disk.name, "system_14", m_pal.textStrong,
               "left,vcenter", "stretch", "stretch");
 
     if (disk.MountedCount() > 0) {
-        ui::Control* pDot = new ui::Control(this);
+        auto pDotOwner = std::make_unique<ui::Control>(this);
+        ui::Control* pDot = pDotOwner.get();
         pDot->SetAttribute("width", "7");
         pDot->SetAttribute("height", "7");
         pDot->SetAttribute("margin", "0,0,6,0");
@@ -1050,19 +1092,20 @@ ui::ButtonHBox* DisksForm::MakeDiskRow(const disks::Disk& disk, bool selected)
         pDot->SetBkColor(m_pal.accent);
         SetRadius(pDot, 4, false);
         pDot->SetMouseEnabled(false);
-        pRow->AddItem(pDot);
+        pRow->AddOwnedItem(std::move(pDotOwner));
     }
 
     MakeLabel(pRow, disks::SizeText(disk.size), "system_12",
               m_pal.textHint, "right,vcenter", "62", "stretch");
-    return pRow;
+    return pRowOwner;
 }
 
-ui::ButtonHBox* DisksForm::MakeVolumeRow(const disks::Disk& disk,
-                                         const disks::Partition& part,
-                                         bool selected)
+std::unique_ptr<ui::ButtonHBox> DisksForm::MakeVolumeRow(const disks::Disk& disk,
+                                                              const disks::Partition& part,
+                                                              bool selected)
 {
-    ui::ButtonHBox* pRow = new ui::ButtonHBox(this);
+    auto pRowOwner = std::make_unique<ui::ButtonHBox>(this);
+    ui::ButtonHBox* pRow = pRowOwner.get();
     pRow->SetAttribute("width", "stretch");
     pRow->SetAttribute("height", "38");
     pRow->SetAttribute("padding", "12,0,8,0");
@@ -1070,7 +1113,8 @@ ui::ButtonHBox* DisksForm::MakeVolumeRow(const disks::Disk& disk,
     SetAllStateColors(pRow, selected ? m_pal.selectionStrong : kTransparent);
     SetRadius(pRow, 7, true);
 
-    ui::Control* pDot = new ui::Control(this);
+    auto pDotOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pDot = pDotOwner.get();
     pDot->SetAttribute("width", "7");
     pDot->SetAttribute("height", "7");
     pDot->SetAttribute("margin", "0,0,8,0");
@@ -1078,7 +1122,7 @@ ui::ButtonHBox* DisksForm::MakeVolumeRow(const disks::Disk& disk,
     pDot->SetBkColor(m_pal.accent);
     SetRadius(pDot, 4, false);
     pDot->SetMouseEnabled(false);
-    pRow->AddItem(pDot);
+    pRow->AddOwnedItem(std::move(pDotOwner));
 
     MakeLabel(pRow, U8String(part.mountPoint.c_str()), "system_12",
               m_pal.textBody, "left,vcenter", "stretch", "stretch");
@@ -1092,7 +1136,7 @@ ui::ButtonHBox* DisksForm::MakeVolumeRow(const disks::Disk& disk,
                          disks::SizeText(part.used) + " · 可用 " +
                          disks::SizeText(part.avail) + "（" +
                          PercentText(part.UsedFraction()) + "）");
-    return pRow;
+    return pRowOwner;
 }
 
 void DisksForm::ReloadTable()
@@ -1104,13 +1148,14 @@ void DisksForm::ReloadTable()
     m_partRows.clear();
 
     auto addMessage = [this](const U8String& text) {
-        ui::HBox* pLine = new ui::HBox(this);
+        auto pLineOwner = std::make_unique<ui::HBox>(this);
+        ui::HBox* pLine = pLineOwner.get();
         pLine->SetAttribute("width", "stretch");
         pLine->SetAttribute("height", "48");
         pLine->SetAttribute("padding", "14,0,14,0");
         MakeLabel(pLine, text, "system_12", m_pal.textHint,
                   "left,vcenter", "stretch", "stretch");
-        m_pTable->AddItem(pLine);
+        m_pTable->AddOwnedItem(std::move(pLineOwner));
     };
 
     if (m_disks.empty()) {
@@ -1133,7 +1178,8 @@ void DisksForm::ReloadTable()
         ++rows;
         const bool selected = part.name == m_selectedPart;
 
-        ui::ButtonHBox* pRow = new ui::ButtonHBox(this);
+        auto pRowOwner = std::make_unique<ui::ButtonHBox>(this);
+        ui::ButtonHBox* pRow = pRowOwner.get();
         pRow->SetAttribute("width", "stretch");
         pRow->SetAttribute("height", Num(kRowHeight));
         pRow->SetAttribute("padding", "12,0,12,0");
@@ -1146,12 +1192,13 @@ void DisksForm::ReloadTable()
         // talk about.  Both fit on a 46px row without stealing each other's
         // width, which a single line could not do for a label like
         // "Basic data partition".
-        ui::VBox* pNameCell = new ui::VBox(this);
+        auto pNameCellOwner = std::make_unique<ui::VBox>(this);
+        ui::VBox* pNameCell = pNameCellOwner.get();
         pNameCell->SetAttribute("width", "stretch");
         pNameCell->SetAttribute("height", "stretch");
         pNameCell->SetAttribute("padding", "0,5,0,0");
         pNameCell->SetMouseEnabled(false);
-        pRow->AddItem(pNameCell);
+        pRow->AddOwnedItem(std::move(pNameCellOwner));
 
         MakeLabel(pNameCell,
                   part.label.empty() ? part.name : U8String(part.label.c_str()),
@@ -1186,15 +1233,17 @@ void DisksForm::ReloadTable()
             Num(kStatusW), "stretch");
         pStatus->SetToolTipText(disks::StatusText(part));
 
-        ui::HBox* pUsage = new ui::HBox(this);
+        auto pUsageOwner = std::make_unique<ui::HBox>(this);
+        ui::HBox* pUsage = pUsageOwner.get();
         pUsage->SetAttribute("width", Num(kUsageW));
         pUsage->SetAttribute("height", "stretch");
         pUsage->SetAttribute("child_align", "vcenter");
         pUsage->SetMouseEnabled(false);
-        pRow->AddItem(pUsage);
+        pRow->AddOwnedItem(std::move(pUsageOwner));
 
         const double fraction = part.UsedFraction();
-        diskui::UsageBar* pBar = new diskui::UsageBar(this);
+        auto pBarOwner = std::make_unique<diskui::UsageBar>(this);
+        diskui::UsageBar* pBar = pBarOwner.get();
         pBar->SetAttribute("width", Num(kBarW));
         pBar->SetAttribute("height", "8");
         pBar->SetAttribute("margin", "8,0,0,0");
@@ -1202,7 +1251,7 @@ void DisksForm::ReloadTable()
         pBar->SetColours(m_pal.track,
                          fraction >= 0.90 ? m_pal.danger : m_pal.accent);
         pBar->SetFraction(static_cast<float>(fraction));
-        pUsage->AddItem(pBar);
+        pUsage->AddOwnedItem(std::move(pBarOwner));
 
         ui::Label* pPercent =
             MakeLabel(pUsage, mounted ? PercentText(fraction) : U8String("—"),
@@ -1237,7 +1286,7 @@ void DisksForm::ReloadTable()
             return true;
         });
 
-        m_pTable->AddItem(pRow);
+        m_pTable->AddOwnedItem(std::move(pRowOwner));
         PartRowRef ref;
         ref.button = pRow;
         ref.name = part.name;

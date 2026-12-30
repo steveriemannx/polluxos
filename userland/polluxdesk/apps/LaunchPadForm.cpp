@@ -164,7 +164,8 @@ void LaunchPadForm::BuildUi()
     pRoot->SetBkColor("#00000000");
     pRoot->SetAttribute("padding", "0,0,0,0");
 
-    ui::VBox* pCard = new ui::VBox(this);
+    auto pCardOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pCard = pCardOwner.get();
     m_pCard = pCard;
     pCard->SetAttribute("width", "stretch");
     pCard->SetAttribute("height", "stretch");
@@ -175,26 +176,28 @@ void LaunchPadForm::BuildUi()
     pCard->SetAttribute("border_size", "1");
     pCard->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(18, 18), false);
     pCard->SetAttribute("border_round", "18,18");
-    pRoot->AddItem(pCard);
+    pRoot->AddOwnedItem(std::move(pCardOwner));
 
     // Panel caption: centered bold title like GNOME's app grid header.
-    ui::Label* pTitle = new ui::Label(this);
+    auto pTitleOwner = std::make_unique<ui::Label>(this);
+    ui::Label* pTitle = pTitleOwner.get();
     pTitle->SetText("应用");
     pTitle->SetAttribute("font", "system_bold_16");
     pTitle->SetAttribute("text_color", kTextDark);
     pTitle->SetAttribute("text_align", "hcenter,vcenter");
     pTitle->SetAttribute("height", "34");
     pTitle->SetMouseEnabled(false);
-    pCard->AddItem(pTitle);
+    pCard->AddOwnedItem(std::move(pTitleOwner));
 
     // Scrollable grid area below the caption: there are usually more apps
     // than fit in the short panel. No child_align here: rows fill the full
     // width so the scroll range is measured correctly.
-    m_pGrid = new ui::VScrollBox(this);
+    auto m_pGridOwner = std::make_unique<ui::VScrollBox>(this);
+    m_pGrid = m_pGridOwner.get();
     m_pGrid->SetAttribute("height", "stretch");
     m_pGrid->SetAttribute("vscrollbar", "true");
     m_pGrid->SetMouseEnabled("true");
-    pCard->AddItem(m_pGrid);
+    pCard->AddOwnedItem(std::move(m_pGridOwner));
 
     AttachBoxOwned(std::move(pRootOwner));
 }
@@ -233,11 +236,12 @@ void LaunchPadForm::RefreshAndShow()
             std::min(totalRows, static_cast<size_t>(m_firstRow + kMaxVisibleRows)));
 
         for (int row = first; row < last; ++row) {
-            ui::HBox* pRow = new ui::HBox(this);
+            auto pRowOwner = std::make_unique<ui::HBox>(this);
+            ui::HBox* pRow = pRowOwner.get();
             pRow->SetAttribute("height", "88");
             pRow->SetAttribute("width", "stretch");
             pRow->SetAttribute("child_align", "hcenter");
-            m_pGrid->AddItem(pRow);
+            m_pGrid->AddOwnedItem(std::move(pRowOwner));
 
             for (int col = 0; col < kColumns; ++col) {
                 const size_t i = static_cast<size_t>(row) * kColumns + col;
@@ -247,7 +251,8 @@ void LaunchPadForm::RefreshAndShow()
                 const DesktopApp& app = m_apps[i];
                 const int colorIndex = static_cast<int>(i) % kColorCount;
 
-                ui::Button* pIcon = new ui::Button(this);
+                auto pIconOwner = std::make_unique<ui::Button>(this);
+                ui::Button* pIcon = pIconOwner.get();
                 pIcon->SetText(FirstUtf8Char(app.name));
                 pIcon->SetAttribute("font", "system_bold_24");
                 pIcon->SetAttribute("text_color", "#FFFFFFFF");
@@ -277,7 +282,8 @@ void LaunchPadForm::RefreshAndShow()
                 pIcon->SetToolTipText(app.name);
 
                 // The tile is icon + caption; clicking either launches.
-                ui::Button* pName = new ui::Button(this);
+                auto pNameOwner = std::make_unique<ui::Button>(this);
+                ui::Button* pName = pNameOwner.get();
                 pName->SetText(app.name);
                 pName->SetAttribute("font", "system_12");
                 pName->SetAttribute("text_color", kTextBody);
@@ -306,17 +312,19 @@ void LaunchPadForm::RefreshAndShow()
                 pIcon->AttachClick(onLaunch);
                 pName->AttachClick(onLaunch);
 
-                ui::VBox* pTile = new ui::VBox(this);
+                auto pTileOwner = std::make_unique<ui::VBox>(this);
+                ui::VBox* pTile = pTileOwner.get();
                 pTile->SetAttribute("width", "112");
                 pTile->SetAttribute("child_align", "hcenter,vcenter");
-                ui::HBox* pIconCell = new ui::HBox(this);
+                auto pIconCellOwner = std::make_unique<ui::HBox>(this);
+                ui::HBox* pIconCell = pIconCellOwner.get();
                 pIconCell->SetAttribute("width", "stretch");
                 pIconCell->SetAttribute("height", "56");
                 pIconCell->SetAttribute("child_align", "hcenter,vcenter");
-                pIconCell->AddItem(pIcon);
-                pTile->AddItem(pIconCell);
-                pTile->AddItem(pName);
-                pRow->AddItem(pTile);
+                pIconCell->AddOwnedItem(std::move(pIconOwner));
+                pTile->AddOwnedItem(std::move(pIconCellOwner));
+                pTile->AddOwnedItem(std::move(pNameOwner));
+                pRow->AddOwnedItem(std::move(pTileOwner));
             }
         }
     }
@@ -351,7 +359,8 @@ void LaunchPadForm::RefreshAndShow()
             m_pCard->AddOwnedItem(std::move(navOwner));
 
             auto makeNavButton = [this](const U8String& text) {
-                ui::Button* pBtn = new ui::Button(this);
+                auto pBtnOwner = std::make_unique<ui::Button>(this);
+                ui::Button* pBtn = pBtnOwner.get();
                 pBtn->SetText(text);
                 pBtn->SetAttribute("font", "system_bold_14");
                 pBtn->SetAttribute("text_color", kTextBody);
@@ -364,10 +373,11 @@ void LaunchPadForm::RefreshAndShow()
                 pBtn->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(6, 6), false);
                 pBtn->SetStateColorRound(ui::kControlStateHot, ui::UiSize(6, 6), false);
                 pBtn->SetAttribute("cursor_type", "hand");
-                return pBtn;
+                return pBtnOwner;
             };
 
-            ui::Button* pPrev = makeNavButton("‹ 上一页");
+            auto pPrevOwner = makeNavButton("‹ 上一页");
+            ui::Button* pPrev = pPrevOwner.get();
             pPrev->AttachClick([this](const ui::EventArgs&) {
                 if (m_firstRow > 0) {
                     m_firstRow -= kMaxVisibleRows;
@@ -375,9 +385,10 @@ void LaunchPadForm::RefreshAndShow()
                 }
                 return true;
             });
-            m_pNav->AddItem(pPrev);
+            m_pNav->AddOwnedItem(std::move(pPrevOwner));
 
-            ui::Label* pIndicator = new ui::Label(this);
+            auto pIndicatorOwner = std::make_unique<ui::Label>(this);
+            ui::Label* pIndicator = pIndicatorOwner.get();
             pIndicator->SetText(kPageText);
             pIndicator->SetAttribute("font", "system_12");
             pIndicator->SetAttribute("text_color", kTextDark);
@@ -385,9 +396,10 @@ void LaunchPadForm::RefreshAndShow()
             pIndicator->SetAttribute("width", "80");
             pIndicator->SetAttribute("height", "28");
             pIndicator->SetMouseEnabled(false);
-            m_pNav->AddItem(pIndicator);
+            m_pNav->AddOwnedItem(std::move(pIndicatorOwner));
 
-            ui::Button* pNext = makeNavButton("下一页 ›");
+            auto pNextOwner = makeNavButton("下一页 ›");
+            ui::Button* pNext = pNextOwner.get();
             pNext->AttachClick([this](const ui::EventArgs&) {
                 if (static_cast<size_t>(m_firstRow + kMaxVisibleRows) < m_totalRows) {
                     m_firstRow += kMaxVisibleRows;
@@ -395,7 +407,7 @@ void LaunchPadForm::RefreshAndShow()
                 }
                 return true;
             });
-            m_pNav->AddItem(pNext);
+            m_pNav->AddOwnedItem(std::move(pNextOwner));
         }
     }
 

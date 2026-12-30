@@ -143,15 +143,15 @@ private:
                          const U8String& width = U8String(),
                          const U8String& height = U8String(),
                          const U8String& margin = U8String());
-    ui::Button* MakeToolButton(const U8String& text, const U8String& tip);
-    ui::Button* MakeActionButton(const U8String& text, bool primary);
-    ui::ButtonHBox* MakeDiskRow(const disks::Disk& disk, bool selected);
-    ui::ButtonHBox* MakeVolumeRow(const disks::Disk& disk,
-                                  const disks::Partition& part,
-                                  bool selected);
-    ui::Control* MakeDriveIcon(int size);
-    ui::VBox* MakeFolderGlyph(int size);
-    ui::VBox* MakeFileGlyph(int size);
+    std::unique_ptr<ui::Button> MakeToolButton(const U8String& text, const U8String& tip);
+    std::unique_ptr<ui::Button> MakeActionButton(const U8String& text, bool primary);
+    std::unique_ptr<ui::ButtonHBox> MakeDiskRow(const disks::Disk& disk, bool selected);
+    std::unique_ptr<ui::ButtonHBox> MakeVolumeRow(const disks::Disk& disk,
+                                             const disks::Partition& part,
+                                             bool selected);
+    std::unique_ptr<ui::Control> MakeDriveIcon(int size);
+    std::unique_ptr<ui::VBox> MakeFolderGlyph(int size);
+    std::unique_ptr<ui::VBox> MakeFileGlyph(int size);
 
     // ---- window state ----------------------------------------------------
     pollux::Settings m_settings;

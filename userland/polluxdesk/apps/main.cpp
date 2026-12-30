@@ -2,6 +2,7 @@
 #include "PolluxTheme.h"
 #include "PolluxPaths.h"
 #include "dui/Utils/AppEntry.h"
+#include <memory>
 
 class App : public ui::FrameworkThread
 {
@@ -15,12 +16,13 @@ private:
         PolluxEnsureBindirEnv();
         ui::GlobalManager::Instance().Startup(
             PolluxResParam());
-        LaunchPadForm* window = new LaunchPadForm();
+        auto window = std::make_unique<LaunchPadForm>();
         window->CreateWnd(nullptr,
             ui::WindowCreateParam("PolluxOS Launchpad", true));
         window->PostQuitMsgWhenClosed(true);
         window->SetLaunchHandler(nullptr);
         window->RefreshAndShow();
+        window.release();
     }
 
     void OnCleanup() override

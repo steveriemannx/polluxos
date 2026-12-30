@@ -438,14 +438,15 @@ ui::Label* SpaceForm::MakeLabel(ui::Box* parent, const U8String& text,
                                 const U8String& align, const U8String& width,
                                 const U8String& height, const U8String& margin)
 {
-    ui::Label* label = new ui::Label(this);
+    auto labelOwner = std::make_unique<ui::Label>(this);
+    ui::Label* label = labelOwner.get();
     label->SetText(text);
     label->SetAttribute("font", font);
     label->SetStateTextColor(ui::kControlStateNormal, colour);
     label->SetStateTextColor(ui::kControlStateDisabled, colour);
     label->SetAttribute("text_align", align);
     label->SetMouseEnabled(false);
-    // The size attributes have to be in place before AddItem(): dui arranges a
+    // The size attributes have to be in place before AddOwnedItem(): dui arranges a
     // child when it is added, not when it is later resized.
     if (!width.empty()) {
         label->SetAttribute("width", width);
@@ -456,14 +457,15 @@ ui::Label* SpaceForm::MakeLabel(ui::Box* parent, const U8String& text,
     if (!margin.empty()) {
         label->SetAttribute("margin", margin);
     }
-    parent->AddItem(label);
+    parent->AddOwnedItem(std::move(labelOwner));
     return label;
 }
 
-ui::Button* SpaceForm::MakeToolButton(const U8String& text,
-                                      const U8String& tip)
+std::unique_ptr<ui::Button> SpaceForm::MakeToolButton(const U8String& text,
+                                                      const U8String& tip)
 {
-    ui::Button* button = new ui::Button(this);
+    auto buttonOwner = std::make_unique<ui::Button>(this);
+    ui::Button* button = buttonOwner.get();
     button->SetText(text);
     button->SetAttribute("font", "system_14");
     button->SetAttribute("width", "84");
@@ -482,7 +484,7 @@ ui::Button* SpaceForm::MakeToolButton(const U8String& text,
     button->SetStateTextColor(ui::kControlStateDisabled, m_pal.textHint);
     SetRadius(button, 7, true);
     button->SetToolTipText(tip);
-    return button;
+    return buttonOwner;
 }
 
 /** A fixed-width cell with the icon centred on the row's vertical centre.
@@ -492,30 +494,34 @@ ui::Button* SpaceForm::MakeToolButton(const U8String& text,
  *  child alignment only when the children were measured smaller than the
  *  container, which is not the case while a stretch-height cell is being laid
  *  out -- the icon then sits against the top edge with a silent gap below it. */
-ui::HBox* SpaceForm::MakeIconCell(bool isDir, int size, int rowHeight)
+std::unique_ptr<ui::HBox> SpaceForm::MakeIconCell(bool isDir, int size, int rowHeight)
 {
-    ui::HBox* pCell = new ui::HBox(this);
+    auto pCellOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pCell = pCellOwner.get();
     pCell->SetAttribute("width", "24");
     pCell->SetAttribute("height", Num(rowHeight));
     pCell->SetAttribute("child_align", "hcenter");
     pCell->SetMouseEnabled(false);
 
-    ui::VBox* pGlyph = isDir ? MakeFolderGlyph(size) : MakeFileGlyph(size);
+    auto pGlyphOwner = isDir ? MakeFolderGlyph(size) : MakeFileGlyph(size);
+    ui::VBox* pGlyph = pGlyphOwner.get();
     pGlyph->SetAttribute("valign", "center");
-    pCell->AddItem(pGlyph);
-    return pCell;
+    pCell->AddOwnedItem(std::move(pGlyphOwner));
+    return pCellOwner;
 }
 
-ui::VBox* SpaceForm::MakeFolderGlyph(int size)
+std::unique_ptr<ui::VBox> SpaceForm::MakeFolderGlyph(int size)
 {
-    ui::VBox* glyph = new ui::VBox(this);
+    auto glyphOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* glyph = glyphOwner.get();
     glyph->SetAttribute("width", Num(size * 13 / 10));
     glyph->SetAttribute("height", Num(size * 4 / 5));
     glyph->SetBkColor(m_pal.accent);
     SetRadius(glyph, (std::max)(2, size / 6), false);
     glyph->SetMouseEnabled(false);
 
-    ui::Control* tab = new ui::Control(this);
+    auto tabOwner = std::make_unique<ui::Control>(this);
+    ui::Control* tab = tabOwner.get();
     tab->SetAttribute("width", Num(size * 3 / 5));
     tab->SetAttribute("height", Num((std::max)(2, size / 5)));
     tab->SetAttribute("margin", "-1,-2,0,0");
@@ -523,13 +529,14 @@ ui::VBox* SpaceForm::MakeFolderGlyph(int size)
     tab->SetBkColor("#66FFFFFF");
     SetRadius(tab, (std::max)(1, size / 12), false);
     tab->SetMouseEnabled(false);
-    glyph->AddItem(tab);
-    return glyph;
+    glyph->AddOwnedItem(std::move(tabOwner));
+    return glyphOwner;
 }
 
-ui::VBox* SpaceForm::MakeFileGlyph(int size)
+std::unique_ptr<ui::VBox> SpaceForm::MakeFileGlyph(int size)
 {
-    ui::VBox* glyph = new ui::VBox(this);
+    auto glyphOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* glyph = glyphOwner.get();
     glyph->SetAttribute("width", Num(size * 9 / 10));
     glyph->SetAttribute("height", Num(size));
     glyph->SetBkColor(m_pal.cardBg);
@@ -540,21 +547,23 @@ ui::VBox* SpaceForm::MakeFileGlyph(int size)
     glyph->SetMouseEnabled(false);
     for (int i = 0; i < 3; ++i) {
         if (i > 0) {
-            ui::Control* gap = new ui::Control(this);
+            auto gapOwner = std::make_unique<ui::Control>(this);
+            ui::Control* gap = gapOwner.get();
             gap->SetAttribute("height", "2");
             gap->SetMouseEnabled(false);
-            glyph->AddItem(gap);
+            glyph->AddOwnedItem(std::move(gapOwner));
         }
-        ui::Control* line = new ui::Control(this);
+        auto lineOwner = std::make_unique<ui::Control>(this);
+        ui::Control* line = lineOwner.get();
         line->SetAttribute("height", "1");
         line->SetAttribute("width", "stretch");
         line->SetAttribute("margin", "2,0,2,0");
         line->SetAttribute("halign", "center");
         line->SetBkColor(m_pal.textHint);
         line->SetMouseEnabled(false);
-        glyph->AddItem(line);
+        glyph->AddOwnedItem(std::move(lineOwner));
     }
-    return glyph;
+    return glyphOwner;
 }
 
 // ---------------------------------------------------------------------------
@@ -587,12 +596,13 @@ void SpaceForm::BuildUi()
 
     BuildHeader(pRoot);
 
-    ui::Control* pHairline = new ui::Control(this);
+    auto pHairlineOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pHairline = pHairlineOwner.get();
     pHairline->SetAttribute("height", "1");
     pHairline->SetAttribute("width", "stretch");
     pHairline->SetBkColor(m_pal.hairline);
     pHairline->SetMouseEnabled(false);
-    pRoot->AddItem(pHairline);
+    pRoot->AddOwnedItem(std::move(pHairlineOwner));
 
     BuildBody(pRoot);
     BuildStatusBar(pRoot);
@@ -602,7 +612,8 @@ void SpaceForm::BuildUi()
 
 void SpaceForm::BuildHeader(ui::VBox* pRoot)
 {
-    ui::HBox* pHeader = new ui::HBox(this);
+    auto pHeaderOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pHeader = pHeaderOwner.get();
     pHeader->SetAttribute("height", "56");
     pHeader->SetAttribute("width", "stretch");
     pHeader->SetAttribute("padding", "16,0,16,0");
@@ -616,55 +627,61 @@ void SpaceForm::BuildHeader(ui::VBox* pRoot)
               m_pal.textHint, "left,vcenter", "auto", "stretch",
               "12,0,0,0");
 
-    ui::Control* pSpacer = new ui::Control(this);
+    auto pSpacerOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pSpacer = pSpacerOwner.get();
     pSpacer->SetAttribute("width", "stretch");
     pSpacer->SetMouseEnabled(false);
-    pHeader->AddItem(pSpacer);
+    pHeader->AddOwnedItem(std::move(pSpacerOwner));
 
-    pRoot->AddItem(pHeader);
+    pRoot->AddOwnedItem(std::move(pHeaderOwner));
 }
 
 void SpaceForm::BuildBody(ui::VBox* pRoot)
 {
-    ui::HBox* pBody = new ui::HBox(this);
+    auto pBodyOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pBody = pBodyOwner.get();
     pBody->SetAttribute("width", "stretch");
     pBody->SetAttribute("height", "stretch");
     BuildSidebar(pBody);
 
-    ui::Control* pHairline = new ui::Control(this);
+    auto pHairlineOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pHairline = pHairlineOwner.get();
     pHairline->SetAttribute("width", "1");
     pHairline->SetAttribute("height", "stretch");
     pHairline->SetBkColor(m_pal.hairline);
     pHairline->SetMouseEnabled(false);
-    pBody->AddItem(pHairline);
+    pBody->AddOwnedItem(std::move(pHairlineOwner));
 
     BuildContent(pBody);
-    pRoot->AddItem(pBody);
+    pRoot->AddOwnedItem(std::move(pBodyOwner));
 }
 
 void SpaceForm::BuildSidebar(ui::HBox* pParent)
 {
-    ui::VBox* pSidebar = new ui::VBox(this);
+    auto pSidebarOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pSidebar = pSidebarOwner.get();
     pSidebar->SetAttribute("width", Num(kSidebarWidth));
     pSidebar->SetAttribute("height", "stretch");
     pSidebar->SetAttribute("padding", "10,8,10,8");
     pSidebar->SetBkColor(m_pal.sidebarBg);
     m_pSidebar = pSidebar;
 
-    m_pSidebarScroll = new ui::VScrollBox(this);
+    auto m_pSidebarScrollOwner = std::make_unique<ui::VScrollBox>(this);
+    m_pSidebarScroll = m_pSidebarScrollOwner.get();
     m_pSidebarScroll->SetAttribute("width", "stretch");
     m_pSidebarScroll->SetAttribute("height", "stretch");
     PrepareScrollBox(m_pSidebarScroll);
-    pSidebar->AddItem(m_pSidebarScroll);
+    pSidebar->AddOwnedItem(std::move(m_pSidebarScrollOwner));
 
-    pParent->AddItem(pSidebar);
+    pParent->AddOwnedItem(std::move(pSidebarOwner));
 
     ReloadSidebar();
 }
 
 void SpaceForm::BuildContent(ui::HBox* pParent)
 {
-    ui::VBox* pContent = new ui::VBox(this);
+    auto pContentOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pContent = pContentOwner.get();
     pContent->SetAttribute("width", "stretch");
     pContent->SetAttribute("height", "stretch");
     pContent->SetAttribute("padding", "16,12,16,10");
@@ -675,12 +692,13 @@ void SpaceForm::BuildContent(ui::HBox* pParent)
     BuildLiveCard(pContent);
     BuildColumnsCard(pContent);
 
-    pParent->AddItem(pContent);
+    pParent->AddOwnedItem(std::move(pContentOwner));
 }
 
 void SpaceForm::BuildPathCard(ui::VBox* pParent)
 {
-    ui::VBox* pPathCard = new ui::VBox(this);
+    auto pPathCardOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pPathCard = pPathCardOwner.get();
     pPathCard->SetAttribute("width", "stretch");
     pPathCard->SetAttribute("height", "auto");
     pPathCard->SetAttribute("margin", "0,0,0,12");
@@ -689,15 +707,17 @@ void SpaceForm::BuildPathCard(ui::VBox* pParent)
     pPathCard->SetBorderColor(m_pal.cardBorder);
     pPathCard->SetAttribute("border_size", "1");
     SetRadius(pPathCard, 12, false);
-    pParent->AddItem(pPathCard);
+    pParent->AddOwnedItem(std::move(pPathCardOwner));
 
-    ui::HBox* pRow = new ui::HBox(this);
+    auto pRowOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pRow = pRowOwner.get();
     pRow->SetAttribute("width", "stretch");
     pRow->SetAttribute("height", "30");
     pRow->SetAttribute("child_align", "vcenter");
-    pPathCard->AddItem(pRow);
+    pPathCard->AddOwnedItem(std::move(pRowOwner));
 
-    m_pUpButton = new ui::Button(this);
+    auto m_pUpButtonOwner = std::make_unique<ui::Button>(this);
+    m_pUpButton = m_pUpButtonOwner.get();
     m_pUpButton->SetText("↑");
     m_pUpButton->SetAttribute("font", "system_14");
     m_pUpButton->SetAttribute("width", "34");
@@ -720,20 +740,21 @@ void SpaceForm::BuildPathCard(ui::VBox* pParent)
         GoUp();
         return true;
     });
-    pRow->AddItem(m_pUpButton);
+    pRow->AddOwnedItem(std::move(m_pUpButtonOwner));
 
     m_pPathLabel = MakeLabel(pRow, "/", "system_bold_14", m_pal.textStrong,
                              "left,vcenter", "stretch", "stretch",
                              "0,0,10,0");
     m_pPathLabel->SetToolTipText("/");
 
-    ui::Button* pRescan = MakeToolButton("重新扫描",
+    auto pRescanOwner = MakeToolButton("重新扫描",
                                          "重新读取此文件夹并重建所有层级");
+    ui::Button* pRescan = pRescanOwner.get();
     pRescan->AttachClick([this](const ui::EventArgs&) {
         Rescan();
         return true;
     });
-    pRow->AddItem(pRescan);
+    pRow->AddOwnedItem(std::move(pRescanOwner));
 
     m_pStatsLabel = MakeLabel(pPathCard, "正在扫描…", "system_12",
                               m_pal.textHint, "left,vcenter",
@@ -742,7 +763,8 @@ void SpaceForm::BuildPathCard(ui::VBox* pParent)
 
 void SpaceForm::BuildLiveCard(ui::VBox* pParent)
 {
-    ui::HBox* pCard = new ui::HBox(this);
+    auto pCardOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pCard = pCardOwner.get();
     pCard->SetAttribute("width", "stretch");
     pCard->SetAttribute("height", "38");
     pCard->SetAttribute("margin", "0,0,0,12");
@@ -752,9 +774,10 @@ void SpaceForm::BuildLiveCard(ui::VBox* pParent)
     pCard->SetBorderColor(m_pal.cardBorder);
     pCard->SetAttribute("border_size", "1");
     SetRadius(pCard, 10, false);
-    pParent->AddItem(pCard);
+    pParent->AddOwnedItem(std::move(pCardOwner));
 
-    ui::Control* pDot = new ui::Control(this);
+    auto pDotOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pDot = pDotOwner.get();
     pDot->SetAttribute("width", "7");
     pDot->SetAttribute("height", "7");
     pDot->SetAttribute("margin", "0,0,8,0");
@@ -762,7 +785,7 @@ void SpaceForm::BuildLiveCard(ui::VBox* pParent)
     pDot->SetBkColor(m_pal.accent);
     SetRadius(pDot, 4, false);
     pDot->SetMouseEnabled(false);
-    pCard->AddItem(pDot);
+    pCard->AddOwnedItem(std::move(pDotOwner));
 
     // During a walk: the child whose subtree is being read, its size climbing.
     // After it: what the selected row is, so the columns are not the only place
@@ -774,54 +797,59 @@ void SpaceForm::BuildLiveCard(ui::VBox* pParent)
                               "right,vcenter", "auto", "stretch",
                               "0,0,10,0");
 
-    m_pLiveStrip = new spaceui::ScanStrip(this);
+    auto m_pLiveStripOwner = std::make_unique<spaceui::ScanStrip>(this);
+    m_pLiveStrip = m_pLiveStripOwner.get();
     m_pLiveStrip->SetAttribute("width", "120");
     m_pLiveStrip->SetAttribute("height", "6");
     m_pLiveStrip->SetAttribute("margin", "0,6,0,0");
     m_pLiveStrip->SetAttribute("valign", "center");
     m_pLiveStrip->SetColours(m_pal.track, m_pal.accent);
-    pCard->AddItem(m_pLiveStrip);
+    pCard->AddOwnedItem(std::move(m_pLiveStripOwner));
 }
 
 void SpaceForm::BuildColumnsCard(ui::VBox* pParent)
 {
-    ui::VBox* pCard = new ui::VBox(this);
+    auto pCardOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pCard = pCardOwner.get();
     pCard->SetAttribute("width", "stretch");
     pCard->SetAttribute("height", "stretch");
     pCard->SetBkColor(m_pal.cardBg);
     pCard->SetBorderColor(m_pal.cardBorder);
     pCard->SetAttribute("border_size", "1");
     SetRadius(pCard, 12, false);
-    pParent->AddItem(pCard);
+    pParent->AddOwnedItem(std::move(pCardOwner));
 
     // One horizontal strip of columns.  Each column scrolls its own list; the
     // strip scrolls sideways when more levels are open than fit.
-    m_pColumns = new ui::HScrollBox(this);
+    auto m_pColumnsOwner = std::make_unique<ui::HScrollBox>(this);
+    m_pColumns = m_pColumnsOwner.get();
     m_pColumns->SetAttribute("width", "stretch");
     m_pColumns->SetAttribute("height", "stretch");
     m_pColumns->EnableScrollBar(false, true);
     m_pColumns->SetHorScrollUnitPixels(120, true);
     m_pColumns->SetBkColor(kTransparent);
     m_pColumns->SetBorderColor(kTransparent);
-    pCard->AddItem(m_pColumns);
+    pCard->AddOwnedItem(std::move(m_pColumnsOwner));
 }
 
 void SpaceForm::BuildStatusBar(ui::VBox* pRoot)
 {
-    ui::Control* pHairline = new ui::Control(this);
+    auto pHairlineOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pHairline = pHairlineOwner.get();
     pHairline->SetAttribute("height", "1");
     pHairline->SetAttribute("width", "stretch");
     pHairline->SetBkColor(m_pal.hairline);
     pHairline->SetMouseEnabled(false);
-    pRoot->AddItem(pHairline);
+    pRoot->AddOwnedItem(std::move(pHairlineOwner));
 
-    ui::HBox* pStatus = new ui::HBox(this);
+    auto pStatusOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pStatus = pStatusOwner.get();
     pStatus->SetAttribute("width", "stretch");
     pStatus->SetAttribute("height", "30");
     pStatus->SetAttribute("padding", "12,0,12,0");
     pStatus->SetAttribute("child_align", "vcenter");
     pStatus->SetBkColor(m_pal.windowBg);
-    pRoot->AddItem(pStatus);
+    pRoot->AddOwnedItem(std::move(pStatusOwner));
 
     m_pStatusLabel = MakeLabel(pStatus, "", "system_12", m_pal.textBody,
                                "left,vcenter", "stretch", "stretch");
@@ -880,13 +908,14 @@ void SpaceForm::AddColumnWidget(size_t index)
     // rest of the work.
     widgets.box->SetBkColor(index % 2 == 0 ? m_pal.cardBg : m_pal.sidebarBg);
 
-    ui::HBox* pHeader = new ui::HBox(this);
+    auto pHeaderOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pHeader = pHeaderOwner.get();
     pHeader->SetAttribute("width", "stretch");
     pHeader->SetAttribute("height", Num(kColumnHeader));
     pHeader->SetAttribute("padding", "12,0,8,0");
     pHeader->SetAttribute("child_align", "vcenter");
     pHeader->SetBkColor(m_pal.headerBg);
-    widgets.box->AddItem(pHeader);
+    widgets.box->AddOwnedItem(std::move(pHeaderOwner));
 
     ui::Label* pTitle = MakeLabel(pHeader, U8String(column.title.c_str()),
                                   "system_bold_12", m_pal.textStrong,
@@ -899,14 +928,16 @@ void SpaceForm::AddColumnWidget(size_t index)
                               m_pal.textHint, "right,vcenter", "auto",
                               "stretch", "8,0,0,0");
 
-    ui::Control* pHairline = new ui::Control(this);
+    auto pHairlineOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pHairline = pHairlineOwner.get();
     pHairline->SetAttribute("height", "1");
     pHairline->SetAttribute("width", "stretch");
     pHairline->SetBkColor(m_pal.hairline);
     pHairline->SetMouseEnabled(false);
-    widgets.box->AddItem(pHairline);
+    widgets.box->AddOwnedItem(std::move(pHairlineOwner));
 
-    widgets.list = new ui::VScrollBox(this);
+    auto widgetsListOwner = std::make_unique<ui::VScrollBox>(this);
+    widgets.list = widgetsListOwner.get();
     widgets.list->SetAttribute("width", "stretch");
     widgets.list->SetAttribute("height", "stretch");
     PrepareScrollBox(widgets.list);
@@ -914,7 +945,7 @@ void SpaceForm::AddColumnWidget(size_t index)
         bar->SetClass("vscrollbar");
         bar->SetAutoHideScroll(false);
     }
-    widgets.box->AddItem(widgets.list);
+    widgets.box->AddOwnedItem(std::move(widgetsListOwner));
 
     m_pColumns->AddOwnedItem(std::move(boxOwner));
     m_columnWidgets.push_back(std::move(widgets));
@@ -1012,19 +1043,21 @@ void SpaceForm::AppendRowWidget(size_t columnIndex, size_t rowIndex)
     }
     const Row& row = column.rows[rowIndex];
 
-    ui::ButtonHBox* pRow = new ui::ButtonHBox(this);
+    auto pRowOwner = std::make_unique<ui::ButtonHBox>(this);
+    ui::ButtonHBox* pRow = pRowOwner.get();
     pRow->SetAttribute("width", "stretch");
     pRow->SetAttribute("height", Num(kRowHeight));
     pRow->SetAttribute("padding", "8,0,8,0");
     pRow->SetAttribute("cursor_type", "hand");
     PaintRow(pRow, column.selected == static_cast<int>(rowIndex));
 
-    pRow->AddItem(MakeIconCell(row.isDir, row.isDir ? 16 : 14, kRowHeight));
+    pRow->AddOwnedItem(MakeIconCell(row.isDir, row.isDir ? 16 : 14, kRowHeight));
 
     MakeLabel(pRow, U8String(row.name.c_str()), "system_14",
               m_pal.textStrong, "left,vcenter", "stretch", "stretch");
 
-    spaceui::ShareBar* pBar = new spaceui::ShareBar(this);
+    auto pBarOwner = std::make_unique<spaceui::ShareBar>(this);
+    spaceui::ShareBar* pBar = pBarOwner.get();
     pBar->SetAttribute("width", Num(kBarW));
     pBar->SetAttribute("height", "6");
     pBar->SetAttribute("margin", "0,0,8,0");
@@ -1036,7 +1069,7 @@ void SpaceForm::AppendRowWidget(size_t columnIndex, size_t rowIndex)
                                    static_cast<double>(column.total)
                              : -1.0;
     pBar->SetFraction(share > 0.0 ? static_cast<float>(share) : 0.0f);
-    pRow->AddItem(pBar);
+    pRow->AddOwnedItem(std::move(pBarOwner));
 
     MakeLabel(pRow, U8String(pollux::FormatSize(row.size).c_str()),
               "system_12", m_pal.textHint, "right,vcenter", Num(kSizeW),
@@ -1072,7 +1105,7 @@ void SpaceForm::AppendRowWidget(size_t columnIndex, size_t rowIndex)
         return true;
     });
 
-    widgets.list->AddItem(pRow);
+    widgets.list->AddOwnedItem(std::move(pRowOwner));
     widgets.rows.push_back(pRow);
 }
 
@@ -1082,13 +1115,14 @@ void SpaceForm::AddColumnMessage(size_t column, const U8String& text)
         m_columnWidgets[column].list == nullptr) {
         return;
     }
-    ui::VBox* pBox = new ui::VBox(this);
+    auto pBoxOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pBox = pBoxOwner.get();
     pBox->SetAttribute("width", "stretch");
     pBox->SetAttribute("height", "56");
     pBox->SetAttribute("padding", "14,8,14,8");
     MakeLabel(pBox, text, "system_12", m_pal.textHint, "left,vcenter",
               "stretch", "stretch");
-    m_columnWidgets[column].list->AddItem(pBox);
+    m_columnWidgets[column].list->AddOwnedItem(std::move(pBoxOwner));
 }
 
 void SpaceForm::AddColumnNote(size_t column, const U8String& text)
@@ -1097,13 +1131,15 @@ void SpaceForm::AddColumnNote(size_t column, const U8String& text)
         m_columnWidgets[column].list == nullptr) {
         return;
     }
-    ui::VBox* pBox = new ui::VBox(this);
+    auto pBoxOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pBox = pBoxOwner.get();
     pBox->SetAttribute("width", "stretch");
     pBox->SetAttribute("height", "44");
     pBox->SetAttribute("padding", "12,6,12,6");
     pBox->SetBkColor(m_pal.headerBg);
 
-    ui::Label* pLabel = new ui::Label(this);
+    auto pLabelOwner = std::make_unique<ui::Label>(this);
+    ui::Label* pLabel = pLabelOwner.get();
     pLabel->SetText(text);
     pLabel->SetAttribute("font", "system_12");
     pLabel->SetStateTextColor(ui::kControlStateNormal, m_pal.textHint);
@@ -1113,9 +1149,9 @@ void SpaceForm::AddColumnNote(size_t column, const U8String& text)
     pLabel->SetAttribute("width", "stretch");
     pLabel->SetAttribute("height", "stretch");
     pLabel->SetMouseEnabled(false);
-    pBox->AddItem(pLabel);
+    pBox->AddOwnedItem(std::move(pLabelOwner));
 
-    m_columnWidgets[column].list->AddItem(pBox);
+    m_columnWidgets[column].list->AddOwnedItem(std::move(pBoxOwner));
 }
 
 void SpaceForm::UpdateRowSelection(size_t column)
@@ -1278,7 +1314,8 @@ void SpaceForm::ReloadSidebar()
               "left,vcenter", "stretch", "24");
 
     for (const Place& place : m_places) {
-        ui::ButtonHBox* pRow = MakePlaceRow(place, place.path == m_rootPath);
+        auto pRowOwner = MakePlaceRow(place, place.path == m_rootPath);
+        ui::ButtonHBox* pRow = pRowOwner.get();
         const std::string path = place.path;
         pRow->AttachClick([this, path](const ui::EventArgs&) {
             // A place is a new root: this is the one navigation that does walk
@@ -1286,7 +1323,7 @@ void SpaceForm::ReloadSidebar()
             StartScan(path);
             return true;
         });
-        m_pSidebarScroll->AddItem(pRow);
+        m_pSidebarScroll->AddOwnedItem(std::move(pRowOwner));
         m_placeRows.push_back({ pRow, place.path });
     }
     SyncScrollRange(m_pSidebarScroll);
@@ -1301,9 +1338,10 @@ void SpaceForm::UpdateSidebarSelection()
     }
 }
 
-ui::ButtonHBox* SpaceForm::MakePlaceRow(const Place& place, bool selected)
+std::unique_ptr<ui::ButtonHBox> SpaceForm::MakePlaceRow(const Place& place, bool selected)
 {
-    ui::ButtonHBox* pRow = new ui::ButtonHBox(this);
+    auto pRowOwner = std::make_unique<ui::ButtonHBox>(this);
+    ui::ButtonHBox* pRow = pRowOwner.get();
     pRow->SetAttribute("width", "stretch");
     pRow->SetAttribute("height", "40");
     pRow->SetAttribute("padding", "10,0,8,0");
@@ -1312,14 +1350,15 @@ ui::ButtonHBox* SpaceForm::MakePlaceRow(const Place& place, bool selected)
     SetRadius(pRow, 7, true);
     pRow->SetToolTipText(place.path);
 
-    pRow->AddItem(MakeIconCell(true, 16, 40));
+    pRow->AddOwnedItem(MakeIconCell(true, 16, 40));
 
-    ui::VBox* pText = new ui::VBox(this);
+    auto pTextOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pText = pTextOwner.get();
     pText->SetAttribute("width", "stretch");
     pText->SetAttribute("height", "40");
     pText->SetAttribute("padding", "0,2,0,0");
     pText->SetMouseEnabled(false);
-    pRow->AddItem(pText);
+    pRow->AddOwnedItem(std::move(pTextOwner));
 
     // 20 + 16 px of text in a 40 px row: the detail line used to be 12 px
     // high with a font that is really 14 px (system_10 does not exist in the
@@ -1329,7 +1368,7 @@ ui::ButtonHBox* SpaceForm::MakePlaceRow(const Place& place, bool selected)
               m_pal.textBody, "left,vcenter", "stretch", "20");
     MakeLabel(pText, U8String(place.detail.c_str()), "system_12",
               m_pal.textHint, "left,vcenter", "stretch", "16");
-    return pRow;
+    return pRowOwner;
 }
 
 // ---------------------------------------------------------------------------

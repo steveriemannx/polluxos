@@ -8,6 +8,7 @@
 #include "WifiData.h"
 
 #include <mutex>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -87,7 +88,7 @@ private:
                         const U8String& colour);
     void SetRadius(ui::Control* pControl, int radius, bool interactive);
     /** Four bars, the height of the tallest one set by the signal. */
-    ui::HBox* MakeSignalBars(ui::Window* pWindow, int dbm, bool active);
+    std::unique_ptr<ui::HBox> MakeSignalBars(ui::Window* pWindow, int dbm, bool active);
     void SetHint(const U8String& text, bool bad);
     /** The one-line fix for whichever way the control interface is missing:
      *  the setup script when there is no socket, the group that owns it when

@@ -5,6 +5,7 @@
 
 #include <cstring>
 #include <cstdlib>
+#include <memory>
 
 /** App: FrameworkThread subclass that serves as the DUI_APP_ENTRY_ARGS target.
  *  Usage: polluxdesk_launcher [--launch <session-index>]
@@ -43,7 +44,7 @@ private:
         PolluxEnsureBindirEnv();
         ui::GlobalManager::Instance().Startup(PolluxResParam());
 
-        LauncherForm* window = new LauncherForm();
+        auto window = std::make_unique<LauncherForm>();
         // The title is how the compositor recognises the login screen: this
         // exact string is what makes it borderless and full-screen, and what
         // keeps it out of the window list. It has to match
@@ -58,6 +59,7 @@ private:
             window->SelectSession(m_autoLaunchIndex);
             window->LaunchSession();
         }
+        window.release();
     }
 
     virtual void OnCleanup() override

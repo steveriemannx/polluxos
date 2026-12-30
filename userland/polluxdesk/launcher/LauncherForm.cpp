@@ -205,25 +205,28 @@ void LauncherForm::BuildTopBar(ui::VBox* pRoot)
     const int kPowerButtonVMargin = 4;   // top and bottom margin, for the height
     const int kPowerGroupWidth = 2 * (kPowerButtonWidth + kPowerButtonGap);
 
-    ui::HBox* pTopBar = new ui::HBox(this);
+    auto pTopBarOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pTopBar = pTopBarOwner.get();
     pTopBar->SetAttribute("height", "34");
     pTopBar->SetAttribute("padding", "14,0,14,0");
     pTopBar->SetBkColor(kBarBg);
     pTopBar->SetBorderColor(kBarBorder);
     pTopBar->SetAttribute("bottom_border_size", "1");
-    pRoot->AddItem(pTopBar);
+    pRoot->AddOwnedItem(std::move(pTopBarOwner));
 
-    ui::Control* pLeftSpacer = new ui::Control(this);
+    auto pLeftSpacerOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pLeftSpacer = pLeftSpacerOwner.get();
     pLeftSpacer->SetAttribute("width", std::to_string(kPowerGroupWidth));
     pLeftSpacer->SetAttribute("mouse_enabled", "false");
-    pTopBar->AddItem(pLeftSpacer);
+    pTopBar->AddOwnedItem(std::move(pLeftSpacerOwner));
 
     // An HBox places a child by that child's own valign (the container's
     // child_valign is only consulted by the flow/tile layouts), and a Control
     // defaults to top, which left the clock's text hanging at the top of the
     // strip. Give the label the bar's full height, vcenter its text and also
     // centre it with valign, so it sits on the strip's middle line.
-    m_pClockLabel = new ui::Label(this);
+    auto m_pClockLabelOwner = std::make_unique<ui::Label>(this);
+    m_pClockLabel = m_pClockLabelOwner.get();
     m_pClockLabel->SetAttribute("font", "system_14");
     m_pClockLabel->SetAttribute("text_color", kTextDark);
     m_pClockLabel->SetAttribute("text_align", "hcenter,vcenter");
@@ -231,10 +234,11 @@ void LauncherForm::BuildTopBar(ui::VBox* pRoot)
     m_pClockLabel->SetAttribute("height", "34");
     m_pClockLabel->SetAttribute("valign", "center");
     m_pClockLabel->SetText("--月--日 周- --:--");
-    pTopBar->AddItem(m_pClockLabel);
+    pTopBar->AddOwnedItem(std::move(m_pClockLabelOwner));
 
     for (int i = 0; i < 2; ++i) {
-        ui::Button* pBtn = new ui::Button(this);
+        auto pBtnOwner = std::make_unique<ui::Button>(this);
+        ui::Button* pBtn = pBtnOwner.get();
         pBtn->SetText(kPowerText[i]);
         pBtn->SetAttribute("font", "system_14");
         pBtn->SetAttribute("text_color", kTextDark);
@@ -257,7 +261,7 @@ void LauncherForm::BuildTopBar(ui::VBox* pRoot)
             OnPowerClicked(i);   // i == 0 -> reboot, i == 1 -> shutdown
             return true;
         });
-        pTopBar->AddItem(pBtn);
+        pTopBar->AddOwnedItem(std::move(pBtnOwner));
         m_powerButtons[i] = pBtn;
     }
 }
@@ -267,20 +271,24 @@ void LauncherForm::BuildLoginCard(ui::VBox* pRoot)
     // Vertical centering uses two 50%-stretch spacers (the valign/child_valign
     // centering proved unreliable); horizontal centering uses an HBox with
     // child_align="hcenter".
-    ui::VBox* pCenter = new ui::VBox(this);
+    auto pCenterOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pCenter = pCenterOwner.get();
     pCenter->SetAttribute("height", "stretch");
-    pRoot->AddItem(pCenter);
+    pRoot->AddOwnedItem(std::move(pCenterOwner));
 
-    ui::Control* pCenterTopSpacer = new ui::Control(this);
+    auto pCenterTopSpacerOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pCenterTopSpacer = pCenterTopSpacerOwner.get();
     pCenterTopSpacer->SetAttribute("height", "46%");
     pCenterTopSpacer->SetAttribute("mouse_enabled", "false");
-    pCenter->AddItem(pCenterTopSpacer);
+    pCenter->AddOwnedItem(std::move(pCenterTopSpacerOwner));
 
-    ui::HBox* pCardRow = new ui::HBox(this);
+    auto pCardRowOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pCardRow = pCardRowOwner.get();
     pCardRow->SetAttribute("child_align", "hcenter");
-    pCenter->AddItem(pCardRow);
+    pCenter->AddOwnedItem(std::move(pCardRowOwner));
 
-    ui::VBox* pCard = new ui::VBox(this);
+    auto pCardOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pCard = pCardOwner.get();
     pCard->SetAttribute("width", "400");
     pCard->SetAttribute("padding", "28,28,28,28");
     pCard->SetBkColor(kCardBg);
@@ -288,19 +296,21 @@ void LauncherForm::BuildLoginCard(ui::VBox* pRoot)
     pCard->SetAttribute("border_size", "1");
     pCard->SetAttribute("border_round", "22,22");
     pCard->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(22, 22), false);
-    pCardRow->AddItem(pCard);
+    pCardRow->AddOwnedItem(std::move(pCardOwner));
 
-    ui::Control* pCenterBottomSpacer = new ui::Control(this);
+    auto pCenterBottomSpacerOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pCenterBottomSpacer = pCenterBottomSpacerOwner.get();
     pCenterBottomSpacer->SetAttribute("height", "54%");
     pCenterBottomSpacer->SetAttribute("mouse_enabled", "false");
-    pCenter->AddItem(pCenterBottomSpacer);
+    pCenter->AddOwnedItem(std::move(pCenterBottomSpacerOwner));
 
     // ---- Avatar (macOS user avatar circle with the first letter) ----
     // A VBox places a child by the child's own halign, and the value is
     // "center" - "hcenter" is the spelling the Box's child_align attribute uses
     // and is rejected by Control::SetAttribute, which left the avatar pinned to
     // the card's left edge.
-    ui::VBox* pAvatar = new ui::VBox(this);
+    auto pAvatarOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pAvatar = pAvatarOwner.get();
     pAvatar->SetAttribute("width", "96");
     pAvatar->SetAttribute("height", "96");
     pAvatar->SetAttribute("halign", "center");
@@ -309,9 +319,10 @@ void LauncherForm::BuildLoginCard(ui::VBox* pRoot)
     pAvatar->SetBkColor2("#FF8E7CC3");
     pAvatar->SetBkColor2Direction("1");
     pAvatar->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(48, 48), false);
-    pCard->AddItem(pAvatar);
+    pCard->AddOwnedItem(std::move(pAvatarOwner));
 
-    m_pAvatarText = new ui::Label(this);
+    auto m_pAvatarTextOwner = std::make_unique<ui::Label>(this);
+    m_pAvatarText = m_pAvatarTextOwner.get();
     m_pAvatarText->SetText("S");
     m_pAvatarText->SetAttribute("font", "system_bold_38");
     m_pAvatarText->SetAttribute("text_color", "#FFFFFFFF");
@@ -319,22 +330,24 @@ void LauncherForm::BuildLoginCard(ui::VBox* pRoot)
     m_pAvatarText->SetAttribute("width", "stretch");
     m_pAvatarText->SetAttribute("height", "stretch");
     m_pAvatarText->SetMouseEnabled(false);
-    pAvatar->AddItem(m_pAvatarText);
+    pAvatar->AddOwnedItem(std::move(m_pAvatarTextOwner));
 
     // GDM shows the selected account name above the password prompt.
     // A Label is auto-width (LabelImpl sizes it to its text), so text_align
     // "hcenter" has nothing to center inside: the VBox left-aligns the label
     // itself. stretch the label across the card so its text can be centered.
-    m_pUserTitle = new ui::Label(this);
+    auto m_pUserTitleOwner = std::make_unique<ui::Label>(this);
+    m_pUserTitle = m_pUserTitleOwner.get();
     m_pUserTitle->SetText("shxu");
     m_pUserTitle->SetAttribute("font", "system_bold_24");
     m_pUserTitle->SetAttribute("text_color", kTextDark);
     m_pUserTitle->SetAttribute("text_align", "hcenter,vcenter");
     m_pUserTitle->SetAttribute("width", "stretch");
     m_pUserTitle->SetAttribute("height", "34");
-    pCard->AddItem(m_pUserTitle);
+    pCard->AddOwnedItem(std::move(m_pUserTitleOwner));
 
-    ui::Label* pSubtitle = new ui::Label(this);
+    auto pSubtitleOwner = std::make_unique<ui::Label>(this);
+    ui::Label* pSubtitle = pSubtitleOwner.get();
     pSubtitle->SetText("输入密码以登录");
     pSubtitle->SetAttribute("font", "system_14");
     pSubtitle->SetAttribute("text_color", kTextHint);
@@ -342,7 +355,7 @@ void LauncherForm::BuildLoginCard(ui::VBox* pRoot)
     pSubtitle->SetAttribute("width", "stretch");
     pSubtitle->SetAttribute("height", "24");
     pSubtitle->SetAttribute("margin", "0,0,0,18");
-    pCard->AddItem(pSubtitle);
+    pCard->AddOwnedItem(std::move(pSubtitleOwner));
 
     // ---- Username ----
     // Every text in the card is centered the same way, and every label has to be
@@ -350,16 +363,18 @@ void LauncherForm::BuildLoginCard(ui::VBox* pRoot)
     // its text, so TEXT_HCENTER inside it moves nothing and the VBox parks it at
     // the left edge. The two input fields keep left text on purpose - the caret
     // and the typed name/password start at the field's left edge, macOS style.
-    ui::Label* pUserLabel = new ui::Label(this);
+    auto pUserLabelOwner = std::make_unique<ui::Label>(this);
+    ui::Label* pUserLabel = pUserLabelOwner.get();
     pUserLabel->SetText("用户名");
     pUserLabel->SetAttribute("font", "system_12");
     pUserLabel->SetAttribute("text_color", kTextHint);
     pUserLabel->SetAttribute("text_align", "hcenter,vcenter");
     pUserLabel->SetAttribute("width", "stretch");
     pUserLabel->SetAttribute("height", "20");
-    pCard->AddItem(pUserLabel);
+    pCard->AddOwnedItem(std::move(pUserLabelOwner));
 
-    m_pUserEdit = new ui::RichEdit(this);
+    auto m_pUserEditOwner = std::make_unique<ui::RichEdit>(this);
+    m_pUserEdit = m_pUserEditOwner.get();
     m_pUserEdit->SetAttribute("height", "44");
     m_pUserEdit->SetAttribute("width", "stretch");
     m_pUserEdit->SetAttribute("max_char", "64");
@@ -379,7 +394,7 @@ void LauncherForm::BuildLoginCard(ui::VBox* pRoot)
     m_pUserEdit->SetText(user != nullptr && user[0] != '\0'
                              ? U8String(user) : U8String("shxu"));
     UpdateUserDisplay(m_pUserEdit->GetText());
-    pCard->AddItem(m_pUserEdit);
+    pCard->AddOwnedItem(std::move(m_pUserEditOwner));
 
     // The avatar and user name follow the typed username, macOS style.
     m_pUserEdit->AttachTextChanged([this](const ui::EventArgs& /*args*/) {
@@ -407,7 +422,8 @@ void LauncherForm::BuildLoginCard(ui::VBox* pRoot)
     }, 0);
 
     // ---- Password ----
-    ui::Label* pPasswordLabel = new ui::Label(this);
+    auto pPasswordLabelOwner = std::make_unique<ui::Label>(this);
+    ui::Label* pPasswordLabel = pPasswordLabelOwner.get();
     pPasswordLabel->SetText("密码");
     pPasswordLabel->SetAttribute("font", "system_12");
     pPasswordLabel->SetAttribute("text_color", kTextHint);
@@ -415,9 +431,10 @@ void LauncherForm::BuildLoginCard(ui::VBox* pRoot)
     pPasswordLabel->SetAttribute("width", "stretch");
     pPasswordLabel->SetAttribute("height", "20");
     pPasswordLabel->SetAttribute("margin", "14,0,0,0");
-    pCard->AddItem(pPasswordLabel);
+    pCard->AddOwnedItem(std::move(pPasswordLabelOwner));
 
-    m_pPasswordEdit = new ui::RichEdit(this);
+    auto m_pPasswordEditOwner = std::make_unique<ui::RichEdit>(this);
+    m_pPasswordEdit = m_pPasswordEditOwner.get();
     m_pPasswordEdit->SetAttribute("height", "44");
     m_pPasswordEdit->SetAttribute("width", "stretch");
     m_pPasswordEdit->SetAttribute("max_char", "64");
@@ -434,7 +451,7 @@ void LauncherForm::BuildLoginCard(ui::VBox* pRoot)
     m_pPasswordEdit->SetAttribute("border_size", "1");
     m_pPasswordEdit->SetAttribute("border_round", "12,12");
     m_pPasswordEdit->SetTextPadding(ui::UiPadding(14, 0, 14, 0), false);
-    pCard->AddItem(m_pPasswordEdit);
+    pCard->AddOwnedItem(std::move(m_pPasswordEditOwner));
 
     // Enter in the password field logs in. Same handler contract as the username
     // field above: only the keys consumed here may return false, or the RichEdit
@@ -448,7 +465,8 @@ void LauncherForm::BuildLoginCard(ui::VBox* pRoot)
     }, 0);
 
     // ---- Status / selected session hint ----
-    m_pStatusLabel = new ui::Label(this);
+    auto m_pStatusLabelOwner = std::make_unique<ui::Label>(this);
+    m_pStatusLabel = m_pStatusLabelOwner.get();
     m_pStatusLabel->SetText("");
     m_pStatusLabel->SetAttribute("font", "system_12");
     m_pStatusLabel->SetAttribute("text_color", kTextHint);
@@ -456,10 +474,11 @@ void LauncherForm::BuildLoginCard(ui::VBox* pRoot)
     m_pStatusLabel->SetAttribute("width", "stretch");
     m_pStatusLabel->SetAttribute("height", "22");
     m_pStatusLabel->SetAttribute("margin", "10,0,0,0");
-    pCard->AddItem(m_pStatusLabel);
+    pCard->AddOwnedItem(std::move(m_pStatusLabelOwner));
 
     // ---- Login button ----
-    ui::Button* pLoginBtn = new ui::Button(this);
+    auto pLoginBtnOwner = std::make_unique<ui::Button>(this);
+    ui::Button* pLoginBtn = pLoginBtnOwner.get();
     pLoginBtn->SetText("登录");
     pLoginBtn->SetAttribute("font", "system_bold_16");
     pLoginBtn->SetAttribute("text_color", "#FFFFFFFF");
@@ -477,9 +496,10 @@ void LauncherForm::BuildLoginCard(ui::VBox* pRoot)
         OnLoginClicked();
         return true;
     });
-    pCard->AddItem(pLoginBtn);
+    pCard->AddOwnedItem(std::move(pLoginBtnOwner));
 
-    ui::Label* pHint = new ui::Label(this);
+    auto pHintOwner = std::make_unique<ui::Label>(this);
+    ui::Label* pHint = pHintOwner.get();
     pHint->SetText("请选择桌面会话后登录");
     pHint->SetAttribute("font", "system_12");
     pHint->SetAttribute("text_color", kTextHint);
@@ -487,7 +507,7 @@ void LauncherForm::BuildLoginCard(ui::VBox* pRoot)
     pHint->SetAttribute("width", "stretch");
     pHint->SetAttribute("height", "20");
     pHint->SetAttribute("margin", "10,0,0,0");
-    pCard->AddItem(pHint);
+    pCard->AddOwnedItem(std::move(pHintOwner));
 }
 
 void LauncherForm::UpdateUserDisplay(const U8String& username)
@@ -510,14 +530,16 @@ void LauncherForm::UpdateUserDisplay(const U8String& username)
 void LauncherForm::BuildSessionBar(ui::VBox* pRoot)
 {
     // GDM-style session selector (equivalent to the gear menu).
-    ui::HBox* pBottomBar = new ui::HBox(this);
+    auto pBottomBarOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pBottomBar = pBottomBarOwner.get();
     pBottomBar->SetAttribute("height", "44");
     pBottomBar->SetAttribute("child_align", "hcenter");
     pBottomBar->SetAttribute("margin", "0,0,0,12");
-    pRoot->AddItem(pBottomBar);
+    pRoot->AddOwnedItem(std::move(pBottomBarOwner));
 
     for (int i = 0; i < kSessionCount; ++i) {
-        ui::Button* pBtn = new ui::Button(this);
+        auto pBtnOwner = std::make_unique<ui::Button>(this);
+        ui::Button* pBtn = pBtnOwner.get();
         pBtn->SetText(kSessions[i].name);
         pBtn->SetAttribute("font", "system_bold_14");
         pBtn->SetAttribute("text_color", kTextBody);
@@ -539,7 +561,7 @@ void LauncherForm::BuildSessionBar(ui::VBox* pRoot)
             SelectSession(i);
             return true;
         });
-        pBottomBar->AddItem(pBtn);
+        pBottomBar->AddOwnedItem(std::move(pBtnOwner));
         m_sessionButtons[i] = pBtn;
     }
 

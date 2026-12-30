@@ -231,13 +231,14 @@ void WifiForm::SetRadius(ui::Control* pControl, int radius, bool interactive)
 ui::Label* WifiForm::AddLabel(ui::Box* pParent, const U8String& text,
                               const U8String& font, const U8String& colour)
 {
-    ui::Label* pLabel = new ui::Label(this);
+    auto pLabelOwner = std::make_unique<ui::Label>(this);
+    ui::Label* pLabel = pLabelOwner.get();
     pLabel->SetText(text);
     pLabel->SetAttribute("font", font);
     pLabel->SetStateTextColor(ui::kControlStateNormal, colour);
     pLabel->SetAttribute("text_align", "left,vcenter");
     pLabel->SetMouseEnabled(false);
-    pParent->AddItem(pLabel);
+    pParent->AddOwnedItem(std::move(pLabelOwner));
     return pLabel;
 }
 
@@ -279,19 +280,21 @@ void WifiForm::BuildUi()
 
 void WifiForm::BuildHeader(ui::VBox* pRoot)
 {
-    ui::HBox* pHeader = new ui::HBox(this);
+    auto pHeaderOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pHeader = pHeaderOwner.get();
     pHeader->SetAttribute("height", "56");
     pHeader->SetBkColor(m_pal.windowBg);
     pHeader->SetAttribute("padding", "16,0,16,0");
     pHeader->SetAttribute("child_align", "vcenter");
-    pRoot->AddItem(pHeader);
+    pRoot->AddOwnedItem(std::move(pHeaderOwner));
 
     ui::Label* pTitle = AddLabel(pHeader, "Wi-Fi", "system_bold_18",
                                  m_pal.textStrong);
     pTitle->SetAttribute("width", "stretch");
 
     // A scan takes a second or two; this is the button that starts one.
-    m_pScanButton = new ui::Button(this);
+    auto m_pScanButtonOwner = std::make_unique<ui::Button>(this);
+    m_pScanButton = m_pScanButtonOwner.get();
     m_pScanButton->SetText("重新扫描");
     m_pScanButton->SetAttribute("font", "system_12");
     m_pScanButton->SetAttribute("width", "88");
@@ -306,12 +309,13 @@ void WifiForm::BuildHeader(ui::VBox* pRoot)
         StartScan();
         return true;
     });
-    pHeader->AddItem(m_pScanButton);
+    pHeader->AddOwnedItem(std::move(m_pScanButtonOwner));
 }
 
 void WifiForm::BuildStatusCard(ui::VBox* pRoot)
 {
-    m_pStatusCard = new ui::VBox(this);
+    auto m_pStatusCardOwner = std::make_unique<ui::VBox>(this);
+    m_pStatusCard = m_pStatusCardOwner.get();
     m_pStatusCard->SetAttribute("height", "104");
     m_pStatusCard->SetAttribute("width", "stretch");
     m_pStatusCard->SetAttribute("margin", "16,0,16,0");
@@ -320,7 +324,7 @@ void WifiForm::BuildStatusCard(ui::VBox* pRoot)
     m_pStatusCard->SetBorderColor(m_pal.cardBorder);
     m_pStatusCard->SetAttribute("border_size", "1");
     SetRadius(m_pStatusCard, 10, false);
-    pRoot->AddItem(m_pStatusCard);
+    pRoot->AddOwnedItem(std::move(m_pStatusCardOwner));
 
     m_pStatusHeadline = AddLabel(m_pStatusCard, "", "system_12",
                                  m_pal.textHint);
@@ -351,12 +355,13 @@ void WifiForm::BuildNetworkList(ui::VBox* pRoot)
     pHeading->SetAttribute("width", "stretch");
     pHeading->SetAttribute("margin", "18,10,0,2");
 
-    m_pNetworkList = new ui::VScrollBox(this);
+    auto m_pNetworkListOwner = std::make_unique<ui::VScrollBox>(this);
+    m_pNetworkList = m_pNetworkListOwner.get();
     m_pNetworkList->SetAttribute("height", "stretch");
     m_pNetworkList->SetAttribute("width", "stretch");
     m_pNetworkList->SetAttribute("padding", "10,0,10,0");
     m_pNetworkList->SetAttribute("vscrollbar", "true");
-    pRoot->AddItem(m_pNetworkList);
+    pRoot->AddOwnedItem(std::move(m_pNetworkListOwner));
 
     m_pNetworkEmpty = AddLabel(m_pNetworkList, "正在扫描…", "system_12",
                                m_pal.textHint);
@@ -367,23 +372,25 @@ void WifiForm::BuildNetworkList(ui::VBox* pRoot)
 
 void WifiForm::BuildConnectBar(ui::VBox* pRoot)
 {
-    ui::Control* pHairline = new ui::Control(this);
+    auto pHairlineOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pHairline = pHairlineOwner.get();
     pHairline->SetAttribute("height", "1");
     pHairline->SetAttribute("width", "stretch");
     pHairline->SetBkColor(m_pal.hairline);
     pHairline->SetMouseEnabled(false);
-    pRoot->AddItem(pHairline);
+    pRoot->AddOwnedItem(std::move(pHairlineOwner));
 
     // Fixed height, and its *contents* are what change: dui lays a control out
     // once, so a bar that grew and shrank would keep the size it was built
     // with.  Filling it again is safe from a click handler because the rows
     // that are clicked live in the list above, not in here.
-    m_pConnectBar = new ui::VBox(this);
+    auto m_pConnectBarOwner = std::make_unique<ui::VBox>(this);
+    m_pConnectBar = m_pConnectBarOwner.get();
     m_pConnectBar->SetAttribute("height", "58");
     m_pConnectBar->SetAttribute("width", "stretch");
     m_pConnectBar->SetAttribute("padding", "16,0,16,0");
     m_pConnectBar->SetAttribute("child_align", "vcenter");
-    pRoot->AddItem(m_pConnectBar);
+    pRoot->AddOwnedItem(std::move(m_pConnectBarOwner));
 
     m_pPassword = nullptr;
     m_pPasswordLabel = nullptr;
@@ -392,11 +399,12 @@ void WifiForm::BuildConnectBar(ui::VBox* pRoot)
 
     // Two lines: what just happened, and -- in read-only mode -- the command
     // that fixes that.  The command is long enough to need a line of its own.
-    ui::VBox* pHints = new ui::VBox(this);
+    auto pHintsOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pHints = pHintsOwner.get();
     pHints->SetAttribute("height", "46");
     pHints->SetAttribute("width", "stretch");
     pHints->SetAttribute("padding", "18,2,16,2");
-    pRoot->AddItem(pHints);
+    pRoot->AddOwnedItem(std::move(pHintsOwner));
 
     m_pHintLabel = AddLabel(pHints, "", "system_12", m_pal.textHint);
     m_pHintLabel->SetAttribute("height", "22");
@@ -429,11 +437,12 @@ void WifiForm::FillConnectBar()
     const bool connectedHere = network != nullptr && !m_status.ssid.empty() &&
                                network->ssid == m_status.ssid;
 
-    ui::HBox* pRow = new ui::HBox(this);
+    auto pRowOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pRow = pRowOwner.get();
     pRow->SetAttribute("height", "34");
     pRow->SetAttribute("width", "stretch");
     pRow->SetAttribute("child_align", "vcenter");
-    m_pConnectBar->AddItem(pRow);
+    m_pConnectBar->AddOwnedItem(std::move(pRowOwner));
 
     if (!m_status.haveControl) {
         ui::Label* pHint = AddLabel(pRow, m_status.controlDenied
@@ -461,7 +470,8 @@ void WifiForm::FillConnectBar()
 
         // The password goes into a real text field, which is the whole reason
         // this window exists: the desktop shell never receives the keyboard.
-        m_pPassword = new pollux::ImeRichEdit(this);
+        auto m_pPasswordOwner = std::make_unique<pollux::ImeRichEdit>(this);
+        m_pPassword = m_pPasswordOwner.get();
         m_pPassword->SetAttribute("width", "stretch");
         m_pPassword->SetAttribute("height", "32");
         m_pPassword->SetAttribute("margin", "0,0,10,0");
@@ -484,12 +494,13 @@ void WifiForm::FillConnectBar()
             DoConnect();
             return true;
         });
-        pRow->AddItem(m_pPassword);
+        pRow->AddOwnedItem(std::move(m_pPasswordOwner));
 
         // Reveal what was typed.  A wrong password is impossible to check
         // behind dots, and there is no physical keyboard shortcut to reach
         // for here.
-        m_pShowButton = new ui::Button(this);
+        auto m_pShowButtonOwner = std::make_unique<ui::Button>(this);
+        m_pShowButton = m_pShowButtonOwner.get();
         m_pShowButton->SetText(m_passwordVisible ? "隐藏" : "显示");
         m_pShowButton->SetAttribute("font", "system_12");
         m_pShowButton->SetAttribute("width", "56");
@@ -515,7 +526,7 @@ void WifiForm::FillConnectBar()
             }
             return true;
         });
-        pRow->AddItem(m_pShowButton);
+        pRow->AddOwnedItem(std::move(m_pShowButtonOwner));
     } else {
         ui::Label* pNote = AddLabel(pRow,
                                     connectedHere
@@ -530,7 +541,8 @@ void WifiForm::FillConnectBar()
     // A saved network can be dropped without the password being retyped:
     // wpa_supplicant throws the entry -- key included -- away.
     if (network->saved) {
-        m_pForgetButton = new ui::Button(this);
+        auto m_pForgetButtonOwner = std::make_unique<ui::Button>(this);
+        m_pForgetButton = m_pForgetButtonOwner.get();
         m_pForgetButton->SetText("忽略此网络");
         m_pForgetButton->SetAttribute("font", "system_12");
         m_pForgetButton->SetAttribute("width", "92");
@@ -547,10 +559,11 @@ void WifiForm::FillConnectBar()
             DoForget();
             return true;
         });
-        pRow->AddItem(m_pForgetButton);
+        pRow->AddOwnedItem(std::move(m_pForgetButtonOwner));
     }
 
-    m_pConnectButton = new ui::Button(this);
+    auto m_pConnectButtonOwner = std::make_unique<ui::Button>(this);
+    m_pConnectButton = m_pConnectButtonOwner.get();
     m_pConnectButton->SetText(connectedHere ? "断开" : "连接");
     m_pConnectButton->SetAttribute("font", "system_14");
     m_pConnectButton->SetAttribute("width", "88");
@@ -569,7 +582,7 @@ void WifiForm::FillConnectBar()
         DoConnect();
         return true;
     });
-    pRow->AddItem(m_pConnectButton);
+    pRow->AddOwnedItem(std::move(m_pConnectButtonOwner));
 
     m_connectBarShape = connectedHere ? "connected"
                                       : (needPassword ? "secure" : "open");
@@ -676,11 +689,12 @@ void WifiForm::CollectScan()
     UpdateConnectBar();
 }
 
-ui::HBox* WifiForm::MakeSignalBars(ui::Window* pWindow, int dbm, bool active)
+std::unique_ptr<ui::HBox> WifiForm::MakeSignalBars(ui::Window* pWindow, int dbm, bool active)
 {
     // Four bars, the number of them lit telling the strength at a glance.
     const int level = SignalLevel(dbm);
-    ui::HBox* pBars = new ui::HBox(pWindow);
+    auto pBarsOwner = std::make_unique<ui::HBox>(pWindow);
+    ui::HBox* pBars = pBarsOwner.get();
     pBars->SetAttribute("width", "26");
     pBars->SetAttribute("height", "16");
     pBars->SetAttribute("margin", "0,0,10,0");
@@ -689,7 +703,8 @@ ui::HBox* WifiForm::MakeSignalBars(ui::Window* pWindow, int dbm, bool active)
 
     const int heights[] = { 4, 7, 10, 13 };
     for (int i = 0; i < 4; ++i) {
-        ui::Control* pBar = new ui::Control(pWindow);
+        auto pBarOwner = std::make_unique<ui::Control>(pWindow);
+        ui::Control* pBar = pBarOwner.get();
         pBar->SetAttribute("width", "4");
         pBar->SetAttribute("height", Num(heights[i]));
         pBar->SetAttribute("margin", "0,0,2,0");
@@ -698,9 +713,9 @@ ui::HBox* WifiForm::MakeSignalBars(ui::Window* pWindow, int dbm, bool active)
                              : (active ? m_pal.textHint : m_pal.track));
         SetRadius(pBar, 2, false);
         pBar->SetMouseEnabled(false);
-        pBars->AddItem(pBar);
+        pBars->AddOwnedItem(std::move(pBarOwner));
     }
-    return pBars;
+    return pBarsOwner;
 }
 
 void WifiForm::RebuildNetworkRows()
@@ -723,7 +738,8 @@ void WifiForm::RebuildNetworkRows()
         const bool connected = network.connected ||
                                (!m_status.ssid.empty() && ssid == m_status.ssid);
 
-        ui::ButtonHBox* pRow = new ui::ButtonHBox(this);
+        auto pRowOwner = std::make_unique<ui::ButtonHBox>(this);
+        ui::ButtonHBox* pRow = pRowOwner.get();
         pRow->SetAttribute("height", "38");
         pRow->SetAttribute("width", "stretch");
         pRow->SetAttribute("padding", "8,0,8,0");
@@ -736,10 +752,10 @@ void WifiForm::RebuildNetworkRows()
             SelectNetwork(ssid);
             return true;
         });
-        m_pNetworkList->AddItem(pRow);
+        m_pNetworkList->AddOwnedItem(std::move(pRowOwner));
         m_rowButtons.push_back(pRow);
 
-        pRow->AddItem(MakeSignalBars(this, network.signalDbm, network.saved));
+        pRow->AddOwnedItem(MakeSignalBars(this, network.signalDbm, network.saved));
 
         ui::Label* pName = AddLabel(pRow, U8String(ssid.c_str()), "system_14",
                                     m_pal.textStrong);

@@ -4,6 +4,7 @@
 #include "dui/Utils/AppEntry.h"
 
 #include <string>
+#include <memory>
 
 /** App: FrameworkThread subclass that serves as the DUI_APP_ENTRY_ARGS
  *  target.  Launches "PolluxOS 说明", the desktop's document browser (a regular
@@ -42,7 +43,7 @@ private:
         ui::GlobalManager::Instance().Startup(
             PolluxResParam());
 
-        DocsForm* window = new DocsForm();
+        auto window = std::make_unique<DocsForm>();
         window->SetStartDocument(m_startDocument);
         window->CreateWnd(nullptr, ui::WindowCreateParam("PolluxOS 说明", true));
         // Clicking the compositor's red traffic light sends an xdg close:
@@ -50,6 +51,7 @@ private:
         // invisibly.
         window->PostQuitMsgWhenClosed(true);
         window->ShowWindow(ui::kSW_SHOW_NORMAL);
+        window.release();
     }
 
     virtual void OnCleanup() override

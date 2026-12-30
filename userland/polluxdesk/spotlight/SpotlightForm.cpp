@@ -330,11 +330,13 @@ void SpotlightForm::BuildUi()
     // HLayout centres a child by its own valign, not by the row's child_align
     // (that one only steers the horizontal axis), so every child of this row
     // has to ask for vertical centring itself.
-    ui::HBox* pSearchRow = new ui::HBox(this);
+    auto pSearchRowOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pSearchRow = pSearchRowOwner.get();
     pSearchRow->SetAttribute("width", "stretch");
     pSearchRow->SetAttribute("height", "52");
 
-    ui::Button* pIcon = new ui::Button(this);
+    auto pIconOwner = std::make_unique<ui::Button>(this);
+    ui::Button* pIcon = pIconOwner.get();
     pIcon->SetAttribute("width", "30");
     pIcon->SetAttribute("height", "30");
     pIcon->SetAttribute("margin", "0,0,10,0");
@@ -349,9 +351,10 @@ void SpotlightForm::BuildUi()
     pIcon->SetStateColor(ui::kControlStateHot, "#00000000");
     pIcon->SetMouseEnabled(false);
     pIcon->SetNoFocus();
-    pSearchRow->AddItem(pIcon);
+    pSearchRow->AddOwnedItem(std::move(pIconOwner));
 
-    SearchEdit* pEdit = new SearchEdit(this);
+    auto pEditOwner = std::make_unique<SearchEdit>(this);
+    SearchEdit* pEdit = pEditOwner.get();
     m_pSearch = pEdit;
     pEdit->SetAttribute("width", "stretch");
     pEdit->SetAttribute("height", "44");
@@ -389,9 +392,10 @@ void SpotlightForm::BuildUi()
         CloseSpotlight();
         return true;
     });
-    pSearchRow->AddItem(pEdit);
+    pSearchRow->AddOwnedItem(std::move(pEditOwner));
 
-    ui::Label* pEsc = new ui::Label(this);
+    auto pEscOwner = std::make_unique<ui::Label>(this);
+    ui::Label* pEsc = pEscOwner.get();
     pEsc->SetText("esc");
     pEsc->SetAttribute("font", "system_12");
     pEsc->SetStateTextColor(ui::kControlStateNormal, m_textHint);
@@ -401,19 +405,21 @@ void SpotlightForm::BuildUi()
     pEsc->SetAttribute("margin", "10,0,0,0");
     pEsc->SetAttribute("valign", "center");
     pEsc->SetMouseEnabled(false);
-    pSearchRow->AddItem(pEsc);
+    pSearchRow->AddOwnedItem(std::move(pEscOwner));
 
-    pRoot->AddItem(pSearchRow);
+    pRoot->AddOwnedItem(std::move(pSearchRowOwner));
 
-    ui::Control* pDivider = new ui::Control(this);
+    auto pDividerOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pDivider = pDividerOwner.get();
     pDivider->SetAttribute("height", "1");
     pDivider->SetAttribute("width", "stretch");
     pDivider->SetAttribute("margin", "0,4,0,4");
     pDivider->SetBkColor(m_border);
     pDivider->SetMouseEnabled(false);
-    pRoot->AddItem(pDivider);
+    pRoot->AddOwnedItem(std::move(pDividerOwner));
 
-    m_pHint = new ui::Label(this);
+    auto m_pHintOwner = std::make_unique<ui::Label>(this);
+    m_pHint = m_pHintOwner.get();
     m_pHint->SetText("搜索应用程序、文件和操作");
     m_pHint->SetAttribute("font", "system_12");
     m_pHint->SetStateTextColor(ui::kControlStateNormal, m_textHint);
@@ -422,15 +428,17 @@ void SpotlightForm::BuildUi()
     m_pHint->SetAttribute("width", "stretch");
     m_pHint->SetAttribute("margin", "2,2,2,6");
     m_pHint->SetMouseEnabled(false);
-    pRoot->AddItem(m_pHint);
+    pRoot->AddOwnedItem(std::move(m_pHintOwner));
 
     // --- fixed rows --------------------------------------------------------
-    m_pResults = new ui::VBox(this);
+    auto m_pResultsOwner = std::make_unique<ui::VBox>(this);
+    m_pResults = m_pResultsOwner.get();
     m_pResults->SetAttribute("width", "stretch");
     m_pResults->SetAttribute("height", "288");
     m_rows.clear();
     for (int i = 0; i < kMaxRows; ++i) {
-        ui::ButtonHBox* pRow = new ui::ButtonHBox(this);
+        auto pRowOwner = std::make_unique<ui::ButtonHBox>(this);
+        ui::ButtonHBox* pRow = pRowOwner.get();
         pRow->SetAttribute("width", "stretch");
         pRow->SetAttribute("height", "34");
         pRow->SetAttribute("padding", "12,0,12,0");
@@ -442,7 +450,8 @@ void SpotlightForm::BuildUi()
         pRow->SetNoFocus();
         SetRadius(pRow, 8, true);
 
-        ui::Label* pTitle = new ui::Label(this);
+        auto pTitleOwner = std::make_unique<ui::Label>(this);
+        ui::Label* pTitle = pTitleOwner.get();
         pTitle->SetAttribute("font", "system_14");
         pTitle->SetStateTextColor(ui::kControlStateNormal, m_textDark);
         pTitle->SetStateTextColor(ui::kControlStateHot, m_textDark);
@@ -452,9 +461,10 @@ void SpotlightForm::BuildUi()
         // leaves the title and the kind hugging the top of the 34px row.
         pTitle->SetAttribute("valign", "center");
         pTitle->SetMouseEnabled(false);
-        pRow->AddItem(pTitle);
+        pRow->AddOwnedItem(std::move(pTitleOwner));
 
-        ui::Label* pKind = new ui::Label(this);
+        auto pKindOwner = std::make_unique<ui::Label>(this);
+        ui::Label* pKind = pKindOwner.get();
         pKind->SetAttribute("font", "system_12");
         pKind->SetStateTextColor(ui::kControlStateNormal, m_textHint);
         pKind->SetStateTextColor(ui::kControlStateHot, m_textHint);
@@ -462,7 +472,7 @@ void SpotlightForm::BuildUi()
         pKind->SetAttribute("width", "88");
         pKind->SetAttribute("valign", "center");
         pKind->SetMouseEnabled(false);
-        pRow->AddItem(pKind);
+        pRow->AddOwnedItem(std::move(pKindOwner));
 
         pRow->AttachMouseEnter([this, i](const ui::EventArgs& /*args*/) {
             if (i < static_cast<int>(m_results.size())) {
@@ -478,33 +488,36 @@ void SpotlightForm::BuildUi()
             return true;
         });
 
-        m_pResults->AddItem(pRow);
+        m_pResults->AddOwnedItem(std::move(pRowOwner));
         m_rows.push_back({ pRow, pTitle, pKind });
     }
-    pRoot->AddItem(m_pResults);
+    pRoot->AddOwnedItem(std::move(m_pResultsOwner));
 
     // --- footer ------------------------------------------------------------
-    ui::HBox* pFooter = new ui::HBox(this);
+    auto pFooterOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pFooter = pFooterOwner.get();
     pFooter->SetAttribute("width", "stretch");
     pFooter->SetAttribute("height", "22");
     pFooter->SetAttribute("margin", "2,8,2,0");
-    ui::Label* pKeys = new ui::Label(this);
+    auto pKeysOwner = std::make_unique<ui::Label>(this);
+    ui::Label* pKeys = pKeysOwner.get();
     pKeys->SetText("↑↓ 选择    Enter 打开");
     pKeys->SetAttribute("font", "system_12");
     pKeys->SetStateTextColor(ui::kControlStateNormal, m_textHint);
     pKeys->SetAttribute("text_align", "left,vcenter");
     pKeys->SetAttribute("width", "stretch");
     pKeys->SetMouseEnabled(false);
-    pFooter->AddItem(pKeys);
-    ui::Label* pEscHint = new ui::Label(this);
+    pFooter->AddOwnedItem(std::move(pKeysOwner));
+    auto pEscHintOwner = std::make_unique<ui::Label>(this);
+    ui::Label* pEscHint = pEscHintOwner.get();
     pEscHint->SetText("esc 关闭");
     pEscHint->SetAttribute("font", "system_12");
     pEscHint->SetStateTextColor(ui::kControlStateNormal, m_textHint);
     pEscHint->SetAttribute("text_align", "right,vcenter");
     pEscHint->SetAttribute("width", "80");
     pEscHint->SetMouseEnabled(false);
-    pFooter->AddItem(pEscHint);
-    pRoot->AddItem(pFooter);
+    pFooter->AddOwnedItem(std::move(pEscHintOwner));
+    pRoot->AddOwnedItem(std::move(pFooterOwner));
 
     AttachBoxOwned(std::move(pRootOwner));
     RefreshResults();

@@ -196,11 +196,11 @@ private:
                          const U8String& width = U8String(),
                          const U8String& height = U8String(),
                          const U8String& margin = U8String());
-    ui::Button* MakeToolButton(const U8String& text, const U8String& tip);
-    ui::VBox* MakeFolderGlyph(int size);
-    ui::VBox* MakeFileGlyph(int size);
-    ui::HBox* MakeIconCell(bool isDir, int size, int rowHeight);
-    ui::ButtonHBox* MakePlaceRow(const Place& place, bool selected);
+    std::unique_ptr<ui::Button> MakeToolButton(const U8String& text, const U8String& tip);
+    std::unique_ptr<ui::VBox> MakeFolderGlyph(int size);
+    std::unique_ptr<ui::VBox> MakeFileGlyph(int size);
+    std::unique_ptr<ui::HBox> MakeIconCell(bool isDir, int size, int rowHeight);
+    std::unique_ptr<ui::ButtonHBox> MakePlaceRow(const Place& place, bool selected);
     void LaunchFiles(const std::string& path);
 
     // ---- window state ----------------------------------------------------

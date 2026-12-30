@@ -2,6 +2,7 @@
 #include "PolluxTheme.h"
 #include "PolluxPaths.h"
 #include "dui/Utils/AppEntry.h"
+#include <memory>
 
 /** App: FrameworkThread subclass that serves as the DUI_APP_ENTRY_ARGS
  *  target.  Launches the PolluxOS file manager (a regular floating app window
@@ -40,7 +41,7 @@ private:
         ui::GlobalManager::Instance().Startup(
             PolluxResParam());
 
-        FilesForm* window = new FilesForm();
+        auto window = std::make_unique<FilesForm>();
         window->SetStartDir(m_startDir);
         window->CreateWnd(nullptr, ui::WindowCreateParam("PolluxOS Files", true));
         // Clicking the compositor's red traffic light sends an xdg close:
@@ -48,6 +49,7 @@ private:
         // invisibly (the "traffic lights do not work" symptom).
         window->PostQuitMsgWhenClosed(true);
         window->ShowWindow(ui::kSW_SHOW_NORMAL);
+        window.release();
     }
 
     virtual void OnCleanup() override

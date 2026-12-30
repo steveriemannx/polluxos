@@ -170,21 +170,23 @@ void SyncScrollRange(ui::VScrollBox* pBox)
 }
 
 // A hairline used between the panes.
-ui::Control* MakeHairline(ui::Window* pWindow, bool vertical)
+std::unique_ptr<ui::Control> MakeHairline(ui::Window* pWindow, bool vertical)
 {
-    ui::Control* pLine = new ui::Control(pWindow);
+    auto pLineOwner = std::make_unique<ui::Control>(pWindow);
+    ui::Control* pLine = pLineOwner.get();
     pLine->SetAttribute("width", vertical ? "1" : "stretch");
     pLine->SetAttribute("height", vertical ? "stretch" : "1");
     pLine->SetBkColor(kHairline);
     pLine->SetMouseEnabled(false);
-    return pLine;
+    return pLineOwner;
 }
 
 // A small round-cornered glyph box: the folder tab and the document fold are
 // the only detail that survives at this size.
-ui::VBox* MakeFolderIcon(ui::Window* pWindow, int size)
+std::unique_ptr<ui::VBox> MakeFolderIcon(ui::Window* pWindow, int size)
 {
-    ui::VBox* pIcon = new ui::VBox(pWindow);
+    auto pIconOwner = std::make_unique<ui::VBox>(pWindow);
+    ui::VBox* pIcon = pIconOwner.get();
     pIcon->SetAttribute("width", Num(size * 13 / 10));
     pIcon->SetAttribute("height", Num(size));
     // An HBox aligns a child vertically by the child's own valign -- the bar's
@@ -197,20 +199,22 @@ ui::VBox* MakeFolderIcon(ui::Window* pWindow, int size)
     SetRadius(pIcon, std::max(3, size / 5), false);
     pIcon->SetMouseEnabled(false);
 
-    ui::Control* pTab = new ui::Control(pWindow);
+    auto pTabOwner = std::make_unique<ui::Control>(pWindow);
+    ui::Control* pTab = pTabOwner.get();
     pTab->SetAttribute("width", Num(size * 3 / 5));
     pTab->SetAttribute("height", Num(size / 5));
     pTab->SetAttribute("margin", "-1,-2,0,0");
     pTab->SetAttribute("halign", "left");
     pTab->SetBkColor("#FF2F7AB8");
     pTab->SetMouseEnabled(false);
-    pIcon->AddItem(pTab);
-    return pIcon;
+    pIcon->AddOwnedItem(std::move(pTabOwner));
+    return pIconOwner;
 }
 
-ui::VBox* MakeFileIcon(ui::Window* pWindow, int size)
+std::unique_ptr<ui::VBox> MakeFileIcon(ui::Window* pWindow, int size)
 {
-    ui::VBox* pIcon = new ui::VBox(pWindow);
+    auto pIconOwner = std::make_unique<ui::VBox>(pWindow);
+    ui::VBox* pIcon = pIconOwner.get();
     pIcon->SetAttribute("width", Num(size * 9 / 10));
     pIcon->SetAttribute("height", Num(size));
     pIcon->SetAttribute("valign", "center");   // see MakeFolderIcon
@@ -222,29 +226,32 @@ ui::VBox* MakeFileIcon(ui::Window* pWindow, int size)
     pIcon->SetMouseEnabled(false);
     for (int i = 0; i < 3; ++i) {
         if (i > 0) {
-            ui::Control* pGap = new ui::Control(pWindow);
+            auto pGapOwner = std::make_unique<ui::Control>(pWindow);
+            ui::Control* pGap = pGapOwner.get();
             pGap->SetAttribute("height", "2");
             pGap->SetMouseEnabled(false);
-            pIcon->AddItem(pGap);
+            pIcon->AddOwnedItem(std::move(pGapOwner));
         }
-        ui::Control* pLine = new ui::Control(pWindow);
+        auto pLineOwner = std::make_unique<ui::Control>(pWindow);
+        ui::Control* pLine = pLineOwner.get();
         pLine->SetAttribute("height", "1");
         pLine->SetAttribute("width", "stretch");
         pLine->SetAttribute("margin", "2,0,2,0");
         pLine->SetAttribute("halign", "center");
         pLine->SetBkColor("#FFC7C7CC");
         pLine->SetMouseEnabled(false);
-        pIcon->AddItem(pLine);
+        pIcon->AddOwnedItem(std::move(pLineOwner));
     }
-    return pIcon;
+    return pIconOwner;
 }
 
 // Sidebar glyphs, drawn from boxes the way the row icons are: the embedded
 // font has no symbol set worth relying on, and a folder, a house, a can and a
 // disk are all recognisable at this size from two or three rectangles.
-ui::VBox* MakePlaceIcon(ui::Window* pWindow, const U8String& kind)
+std::unique_ptr<ui::VBox> MakePlaceIcon(ui::Window* pWindow, const U8String& kind)
 {
-    ui::VBox* pIcon = new ui::VBox(pWindow);
+    auto pIconOwner = std::make_unique<ui::VBox>(pWindow);
+    ui::VBox* pIcon = pIconOwner.get();
     pIcon->SetAttribute("width", "18");
     pIcon->SetAttribute("height", "16");
     pIcon->SetAttribute("valign", "center");
@@ -256,27 +263,30 @@ ui::VBox* MakePlaceIcon(ui::Window* pWindow, const U8String& kind)
         pIcon->SetBkColor2Direction("1");
         pIcon->SetAttribute("height", "13");
         SetRadius(pIcon, 3, false);
-        ui::Control* pTab = new ui::Control(pWindow);
+        auto pTabOwner = std::make_unique<ui::Control>(pWindow);
+        ui::Control* pTab = pTabOwner.get();
         pTab->SetAttribute("width", "8");
         pTab->SetAttribute("height", "3");
         pTab->SetAttribute("margin", "-1,-2,0,0");
         pTab->SetAttribute("halign", "left");
         pTab->SetBkColor("#FF2F7AB8");
         pTab->SetMouseEnabled(false);
-        pIcon->AddItem(pTab);
-        return pIcon;
+        pIcon->AddOwnedItem(std::move(pTabOwner));
+        return pIconOwner;
     }
 
     if (kind == "house") {
-        ui::Control* pRoof = new ui::Control(pWindow);
+        auto pRoofOwner = std::make_unique<ui::Control>(pWindow);
+        ui::Control* pRoof = pRoofOwner.get();
         pRoof->SetAttribute("width", "18");
         pRoof->SetAttribute("height", "5");
         pRoof->SetBkColor(kFolderColor);
         pRoof->SetMouseEnabled(false);
         SetRadius(pRoof, 2, false);
-        pIcon->AddItem(pRoof);
+        pIcon->AddOwnedItem(std::move(pRoofOwner));
 
-        ui::Control* pBody = new ui::Control(pWindow);
+        auto pBodyOwner = std::make_unique<ui::Control>(pWindow);
+        ui::Control* pBody = pBodyOwner.get();
         pBody->SetAttribute("width", "14");
         pBody->SetAttribute("height", "9");
         pBody->SetAttribute("margin", "0,1,0,0");
@@ -284,21 +294,23 @@ ui::VBox* MakePlaceIcon(ui::Window* pWindow, const U8String& kind)
         pBody->SetBkColor("#FF3E8ECA");
         pBody->SetMouseEnabled(false);
         SetRadius(pBody, 2, false);
-        pIcon->AddItem(pBody);
-        return pIcon;
+        pIcon->AddOwnedItem(std::move(pBodyOwner));
+        return pIconOwner;
     }
 
     if (kind == "trash") {
-        ui::Control* pLid = new ui::Control(pWindow);
+        auto pLidOwner = std::make_unique<ui::Control>(pWindow);
+        ui::Control* pLid = pLidOwner.get();
         pLid->SetAttribute("width", "14");
         pLid->SetAttribute("height", "3");
         pLid->SetAttribute("halign", "center");
         pLid->SetBkColor(kTextHint);
         pLid->SetMouseEnabled(false);
         SetRadius(pLid, 1, false);
-        pIcon->AddItem(pLid);
+        pIcon->AddOwnedItem(std::move(pLidOwner));
 
-        ui::Control* pBody = new ui::Control(pWindow);
+        auto pBodyOwner = std::make_unique<ui::Control>(pWindow);
+        ui::Control* pBody = pBodyOwner.get();
         pBody->SetAttribute("width", "11");
         pBody->SetAttribute("height", "11");
         pBody->SetAttribute("margin", "0,1,0,0");
@@ -306,31 +318,33 @@ ui::VBox* MakePlaceIcon(ui::Window* pWindow, const U8String& kind)
         pBody->SetBkColor(kTextHint);
         pBody->SetMouseEnabled(false);
         SetRadius(pBody, 2, false);
-        pIcon->AddItem(pBody);
-        return pIcon;
+        pIcon->AddOwnedItem(std::move(pBodyOwner));
+        return pIconOwner;
     }
 
     // filesystem: a drive
     pIcon->SetBkColor(kTextHint);
     pIcon->SetAttribute("height", "12");
     SetRadius(pIcon, 2, false);
-    ui::Control* pSlot = new ui::Control(pWindow);
+    auto pSlotOwner = std::make_unique<ui::Control>(pWindow);
+    ui::Control* pSlot = pSlotOwner.get();
     pSlot->SetAttribute("width", "14");
     pSlot->SetAttribute("height", "3");
     pSlot->SetAttribute("margin", "0,2,0,0");
     pSlot->SetAttribute("halign", "center");
     pSlot->SetBkColor(kListBg);
     pSlot->SetMouseEnabled(false);
-    pIcon->AddItem(pSlot);
-    return pIcon;
+    pIcon->AddOwnedItem(std::move(pSlotOwner));
+    return pIconOwner;
 }
 
 // A flat toolbar button with a glyph, as the browser's own toolbar uses.
-ui::Button* MakeToolButton(ui::Window* pWindow, const U8String& glyph,
+std::unique_ptr<ui::Button> MakeToolButton(ui::Window* pWindow, const U8String& glyph,
                            const U8String& tip, int width,
                            const U8String& font = "system_18")
 {
-    ui::Button* pButton = new ui::Button(pWindow);
+    auto pButtonOwner = std::make_unique<ui::Button>(pWindow);
+    ui::Button* pButton = pButtonOwner.get();
     pButton->SetText(glyph);
     pButton->SetAttribute("font", font);
     pButton->SetAttribute("width", Num(width));
@@ -349,7 +363,7 @@ ui::Button* MakeToolButton(ui::Window* pWindow, const U8String& glyph,
     pButton->SetStateTextColor(ui::kControlStateDisabled, kTextHint);
     SetRadius(pButton, 6, true);
     pButton->SetToolTipText(tip);
-    return pButton;
+    return pButtonOwner;
 }
 
 // One line of the floating context menu.
@@ -358,9 +372,10 @@ ui::Button* MakeToolButton(ui::Window* pWindow, const U8String& glyph,
 // no hover colour (see the note at the top of this file): a state that is set
 // and never cleared would paint whatever the pointer crossed last.  The
 // pressed flash is the only feedback a menu row needs.
-ui::Button* MakeMenuRow(ui::Window* pWindow, const U8String& label, bool danger)
+std::unique_ptr<ui::Button> MakeMenuRow(ui::Window* pWindow, const U8String& label, bool danger)
 {
-    ui::Button* pItem = new ui::Button(pWindow);
+    auto pItemOwner = std::make_unique<ui::Button>(pWindow);
+    ui::Button* pItem = pItemOwner.get();
     pItem->SetText(label);
     pItem->SetAttribute("font", "system_14");
     pItem->SetStateTextColor(ui::kControlStateNormal,
@@ -372,16 +387,17 @@ ui::Button* MakeMenuRow(ui::Window* pWindow, const U8String& label, bool danger)
     pItem->SetAttribute("cursor_type", "hand");
     SetAllStateColors(pItem, kTransparent);
     SetRadius(pItem, 6, true);
-    return pItem;
+    return pItemOwner;
 }
 
 // A button of the rename panel.  The primary one is the accent colour with
 // white text; Cancel is a quiet grey.  Like every other control here, all of
 // its state colours are set, so no stale hover state can repaint it.
-ui::Button* MakePanelButton(ui::Window* pWindow, const U8String& label,
+std::unique_ptr<ui::Button> MakePanelButton(ui::Window* pWindow, const U8String& label,
                             bool primary, int width)
 {
-    ui::Button* pButton = new ui::Button(pWindow);
+    auto pButtonOwner = std::make_unique<ui::Button>(pWindow);
+    ui::Button* pButton = pButtonOwner.get();
     pButton->SetText(label);
     pButton->SetAttribute("font", "system_14");
     pButton->SetAttribute("width", Num(width));
@@ -394,14 +410,15 @@ ui::Button* MakePanelButton(ui::Window* pWindow, const U8String& label,
     pButton->SetStateTextColor(ui::kControlStatePushed,
                                primary ? kTextOnAccent : kTextBody);
     SetRadius(pButton, 7, true);
-    return pButton;
+    return pButtonOwner;
 }
 
 // One line of text in the status bar.
-ui::Label* MakeStatusText(ui::Window* pWindow, const U8String& text,
+std::unique_ptr<ui::Label> MakeStatusText(ui::Window* pWindow, const U8String& text,
                           const U8String& colour, const U8String& align)
 {
-    ui::Label* pLabel = new ui::Label(pWindow);
+    auto pLabelOwner = std::make_unique<ui::Label>(pWindow);
+    ui::Label* pLabel = pLabelOwner.get();
     pLabel->SetText(text);
     pLabel->SetAttribute("font", "system_12");
     pLabel->SetStateTextColor(ui::kControlStateNormal, colour);
@@ -409,7 +426,7 @@ ui::Label* MakeStatusText(ui::Window* pWindow, const U8String& text,
     pLabel->SetAttribute("height", "stretch");
     pLabel->SetAttribute("width", "stretch");
     pLabel->SetMouseEnabled(false);
-    return pLabel;
+    return pLabelOwner;
 }
 
 } // namespace
@@ -511,10 +528,8 @@ void FilesForm::BuildUi()
     BuildToolbar(pRoot);
     BuildBody(pRoot);
     BuildStatusBar(pRoot);
-    BuildContextMenu();
-    pRoot->AddItem(m_pContextMenu);
-    BuildRenamePanel();
-    pRoot->AddItem(m_pRenamePanel);
+    pRoot->AddOwnedItem(BuildContextMenu());
+    pRoot->AddOwnedItem(BuildRenamePanel());
 
     // Every container that has blank pixels of its own gets this: a click that
     // finds no button or row falls through to the box, and the box drops the
@@ -531,7 +546,8 @@ void FilesForm::BuildUi()
 
 void FilesForm::BuildToolbar(ui::VBox* pRoot)
 {
-    ui::VBox* pToolbar = new ui::VBox(this);
+    auto pToolbarOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pToolbar = pToolbarOwner.get();
     pToolbar->SetAttribute("height", "auto");
     pToolbar->SetAttribute("width", "stretch");
     pToolbar->SetAttribute("padding", "10,8,10,8");
@@ -541,84 +557,94 @@ void FilesForm::BuildToolbar(ui::VBox* pRoot)
     // sharing with the path: a row that holds both a stretch item and several
     // fixed ones lays out unpredictably, and whatever lost the width was
     // simply not drawn.
-    ui::HBox* pRow = new ui::HBox(this);
+    auto pRowOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pRow = pRowOwner.get();
     pRow->SetAttribute("width", "stretch");
     pRow->SetAttribute("height", Num(kToolH));
 
     // The three arrows get more room than the word buttons next to them: a
     // single glyph in a 34px square was a small target for the two controls
     // used most.
-    m_pBackButton = MakeToolButton(this, "←", "后退", kArrowW,
+    auto m_pBackButtonOwner = MakeToolButton(this, "←", "后退", kArrowW,
                                   "system_20");
+    m_pBackButton = m_pBackButtonOwner.get();
     m_pBackButton->AttachClick([this](const ui::EventArgs&) {
         NavigateBack();
         return true;
     });
-    pRow->AddItem(m_pBackButton);
+    pRow->AddOwnedItem(std::move(m_pBackButtonOwner));
 
-    m_pForwardButton = MakeToolButton(this, "→", "前进", kArrowW,
+    auto m_pForwardButtonOwner = MakeToolButton(this, "→", "前进", kArrowW,
                                      "system_20");
+    m_pForwardButton = m_pForwardButtonOwner.get();
     m_pForwardButton->AttachClick([this](const ui::EventArgs&) {
         NavigateForward();
         return true;
     });
-    pRow->AddItem(m_pForwardButton);
+    pRow->AddOwnedItem(std::move(m_pForwardButtonOwner));
 
-    ui::Button* pUp = MakeToolButton(this, "↑", "上一级", kArrowW,
+    auto pUpOwner = MakeToolButton(this, "↑", "上一级", kArrowW,
                                       "system_20");
+    ui::Button* pUp = pUpOwner.get();
     pUp->AttachClick([this](const ui::EventArgs&) {
         NavigateUp();
         return true;
     });
-    pRow->AddItem(pUp);
+    pRow->AddOwnedItem(std::move(pUpOwner));
 
-    ui::Control* pSpacer = new ui::Control(this);
+    auto pSpacerOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pSpacer = pSpacerOwner.get();
     pSpacer->SetAttribute("width", "stretch");
     pSpacer->SetMouseEnabled(false);
-    pRow->AddItem(pSpacer);
+    pRow->AddOwnedItem(std::move(pSpacerOwner));
 
     // Text rather than symbols: the embedded font has the arrows but not most
     // of the geometric shapes, which come out as empty boxes.
-    ui::Button* pNewFolder = MakeToolButton(this, "新建", "新建文件夹", 52);
+    auto pNewFolderOwner = MakeToolButton(this, "新建", "新建文件夹", 52);
+    ui::Button* pNewFolder = pNewFolderOwner.get();
     pNewFolder->AttachClick([this](const ui::EventArgs&) {
         NewFolder();
         return true;
     });
-    pRow->AddItem(pNewFolder);
+    pRow->AddOwnedItem(std::move(pNewFolderOwner));
 
-    ui::Button* pView = MakeToolButton(this, "视图", "切换列表 / 图标", 52);
+    auto pViewOwner = MakeToolButton(this, "视图", "切换列表 / 图标", 52);
+    ui::Button* pView = pViewOwner.get();
     pView->AttachClick([this](const ui::EventArgs&) {
         SetIconView(!m_iconView);
         return true;
     });
-    pRow->AddItem(pView);
+    pRow->AddOwnedItem(std::move(pViewOwner));
 
-    ui::Button* pRefresh = MakeToolButton(this, "刷新", "刷新", 52);
+    auto pRefreshOwner = MakeToolButton(this, "刷新", "刷新", 52);
+    ui::Button* pRefresh = pRefreshOwner.get();
     pRefresh->AttachClick([this](const ui::EventArgs&) {
         Refresh();
         return true;
     });
-    pRow->AddItem(pRefresh);
+    pRow->AddOwnedItem(std::move(pRefreshOwner));
     // Blank space between the buttons is this row, not the toolbar box around
     // it, so the row is what a click on that emptiness reaches.
     pRow->AttachButtonDown([this](const ui::EventArgs&) {
         ClearSelection();
         return true;
     });
-    pToolbar->AddItem(pRow);
+    pToolbar->AddOwnedItem(std::move(pRowOwner));
 
     // Row two is the path. Its segments are built once here at a fixed width
     // each: dui lays a control out during the layout pass and does not re-run
     // it for a box that merely gained children, so segments created on the
     // way into a directory would exist but never get a size. Navigation only
     // rewrites their text.
-    m_pBreadcrumb = new ui::HBox(this);
+    auto m_pBreadcrumbOwner = std::make_unique<ui::HBox>(this);
+    m_pBreadcrumb = m_pBreadcrumbOwner.get();
     m_pBreadcrumb->SetAttribute("width", "stretch");
     m_pBreadcrumb->SetAttribute("height", "28");
     m_pBreadcrumb->SetAttribute("margin", "0,6,0,0");
     for (int i = 0; i < kCrumbSlots; ++i) {
         if (i > 0) {
-            ui::Label* pSep = new ui::Label(this);
+            auto pSepOwner = std::make_unique<ui::Label>(this);
+            ui::Label* pSep = pSepOwner.get();
             pSep->SetText("›");
             pSep->SetAttribute("font", "system_13");
             pSep->SetStateTextColor(ui::kControlStateNormal, kTextHint);
@@ -626,13 +652,14 @@ void FilesForm::BuildToolbar(ui::VBox* pRoot)
             pSep->SetAttribute("height", "stretch");
             pSep->SetAttribute("text_align", "hcenter,vcenter");
             pSep->SetMouseEnabled(false);
-            m_pBreadcrumb->AddItem(pSep);
+            m_pBreadcrumb->AddOwnedItem(std::move(pSepOwner));
             // Kept so a shorter path can take the separator with it; a trail
             // of "›" pointing at nothing is what a path that ends early looks
             // like otherwise.
             m_pCrumbSeps.push_back(pSep);
         }
-        ui::Button* pCrumb = new ui::Button(this);
+        auto pCrumbOwner = std::make_unique<ui::Button>(this);
+        ui::Button* pCrumb = pCrumbOwner.get();
         pCrumb->SetAttribute("font", "system_13");
         pCrumb->SetAttribute("text_align", "hcenter,vcenter");
         pCrumb->SetAttribute("text_padding", "4,0,4,0");
@@ -650,10 +677,10 @@ void FilesForm::BuildToolbar(ui::VBox* pRoot)
             }
             return true;
         });
-        m_pBreadcrumb->AddItem(pCrumb);
+        m_pBreadcrumb->AddOwnedItem(std::move(pCrumbOwner));
         m_pCrumbButtons[i] = pCrumb;
     }
-    pToolbar->AddItem(m_pBreadcrumb);
+    pToolbar->AddOwnedItem(std::move(m_pBreadcrumbOwner));
     pToolbar->AttachButtonDown([this](const ui::EventArgs&) {
         ClearSelection();
         return true;
@@ -663,37 +690,40 @@ void FilesForm::BuildToolbar(ui::VBox* pRoot)
         return true;
     });
 
-    pRoot->AddItem(pToolbar);
-    pRoot->AddItem(MakeHairline(this, false));
+    pRoot->AddOwnedItem(std::move(pToolbarOwner));
+    pRoot->AddOwnedItem(MakeHairline(this, false));
 }
 
 void FilesForm::BuildBody(ui::VBox* pRoot)
 {
-    ui::HBox* pBody = new ui::HBox(this);
+    auto pBodyOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pBody = pBodyOwner.get();
     pBody->SetAttribute("width", "stretch");
     pBody->SetAttribute("height", "stretch");
     BuildSidebar(pBody);
-    pBody->AddItem(MakeHairline(this, true));
+    pBody->AddOwnedItem(MakeHairline(this, true));
     BuildContent(pBody);
-    pRoot->AddItem(pBody);
+    pRoot->AddOwnedItem(std::move(pBodyOwner));
 }
 
 void FilesForm::BuildSidebar(ui::HBox* pParent)
 {
-    m_pSidebar = new ui::VBox(this);
+    auto m_pSidebarOwner = std::make_unique<ui::VBox>(this);
+    m_pSidebar = m_pSidebarOwner.get();
     m_pSidebar->SetAttribute("width", "180");
     m_pSidebar->SetAttribute("height", "stretch");
     m_pSidebar->SetAttribute("padding", "8,10,8,10");
     m_pSidebar->SetBkColor(kSidebarBg);
 
-    ui::Label* pTitle = new ui::Label(this);
+    auto pTitleOwner = std::make_unique<ui::Label>(this);
+    ui::Label* pTitle = pTitleOwner.get();
     pTitle->SetText("位置");
     pTitle->SetAttribute("font", "system_12");
     pTitle->SetStateTextColor(ui::kControlStateNormal, kTextHint);
     pTitle->SetAttribute("text_align", "left,vcenter");
     pTitle->SetAttribute("height", "24");
     pTitle->SetMouseEnabled(false);
-    m_pSidebar->AddItem(pTitle);
+    m_pSidebar->AddOwnedItem(std::move(pTitleOwner));
 
     const char* home = std::getenv("HOME");
     const U8String homeDir(home != nullptr ? home : "/");
@@ -718,7 +748,8 @@ void FilesForm::BuildSidebar(ui::HBox* pParent)
     for (const Place& place : places) {
         // An icon and a label rather than the button's own text, so each place
         // gets the glyph it deserves.
-        ui::ButtonHBox* pItem = new ui::ButtonHBox(this);
+        auto pItemOwner = std::make_unique<ui::ButtonHBox>(this);
+        ui::ButtonHBox* pItem = pItemOwner.get();
         pItem->SetAttribute("width", "stretch");
         pItem->SetAttribute("height", "30");
         pItem->SetAttribute("margin", "0,1,0,1");
@@ -728,15 +759,17 @@ void FilesForm::BuildSidebar(ui::HBox* pParent)
         SetAllStateColors(pItem, kTransparent);
         SetRadius(pItem, 6, true);
 
-        ui::HBox* pIconCell = new ui::HBox(this);
+        auto pIconCellOwner = std::make_unique<ui::HBox>(this);
+        ui::HBox* pIconCell = pIconCellOwner.get();
         pIconCell->SetAttribute("width", "30");
         pIconCell->SetAttribute("height", "stretch");
         pIconCell->SetAttribute("child_align", "hcenter,vcenter");
         pIconCell->SetMouseEnabled(false);
-        pIconCell->AddItem(MakePlaceIcon(this, U8String(place.icon)));
-        pItem->AddItem(pIconCell);
+        pIconCell->AddOwnedItem(MakePlaceIcon(this, U8String(place.icon)));
+        pItem->AddOwnedItem(std::move(pIconCellOwner));
 
-        ui::Label* pText = new ui::Label(this);
+        auto pTextOwner = std::make_unique<ui::Label>(this);
+        ui::Label* pText = pTextOwner.get();
         pText->SetText(U8String(place.label));
         pText->SetAttribute("font", "system_14");
         pText->SetAttribute("text_align", "left,vcenter");
@@ -744,13 +777,13 @@ void FilesForm::BuildSidebar(ui::HBox* pParent)
         pText->SetAttribute("width", "stretch");
         pText->SetAttribute("height", "stretch");
         pText->SetMouseEnabled(false);
-        pItem->AddItem(pText);
+        pItem->AddOwnedItem(std::move(pTextOwner));
         const U8String path = place.path;
         pItem->AttachClick([this, path](const ui::EventArgs&) {
             Navigate(path);
             return true;
         });
-        m_pSidebar->AddItem(pItem);
+        m_pSidebar->AddOwnedItem(std::move(pItemOwner));
         m_pPlaceButtons.push_back(pItem);
         m_placePaths.push_back(place.path);
         if (place.path == m_curDir) {
@@ -770,12 +803,13 @@ void FilesForm::BuildSidebar(ui::HBox* pParent)
     // The sidebar's own record of where each button points, so the highlight
     // can follow navigation. Stored on the button's tooltip, which is unused
     // here and survives without another parallel array to keep in step.
-    pParent->AddItem(m_pSidebar);
+    pParent->AddOwnedItem(std::move(m_pSidebarOwner));
 }
 
 void FilesForm::BuildContent(ui::HBox* pParent)
 {
-    ui::VBox* pContent = new ui::VBox(this);
+    auto pContentOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pContent = pContentOwner.get();
     pContent->SetAttribute("width", "stretch");
     pContent->SetAttribute("height", "stretch");
     // Inset on the right so the list's scrollbar does not sit hard against the
@@ -787,7 +821,8 @@ void FilesForm::BuildContent(ui::HBox* pParent)
 
     // Column headings. Clicking one sorts by it and clicks again reverse it,
     // which is the one thing every file browser's list view shares.
-    m_pHeaderRow = new ui::HBox(this);
+    auto m_pHeaderRowOwner = std::make_unique<ui::HBox>(this);
+    m_pHeaderRow = m_pHeaderRowOwner.get();
     m_pHeaderRow->SetAttribute("width", "stretch");
     m_pHeaderRow->SetAttribute("height", "26");
     m_pHeaderRow->SetAttribute("padding", "8,0,8,0");
@@ -796,7 +831,8 @@ void FilesForm::BuildContent(ui::HBox* pParent)
     const char* kColumnNames[] = { "名称", "大小", "修改日期" };
     const int kColumnWidths[] = { 0, 110, 160 };   // 0 = stretch
     for (int i = 0; i < 3; ++i) {
-        ui::Button* pColumn = new ui::Button(this);
+        auto pColumnOwner = std::make_unique<ui::Button>(this);
+        ui::Button* pColumn = pColumnOwner.get();
         pColumn->SetAttribute("font", "system_12");
         pColumn->SetStateTextColor(ui::kControlStateNormal, kTextHint);
         pColumn->SetAttribute("text_align", "left,vcenter");
@@ -817,12 +853,13 @@ void FilesForm::BuildContent(ui::HBox* pParent)
             return true;
         });
         pColumn->SetText(U8String(kColumnNames[i]));
-        m_pHeaderRow->AddItem(pColumn);
+        m_pHeaderRow->AddOwnedItem(std::move(pColumnOwner));
         m_pColumnButtons[i] = pColumn;
     }
-    pContent->AddItem(m_pHeaderRow);
+    pContent->AddOwnedItem(std::move(m_pHeaderRowOwner));
 
-    m_pFileList = new ui::VScrollBox(this);
+    auto m_pFileListOwner = std::make_unique<ui::VScrollBox>(this);
+    m_pFileList = m_pFileListOwner.get();
     m_pFileList->SetAttribute("width", "stretch");
     m_pFileList->SetAttribute("height", "stretch");
     m_pFileList->SetBkColor(kListBg);
@@ -859,25 +896,25 @@ void FilesForm::BuildContent(ui::HBox* pParent)
         return true;
     });
 
-    pContent->AddItem(m_pFileList);
+    pContent->AddOwnedItem(std::move(m_pFileListOwner));
 
-    pParent->AddItem(pContent);
+    pParent->AddOwnedItem(std::move(pContentOwner));
 }
 
 void FilesForm::BuildStatusBar(ui::VBox* pRoot)
 {
-    ui::HBox* pStatus = new ui::HBox(this);
+    auto pStatusOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pStatus = pStatusOwner.get();
     pStatus->SetAttribute("height", "30");
     pStatus->SetAttribute("width", "stretch");
     pStatus->SetAttribute("padding", "12,0,12,0");
     pStatus->SetBkColor(kBarBg);
-    pStatus->AddItem(MakeHairline(this, false));
+    pStatus->AddOwnedItem(MakeHairline(this, false));
 
-    ui::HBox* pRow = new ui::HBox(this);
+    auto pRowOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pRow = pRowOwner.get();
     pRow->SetAttribute("width", "stretch");
     pRow->SetAttribute("height", "stretch");
-    pRow->AddItem(nullptr);
-    pRow->RemoveAllItems();
     // The bar and its row both hold blank pixels; a click on either one is a
     // click on nothing.  The two labels in the row are mouse-disabled, so a
     // click on their text falls through here too.
@@ -888,24 +925,27 @@ void FilesForm::BuildStatusBar(ui::VBox* pRoot)
 
     // The path takes whatever room is left; the counts get a fixed column so
     // neither squeezes the other off the end.
-    m_pStatusLabel = MakeStatusText(this, "", kTextBody, "left,vcenter");
+    auto m_pStatusLabelOwner = MakeStatusText(this, "", kTextBody, "left,vcenter");
+    m_pStatusLabel = m_pStatusLabelOwner.get();
     m_pStatusLabel->SetAttribute("width", "stretch");
-    pRow->AddItem(m_pStatusLabel);
-    m_pSelectionLabel = MakeStatusText(this, "", kTextHint, "right,vcenter");
+    pRow->AddOwnedItem(std::move(m_pStatusLabelOwner));
+    auto m_pSelectionLabelOwner = MakeStatusText(this, "", kTextHint, "right,vcenter");
+    m_pSelectionLabel = m_pSelectionLabelOwner.get();
     m_pSelectionLabel->SetAttribute("width", "200");
-    pRow->AddItem(m_pSelectionLabel);
+    pRow->AddOwnedItem(std::move(m_pSelectionLabelOwner));
 
-    pStatus->AddItem(pRow);
+    pStatus->AddOwnedItem(std::move(pRowOwner));
     pStatus->AttachButtonDown([this](const ui::EventArgs&) {
         ClearSelection();
         return true;
     });
-    pRoot->AddItem(pStatus);
+    pRoot->AddOwnedItem(std::move(pStatusOwner));
 }
 
-void FilesForm::BuildContextMenu()
+std::unique_ptr<ui::VBox> FilesForm::BuildContextMenu()
 {
-    m_pContextMenu = new ui::VBox(this);
+    auto m_pContextMenuOwner = std::make_unique<ui::VBox>(this);
+    m_pContextMenu = m_pContextMenuOwner.get();
     m_pContextMenu->SetFloat(true);
     m_pContextMenu->SetKeepFloatPos(true);
     m_pContextMenu->SetBkColor(kBarBg);
@@ -916,15 +956,17 @@ void FilesForm::BuildContextMenu()
     SetRadius(m_pContextMenu, 9, false);
     m_pContextMenu->SetPaintOrder(200);
     m_pContextMenu->SetVisible(false);
+    return m_pContextMenuOwner;
 }
 
 // The rename panel: a title, the field, a line for a refusal, and the two
 // buttons.  It is built with the window rather than on every rename because
 // dui measures a box when it is laid out, not when a child is added; a panel
 // filled on demand would show children with no size at all.
-void FilesForm::BuildRenamePanel()
+std::unique_ptr<ui::VBox> FilesForm::BuildRenamePanel()
 {
-    m_pRenamePanel = new ui::VBox(this);
+    auto m_pRenamePanelOwner = std::make_unique<ui::VBox>(this);
+    m_pRenamePanel = m_pRenamePanelOwner.get();
     m_pRenamePanel->SetFloat(true);
     m_pRenamePanel->SetKeepFloatPos(true);
     m_pRenamePanel->SetBkColor(kBarBg);
@@ -939,7 +981,8 @@ void FilesForm::BuildRenamePanel()
     m_pRenamePanel->SetPaintOrder(210);
     m_pRenamePanel->SetVisible(false);
 
-    ui::Label* pTitle = new ui::Label(this);
+    auto pTitleOwner = std::make_unique<ui::Label>(this);
+    ui::Label* pTitle = pTitleOwner.get();
     pTitle->SetText("重命名");
     pTitle->SetAttribute("font", "system_14");
     pTitle->SetStateTextColor(ui::kControlStateNormal, kTextDark);
@@ -947,9 +990,10 @@ void FilesForm::BuildRenamePanel()
     pTitle->SetAttribute("width", "stretch");
     pTitle->SetAttribute("height", "20");
     pTitle->SetMouseEnabled(false);
-    m_pRenamePanel->AddItem(pTitle);
+    m_pRenamePanel->AddOwnedItem(std::move(pTitleOwner));
 
-    m_pRenameEdit = new pollux::ImeRichEdit(this);
+    auto m_pRenameEditOwner = std::make_unique<pollux::ImeRichEdit>(this);
+    m_pRenameEdit = m_pRenameEditOwner.get();
     m_pRenameEdit->SetAttribute("width", "stretch");
     m_pRenameEdit->SetAttribute("height", "34");
     m_pRenameEdit->SetAttribute("margin", "0,8,0,0");
@@ -978,9 +1022,10 @@ void FilesForm::BuildRenamePanel()
         }
         return true;
     });
-    m_pRenamePanel->AddItem(m_pRenameEdit);
+    m_pRenamePanel->AddOwnedItem(std::move(m_pRenameEditOwner));
 
-    m_pRenameError = new ui::Label(this);
+    auto m_pRenameErrorOwner = std::make_unique<ui::Label>(this);
+    m_pRenameError = m_pRenameErrorOwner.get();
     m_pRenameError->SetText("");
     m_pRenameError->SetAttribute("font", "system_12");
     m_pRenameError->SetStateTextColor(ui::kControlStateNormal, "#FFFF453A");
@@ -989,36 +1034,41 @@ void FilesForm::BuildRenamePanel()
     m_pRenameError->SetAttribute("height", "18");
     m_pRenameError->SetAttribute("margin", "0,4,0,0");
     m_pRenameError->SetMouseEnabled(false);
-    m_pRenamePanel->AddItem(m_pRenameError);
+    m_pRenamePanel->AddOwnedItem(std::move(m_pRenameErrorOwner));
 
-    ui::HBox* pActions = new ui::HBox(this);
+    auto pActionsOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pActions = pActionsOwner.get();
     pActions->SetAttribute("width", "stretch");
     pActions->SetAttribute("height", "32");
     pActions->SetAttribute("margin", "0,8,0,0");
 
-    ui::Control* pSpacer = new ui::Control(this);
+    auto pSpacerOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pSpacer = pSpacerOwner.get();
     pSpacer->SetAttribute("width", "stretch");
     pSpacer->SetMouseEnabled(false);
-    pActions->AddItem(pSpacer);
+    pActions->AddOwnedItem(std::move(pSpacerOwner));
 
-    ui::Button* pCancel = MakePanelButton(this, "取消", false, 76);
+    auto pCancelOwner = MakePanelButton(this, "取消", false, 76);
+    ui::Button* pCancel = pCancelOwner.get();
     pCancel->SetAttribute("valign", "center");
     pCancel->AttachClick([this](const ui::EventArgs&) {
         HideRenamePanel();
         return true;
     });
-    pActions->AddItem(pCancel);
+    pActions->AddOwnedItem(std::move(pCancelOwner));
 
-    ui::Button* pConfirm = MakePanelButton(this, "重命名", true, 88);
+    auto pConfirmOwner = MakePanelButton(this, "重命名", true, 88);
+    ui::Button* pConfirm = pConfirmOwner.get();
     pConfirm->SetAttribute("valign", "center");
     pConfirm->SetAttribute("margin", "8,0,0,0");
     pConfirm->AttachClick([this](const ui::EventArgs&) {
         CommitRename();
         return true;
     });
-    pActions->AddItem(pConfirm);
+    pActions->AddOwnedItem(std::move(pConfirmOwner));
 
-    m_pRenamePanel->AddItem(pActions);
+    m_pRenamePanel->AddOwnedItem(std::move(pActionsOwner));
+    return m_pRenamePanelOwner;
 }
 
 void FilesForm::ShowRenamePanel(size_t index, const ui::UiPoint& pt)
@@ -1387,14 +1437,16 @@ void FilesForm::ReloadList()
         ui::HBox* pRow = nullptr;
         for (size_t i = 0; i < m_entries.size(); ++i) {
             if (i % columns == 0) {
-                pRow = new ui::HBox(this);
+                auto pRowOwner = std::make_unique<ui::HBox>(this);
+                pRow = pRowOwner.get();
                 pRow->SetAttribute("width", "stretch");
                 pRow->SetAttribute("height", Num(kIconTileH));
-                m_pFileList->AddItem(pRow);
+                m_pFileList->AddOwnedItem(std::move(pRowOwner));
             }
             const Entry& entry = m_entries[i];
 
-            ui::ButtonVBox* pTile = new ui::ButtonVBox(this);
+            auto pTileOwner = std::make_unique<ui::ButtonVBox>(this);
+            ui::ButtonVBox* pTile = pTileOwner.get();
             pTile->SetAttribute("width", Num(kIconTileW));
             pTile->SetAttribute("height", Num(kIconTileH));
             pTile->SetAttribute("margin", "4,4,4,4");
@@ -1405,7 +1457,8 @@ void FilesForm::ReloadList()
             SetAllStateColors(pTile, IsSelected(i) ? kRowSelected : kTransparent);
             SetRadius(pTile, 8, true);
 
-            ui::HBox* pIconCell = new ui::HBox(this);
+            auto pIconCellOwner = std::make_unique<ui::HBox>(this);
+            ui::HBox* pIconCell = pIconCellOwner.get();
             pIconCell->SetAttribute("width", Num(kIconTileW - 8));
             pIconCell->SetAttribute("height", "56");
             pIconCell->SetAttribute("halign", "center");
@@ -1415,11 +1468,12 @@ void FilesForm::ReloadList()
             // the two do not line up.
             pIconCell->SetAttribute("child_align", "hcenter,vcenter");
             pIconCell->SetMouseEnabled(false);
-            pIconCell->AddItem(entry.isDir ? MakeFolderIcon(this, 42)
+            pIconCell->AddOwnedItem(entry.isDir ? MakeFolderIcon(this, 42)
                                            : MakeFileIcon(this, 42));
-            pTile->AddItem(pIconCell);
+            pTile->AddOwnedItem(std::move(pIconCellOwner));
 
-            ui::Label* pName = new ui::Label(this);
+            auto pNameOwner = std::make_unique<ui::Label>(this);
+            ui::Label* pName = pNameOwner.get();
             pName->SetText(entry.name);
             pName->SetAttribute("font", "system_12");
             pName->SetStateTextColor(ui::kControlStateNormal,
@@ -1429,7 +1483,7 @@ void FilesForm::ReloadList()
             pName->SetAttribute("height", "34");
             pName->SetAttribute("halign", "center");
             pName->SetMouseEnabled(false);
-            pTile->AddItem(pName);
+            pTile->AddOwnedItem(std::move(pNameOwner));
 
             pTile->AttachClick([this, i](const ui::EventArgs& args) {
                 SelectRow(i, args.modifierKey);
@@ -1445,7 +1499,7 @@ void FilesForm::ReloadList()
                 ShowEntryMenu(i, args.ptMouse);
                 return true;
             });
-            pRow->AddItem(pTile);
+            pRow->AddOwnedItem(std::move(pTileOwner));
         }
         SyncScrollRange(m_pFileList);
         UpdateStatus();
@@ -1455,7 +1509,8 @@ void FilesForm::ReloadList()
     // Report view: icon, name, size, modified.
     for (size_t i = 0; i < m_entries.size(); ++i) {
         const Entry& entry = m_entries[i];
-        ui::ButtonHBox* pRow = new ui::ButtonHBox(this);
+        auto pRowOwner = std::make_unique<ui::ButtonHBox>(this);
+        ui::ButtonHBox* pRow = pRowOwner.get();
         pRow->SetAttribute("height", Num(kRowHeight));
         pRow->SetAttribute("width", "stretch");
         pRow->SetAttribute("padding", "10,0,10,0");
@@ -1463,16 +1518,18 @@ void FilesForm::ReloadList()
         SetRadius(pRow, 6, true);
         pRow->SetAttribute("cursor_type", "hand");
 
-        ui::HBox* pIconCell = new ui::HBox(this);
+        auto pIconCellOwner = std::make_unique<ui::HBox>(this);
+        ui::HBox* pIconCell = pIconCellOwner.get();
         pIconCell->SetAttribute("width", "32");
         pIconCell->SetAttribute("height", "stretch");
         pIconCell->SetAttribute("child_align", "hcenter,vcenter");
         pIconCell->SetMouseEnabled(false);
-        pIconCell->AddItem(entry.isDir ? MakeFolderIcon(this, 20)
+        pIconCell->AddOwnedItem(entry.isDir ? MakeFolderIcon(this, 20)
                                        : MakeFileIcon(this, 20));
-        pRow->AddItem(pIconCell);
+        pRow->AddOwnedItem(std::move(pIconCellOwner));
 
-        ui::Label* pName = new ui::Label(this);
+        auto pNameOwner = std::make_unique<ui::Label>(this);
+        ui::Label* pName = pNameOwner.get();
         pName->SetText(entry.name);
         pName->SetAttribute("font", "system_14");
         pName->SetStateTextColor(ui::kControlStateNormal,
@@ -1481,9 +1538,10 @@ void FilesForm::ReloadList()
         pName->SetAttribute("width", "stretch");
         pName->SetAttribute("height", "stretch");
         pName->SetMouseEnabled(false);
-        pRow->AddItem(pName);
+        pRow->AddOwnedItem(std::move(pNameOwner));
 
-        ui::Label* pSize = new ui::Label(this);
+        auto pSizeOwner = std::make_unique<ui::Label>(this);
+        ui::Label* pSize = pSizeOwner.get();
         pSize->SetText(entry.isDir ? "—" : FormatSize(entry.size));
         pSize->SetAttribute("font", "system_13");
         pSize->SetStateTextColor(ui::kControlStateNormal, kTextHint);
@@ -1491,9 +1549,10 @@ void FilesForm::ReloadList()
         pSize->SetAttribute("width", "110");
         pSize->SetAttribute("height", "stretch");
         pSize->SetMouseEnabled(false);
-        pRow->AddItem(pSize);
+        pRow->AddOwnedItem(std::move(pSizeOwner));
 
-        ui::Label* pTime = new ui::Label(this);
+        auto pTimeOwner = std::make_unique<ui::Label>(this);
+        ui::Label* pTime = pTimeOwner.get();
         pTime->SetText(entry.mtime);
         pTime->SetAttribute("font", "system_13");
         pTime->SetStateTextColor(ui::kControlStateNormal, kTextHint);
@@ -1501,7 +1560,7 @@ void FilesForm::ReloadList()
         pTime->SetAttribute("width", "160");
         pTime->SetAttribute("height", "stretch");
         pTime->SetMouseEnabled(false);
-        pRow->AddItem(pTime);
+        pRow->AddOwnedItem(std::move(pTimeOwner));
 
         pRow->AttachClick([this, i](const ui::EventArgs& args) {
             SelectRow(i, args.modifierKey);
@@ -1516,7 +1575,7 @@ void FilesForm::ReloadList()
             return true;
         });
 
-        m_pFileList->AddItem(pRow);
+        m_pFileList->AddOwnedItem(std::move(pRowOwner));
     }
 
     SyncScrollRange(m_pFileList);
@@ -1647,8 +1706,9 @@ void FilesForm::ShowEntryMenu(size_t index, const ui::UiPoint& pt)
 
     const size_t row = index;
     for (const Action& action : actions) {
-        ui::Button* pItem = MakeMenuRow(this, U8String(action.label),
+        auto pItemOwner = MakeMenuRow(this, U8String(action.label),
                                         action.danger);
+        ui::Button* pItem = pItemOwner.get();
         const int id = action.id;
         pItem->AttachClick([this, row, id, pt](const ui::EventArgs&) {
             HideContextMenu();
@@ -1690,7 +1750,7 @@ void FilesForm::ShowEntryMenu(size_t index, const ui::UiPoint& pt)
             }
             return true;
         });
-        m_pContextMenu->AddItem(pItem);
+        m_pContextMenu->AddOwnedItem(std::move(pItemOwner));
     }
 
     const int width = 180;
@@ -1710,7 +1770,8 @@ void FilesForm::ShowBackgroundMenu(const ui::UiPoint& pt)
     // "粘贴" keeps its place when the clipboard is empty -- greyed out, as in
     // Explorer -- rather than disappearing, so the menu does not change shape
     // under the pointer as copies come and go.
-    ui::Button* pPaste = MakeMenuRow(this, "粘贴", false);
+    auto pPasteOwner = MakeMenuRow(this, "粘贴", false);
+    ui::Button* pPaste = pPasteOwner.get();
     if (m_clipboard.empty()) {
         pPaste->SetEnabled(false);
         pPaste->SetStateTextColor(ui::kControlStateNormal, kTextHint);
@@ -1723,23 +1784,25 @@ void FilesForm::ShowBackgroundMenu(const ui::UiPoint& pt)
             return true;
         });
     }
-    m_pContextMenu->AddItem(pPaste);
+    m_pContextMenu->AddOwnedItem(std::move(pPasteOwner));
 
-    ui::Button* pNewFolder = MakeMenuRow(this, "新建文件夹", false);
+    auto pNewFolderOwner = MakeMenuRow(this, "新建文件夹", false);
+    ui::Button* pNewFolder = pNewFolderOwner.get();
     pNewFolder->AttachClick([this](const ui::EventArgs&) {
         HideContextMenu();
         NewFolder();
         return true;
     });
-    m_pContextMenu->AddItem(pNewFolder);
+    m_pContextMenu->AddOwnedItem(std::move(pNewFolderOwner));
 
-    ui::Button* pRefresh = MakeMenuRow(this, "刷新", false);
+    auto pRefreshOwner = MakeMenuRow(this, "刷新", false);
+    ui::Button* pRefresh = pRefreshOwner.get();
     pRefresh->AttachClick([this](const ui::EventArgs&) {
         HideContextMenu();
         Refresh();
         return true;
     });
-    m_pContextMenu->AddItem(pRefresh);
+    m_pContextMenu->AddOwnedItem(std::move(pRefreshOwner));
 
     PlaceMenuAt(180, 6 * 2 + 30 * 3, pt);
 }
@@ -1798,7 +1861,8 @@ void FilesForm::ShowProperties(size_t index)
     }
 
     m_pContextMenu->RemoveAllItems();
-    ui::Label* pTitle = new ui::Label(this);
+    auto pTitleOwner = std::make_unique<ui::Label>(this);
+    ui::Label* pTitle = pTitleOwner.get();
     pTitle->SetText(entry.name);
     pTitle->SetAttribute("font", "system_14");
     pTitle->SetStateTextColor(ui::kControlStateNormal, kTextDark);
@@ -1807,7 +1871,7 @@ void FilesForm::ShowProperties(size_t index)
     pTitle->SetAttribute("width", "stretch");
     pTitle->SetAttribute("height", "26");
     pTitle->SetMouseEnabled(false);
-    m_pContextMenu->AddItem(pTitle);
+    m_pContextMenu->AddOwnedItem(std::move(pTitleOwner));
 
     struct Row { const char* label; U8String value; };
     std::vector<Row> rows;
@@ -1822,12 +1886,14 @@ void FilesForm::ShowProperties(size_t index)
     rows.push_back({ "位置", m_curDir });
 
     for (const Row& row : rows) {
-        ui::HBox* pLine = new ui::HBox(this);
+        auto pLineOwner = std::make_unique<ui::HBox>(this);
+        ui::HBox* pLine = pLineOwner.get();
         pLine->SetAttribute("width", "stretch");
         pLine->SetAttribute("height", "22");
         pLine->SetMouseEnabled(false);
 
-        ui::Label* pKey = new ui::Label(this);
+        auto pKeyOwner = std::make_unique<ui::Label>(this);
+        ui::Label* pKey = pKeyOwner.get();
         pKey->SetText(U8String(row.label));
         pKey->SetAttribute("font", "system_12");
         pKey->SetStateTextColor(ui::kControlStateNormal, kTextHint);
@@ -1836,9 +1902,10 @@ void FilesForm::ShowProperties(size_t index)
         pKey->SetAttribute("width", "70");
         pKey->SetAttribute("height", "stretch");
         pKey->SetMouseEnabled(false);
-        pLine->AddItem(pKey);
+        pLine->AddOwnedItem(std::move(pKeyOwner));
 
-        ui::Label* pValue = new ui::Label(this);
+        auto pValueOwner = std::make_unique<ui::Label>(this);
+        ui::Label* pValue = pValueOwner.get();
         pValue->SetText(row.value);
         pValue->SetAttribute("font", "system_12");
         pValue->SetStateTextColor(ui::kControlStateNormal, kTextBody);
@@ -1846,9 +1913,9 @@ void FilesForm::ShowProperties(size_t index)
         pValue->SetAttribute("width", "stretch");
         pValue->SetAttribute("height", "stretch");
         pValue->SetMouseEnabled(false);
-        pLine->AddItem(pValue);
+        pLine->AddOwnedItem(std::move(pValueOwner));
 
-        m_pContextMenu->AddItem(pLine);
+        m_pContextMenu->AddOwnedItem(std::move(pLineOwner));
     }
 
     ui::UiRect client;

@@ -5,6 +5,7 @@
 #include "PolluxSessionEnv.h"
 #include "PolluxPaths.h"
 #include "dui/Utils/AppEntry.h"
+#include <memory>
 
 /** App: FrameworkThread subclass that serves as the DUI_APP_ENTRY target.
  *  Launches the PolluxOS desktop shell (fullscreen dui window on the wlroots compositor).
@@ -33,16 +34,16 @@ private:
         // made in System Settings survives a restart.
         pollux::ApplyLanguage();
 
-        PolluxOSForm* window = new PolluxOSForm();
+        auto window = std::make_unique<PolluxOSForm>();
         window->CreateWnd(nullptr, ui::WindowCreateParam("PolluxOS Desktop", true));
         window->PostQuitMsgWhenClosed(true);
         window->ShowWindow(ui::kSW_SHOW_NORMAL);
 
-        PolluxOSForm* dock = new PolluxOSForm(true, window);
+        auto dock = std::make_unique<PolluxOSForm>(true, window.get());
         dock->CreateWnd(nullptr, ui::WindowCreateParam("PolluxOS Dock", true));
         dock->PostQuitMsgWhenClosed(false);
 
-        PolluxOSForm* menuBar = new PolluxOSForm(false, window, true);
+        auto menuBar = std::make_unique<PolluxOSForm>(false, window.get(), true);
         menuBar->CreateWnd(nullptr, ui::WindowCreateParam("PolluxOS MenuBar", true));
         menuBar->PostQuitMsgWhenClosed(false);
 
@@ -53,6 +54,9 @@ private:
         // that visible gap.
         dock->ShowWindow(ui::kSW_SHOW_NORMAL);
         menuBar->ShowWindow(ui::kSW_SHOW_NORMAL);
+        window.release();
+        dock.release();
+        menuBar.release();
     }
 
     virtual void OnCleanup() override

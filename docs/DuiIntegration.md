@@ -118,12 +118,15 @@ Track each patch in [the patch register](../patches/dui/README.md):
   valid. The update changes default ownership paths, removes the SDL backend,
   reorganizes the documentation tree and defaults `DUI_BUILD_TESTS` to `ON`
   with a Catch2 download. PolluxOS keeps no upstream fork or temporary patch.
-- **PolluxDesk changes:** forms hand their root tree over with
-  `AttachBoxOwned`; the IME candidate strip, shared menu panel, settings
-  panels, LaunchPad pager and Space columns use explicit owned/detached
-  transfers; the Docs browser recursively lists the reorganized dui manual;
-  `make dui` passes `-DDUI_BUILD_TESTS=OFF -DDUI_BUILD_CEF_EXAMPLES=OFF` to
-  remain offline; installed dui docs exclude JSON audit ledgers.
+- **PolluxDesk changes:** every control is constructed with
+  `std::make_unique` and transferred with explicit owned APIs
+  (`AddOwnedItem`, `AttachBoxOwned`, and `DetachOwnedItem` for dynamic
+  removals); helper factories return `std::unique_ptr`, and no legacy
+  `AddItem`/`AttachBox` call or raw `new` control remains. Window objects use
+  `make_unique` before `release()` hands their lifecycle to dui. The Docs
+  browser recursively lists the reorganized dui manual; `make dui` passes
+  `-DDUI_BUILD_TESTS=OFF -DDUI_BUILD_CEF_EXAMPLES=OFF` to remain offline;
+  installed dui docs exclude JSON audit ledgers.
 - **Verification:** host portable checks (`sh scripts/check.sh`: shell syntax,
   Markdown links, path hygiene, header and mocked-service tests) passed on
   macOS. FreeBSD Debug/Release builds, installed-SDK consumer verification,

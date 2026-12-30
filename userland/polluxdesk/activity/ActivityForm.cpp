@@ -248,7 +248,8 @@ void ActivityForm::SetRadius(ui::Control* pControl, int radius, bool interactive
 ui::Label* ActivityForm::AddLabel(ui::Box* pParent, const U8String& text,
                                   const U8String& font, const U8String& colour)
 {
-    ui::Label* pLabel = new ui::Label(this);
+    auto pLabelOwner = std::make_unique<ui::Label>(this);
+    ui::Label* pLabel = pLabelOwner.get();
     pLabel->SetText(text);
     pLabel->SetAttribute("font", font);
     // SetStateTextColor rather than the "text_color" attribute: that attribute
@@ -257,13 +258,14 @@ ui::Label* ActivityForm::AddLabel(ui::Box* pParent, const U8String& text,
     pLabel->SetStateTextColor(ui::kControlStateNormal, colour);
     pLabel->SetAttribute("text_align", "left,vcenter");
     pLabel->SetMouseEnabled(false);
-    pParent->AddItem(pLabel);
+    pParent->AddOwnedItem(std::move(pLabelOwner));
     return pLabel;
 }
 
 ui::VBox* ActivityForm::AddCard(ui::Box* pParent, const U8String& height)
 {
-    ui::VBox* pCard = new ui::VBox(this);
+    auto pCardOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pCard = pCardOwner.get();
     pCard->SetAttribute("height", height);
     pCard->SetAttribute("width", "stretch");
     pCard->SetBkColor(m_pal.cardBg);
@@ -271,19 +273,21 @@ ui::VBox* ActivityForm::AddCard(ui::Box* pParent, const U8String& height)
     pCard->SetAttribute("border_size", "1");
     pCard->SetAttribute("padding", "8,6,8,6");
     SetRadius(pCard, 10, false);
-    pParent->AddItem(pCard);
+    pParent->AddOwnedItem(std::move(pCardOwner));
     return pCard;
 }
 
 ui::Label* ActivityForm::AddLegend(ui::Box* pParent, const U8String& colour,
                                    const U8String& text, const U8String& width)
 {
-    ui::HBox* pItem = new ui::HBox(this);
+    auto pItemOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pItem = pItemOwner.get();
     pItem->SetAttribute("width", width);
     pItem->SetAttribute("height", "22");
     pItem->SetAttribute("child_align", "vcenter");
 
-    ui::Control* pDot = new ui::Control(this);
+    auto pDotOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pDot = pDotOwner.get();
     pDot->SetAttribute("width", "8");
     pDot->SetAttribute("height", "8");
     pDot->SetAttribute("margin", "0,0,6,0");
@@ -293,11 +297,11 @@ ui::Label* ActivityForm::AddLegend(ui::Box* pParent, const U8String& colour,
     pDot->SetBkColor(colour);
     SetRadius(pDot, 4, false);
     pDot->SetMouseEnabled(false);
-    pItem->AddItem(pDot);
+    pItem->AddOwnedItem(std::move(pDotOwner));
 
     ui::Label* pLabel = AddLabel(pItem, text, "system_12", m_pal.textBody);
     pLabel->SetAttribute("width", "stretch");
-    pParent->AddItem(pItem);
+    pParent->AddOwnedItem(std::move(pItemOwner));
     return pLabel;
 }
 
@@ -343,17 +347,19 @@ void ActivityForm::BuildUi()
 
     BuildHeader(pRoot);
 
-    ui::Control* pHairline = new ui::Control(this);
+    auto pHairlineOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pHairline = pHairlineOwner.get();
     pHairline->SetAttribute("height", "1");
     pHairline->SetAttribute("width", "stretch");
     pHairline->SetBkColor(m_pal.hairline);
     pHairline->SetMouseEnabled(false);
-    pRoot->AddItem(pHairline);
+    pRoot->AddOwnedItem(std::move(pHairlineOwner));
 
-    ui::VBox* pBody = new ui::VBox(this);
+    auto pBodyOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pBody = pBodyOwner.get();
     pBody->SetAttribute("height", "stretch");
     pBody->SetAttribute("padding", "16,10,16,6");
-    pRoot->AddItem(pBody);
+    pRoot->AddOwnedItem(std::move(pBodyOwner));
 
     auto panelHostOwner = std::make_unique<ui::VBox>(this);
     m_pPanelHost = panelHostOwner.get();
@@ -372,26 +378,29 @@ void ActivityForm::BuildUi()
 
 void ActivityForm::BuildHeader(ui::VBox* pRoot)
 {
-    m_pHeader = new ui::HBox(this);
+    auto m_pHeaderOwner = std::make_unique<ui::HBox>(this);
+    m_pHeader = m_pHeaderOwner.get();
     m_pHeader->SetAttribute("height", "56");
     m_pHeader->SetBkColor(m_pal.windowBg);
     m_pHeader->SetAttribute("padding", "16,0,16,0");
     m_pHeader->SetAttribute("child_align", "vcenter");
-    pRoot->AddItem(m_pHeader);
+    pRoot->AddOwnedItem(std::move(m_pHeaderOwner));
 
     // A segmented control, built out of buttons: dui's own Combo opens a second
     // window, and this backend routes input to one window per process.
-    m_pTabs = new ui::HBox(this);
+    auto m_pTabsOwner = std::make_unique<ui::HBox>(this);
+    m_pTabs = m_pTabsOwner.get();
     m_pTabs->SetAttribute("width", "auto");
     m_pTabs->SetAttribute("height", "32");
     m_pTabs->SetBkColor(m_pal.tabTrack);
     m_pTabs->SetAttribute("padding", "2,2,2,2");
     m_pTabs->SetAttribute("child_align", "vcenter");
     SetRadius(m_pTabs, 8, false);
-    m_pHeader->AddItem(m_pTabs);
+    m_pHeader->AddOwnedItem(std::move(m_pTabsOwner));
 
     for (int i = 0; i < kPanelCount; ++i) {
-        ui::Button* pTab = new ui::Button(this);
+        auto pTabOwner = std::make_unique<ui::Button>(this);
+        ui::Button* pTab = pTabOwner.get();
         pTab->SetText(U8String(kPanelTitles[i]));
         pTab->SetAttribute("font", "system_14");
         pTab->SetAttribute("width", "78");
@@ -408,14 +417,15 @@ void ActivityForm::BuildHeader(ui::VBox* pRoot)
             }
             return true;
         });
-        m_pTabs->AddItem(pTab);
+        m_pTabs->AddOwnedItem(std::move(pTabOwner));
         m_pTabButtons[i] = pTab;
     }
 
-    ui::Control* pSpacer = new ui::Control(this);
+    auto pSpacerOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pSpacer = pSpacerOwner.get();
     pSpacer->SetAttribute("width", "stretch");
     pSpacer->SetMouseEnabled(false);
-    m_pHeader->AddItem(pSpacer);
+    m_pHeader->AddOwnedItem(std::move(pSpacerOwner));
 
     m_pHostLabel = AddLabel(m_pHeader, "", "system_12", m_pal.textHint);
     m_pHostLabel->SetAttribute("width", "auto");
@@ -432,7 +442,8 @@ void ActivityForm::BuildHeader(ui::VBox* pRoot)
 
 void ActivityForm::BuildProcessCard(ui::VBox* pRoot)
 {
-    ui::VBox* pCard = new ui::VBox(this);
+    auto pCardOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pCard = pCardOwner.get();
     pCard->SetAttribute("height", Num(30 + kProcessRows * 22));
     pCard->SetAttribute("width", "stretch");
     pCard->SetBkColor(m_pal.cardBg);
@@ -441,10 +452,11 @@ void ActivityForm::BuildProcessCard(ui::VBox* pRoot)
     pCard->SetAttribute("padding", "6,0,6,4");
     pCard->SetAttribute("margin", "0,8,0,0");
     SetRadius(pCard, 10, false);
-    pRoot->AddItem(pCard);
+    pRoot->AddOwnedItem(std::move(pCardOwner));
 
     // Column titles, each one a button that sorts by its column.
-    ui::HBox* pHeaderRow = new ui::HBox(this);
+    auto pHeaderRowOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pHeaderRow = pHeaderRowOwner.get();
     pHeaderRow->SetAttribute("height", "26");
     pHeaderRow->SetAttribute("width", "stretch");
     pHeaderRow->SetBkColor(m_pal.headerBg);
@@ -452,10 +464,11 @@ void ActivityForm::BuildProcessCard(ui::VBox* pRoot)
     pHeaderRow->SetAttribute("bottom_border_size", "1");
     pHeaderRow->SetAttribute("padding", "6,0,6,0");
     SetRadius(pHeaderRow, 6, false);
-    pCard->AddItem(pHeaderRow);
+    pCard->AddOwnedItem(std::move(pHeaderRowOwner));
 
     for (int c = 0; c < kColCount; ++c) {
-        ui::Button* pColumn = new ui::Button(this);
+        auto pColumnOwner = std::make_unique<ui::Button>(this);
+        ui::Button* pColumn = pColumnOwner.get();
         pColumn->SetAttribute("font", "system_12");
         pColumn->SetStateTextColor(ui::kControlStateNormal, m_pal.textHint);
         pColumn->SetAttribute("text_align", U8String(kColumnDefs[c].align));
@@ -470,7 +483,7 @@ void ActivityForm::BuildProcessCard(ui::VBox* pRoot)
             SetSortColumn(column);
             return true;
         });
-        pHeaderRow->AddItem(pColumn);
+        pHeaderRow->AddOwnedItem(std::move(pColumnOwner));
         m_pColumnButtons[c] = pColumn;
     }
     m_pProcessEmpty = AddLabel(pCard, "没有可显示的进程", "system_12",
@@ -483,13 +496,14 @@ void ActivityForm::BuildProcessCard(ui::VBox* pRoot)
     // size and could not be clicked or read.
     for (int r = 0; r < kProcessRows; ++r) {
         ProcessRow row;
-        row.box = new ui::HBox(this);
+        auto row_boxOwner = std::make_unique<ui::HBox>(this);
+        row.box = row_boxOwner.get();
         row.box->SetAttribute("height", "22");
         row.box->SetAttribute("width", "stretch");
         row.box->SetAttribute("padding", "6,0,6,0");
         row.box->SetBkColor((r % 2) != 0 ? m_pal.rowAlternate : "#00000000");
         row.box->SetMouseEnabled(false);
-        pCard->AddItem(row.box);
+        pCard->AddOwnedItem(std::move(row_boxOwner));
 
         for (int c = 0; c < kColCount; ++c) {
             ui::Label* pCell = AddLabel(row.box, "", "system_12",
@@ -506,11 +520,12 @@ void ActivityForm::BuildProcessCard(ui::VBox* pRoot)
 
 void ActivityForm::BuildStatusBar(ui::VBox* pRoot)
 {
-    ui::HBox* pBar = new ui::HBox(this);
+    auto pBarOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pBar = pBarOwner.get();
     pBar->SetAttribute("height", "28");
     pBar->SetBkColor(m_pal.windowBg);
     pBar->SetAttribute("padding", "16,0,16,0");
-    pRoot->AddItem(pBar);
+    pRoot->AddOwnedItem(std::move(pBarOwner));
 
     m_pStatusLeft = AddLabel(pBar, "", "system_12", m_pal.textHint);
     m_pStatusLeft->SetAttribute("width", "stretch");
@@ -579,10 +594,11 @@ void ActivityForm::UpdateTabStyles()
 
 void ActivityForm::BuildCpuPanel(ui::VBox* pPanel)
 {
-    ui::HBox* pTitleRow = new ui::HBox(this);
+    auto pTitleRowOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pTitleRow = pTitleRowOwner.get();
     pTitleRow->SetAttribute("height", "26");
     pTitleRow->SetAttribute("width", "stretch");
-    pPanel->AddItem(pTitleRow);
+    pPanel->AddOwnedItem(std::move(pTitleRowOwner));
 
     ui::Label* pTitle = AddLabel(pTitleRow, "CPU 负载", "system_bold_16",
                                  m_pal.textStrong);
@@ -594,19 +610,21 @@ void ActivityForm::BuildCpuPanel(ui::VBox* pPanel)
 
     ui::VBox* pGraphCard = AddCard(pPanel, "stretch");
     pGraphCard->SetAttribute("margin", "0,4,0,6");
-    m_pCpuGraph = new activity::HistoryGraph(this);
+    auto m_pCpuGraphOwner = std::make_unique<activity::HistoryGraph>(this);
+    m_pCpuGraph = m_pCpuGraphOwner.get();
     m_pCpuGraph->SetAttribute("height", "stretch");
     m_pCpuGraph->SetAttribute("width", "stretch");
     m_pCpuGraph->SetBkColor(m_pal.cardBg);
     m_pCpuGraph->SetColours(m_pal.cpuUser, WithAlpha(m_pal.cpuUser, "55"),
                             WithAlpha(m_pal.cpuUser, "00"), m_pal.grid);
-    pGraphCard->AddItem(m_pCpuGraph);
+    pGraphCard->AddOwnedItem(std::move(m_pCpuGraphOwner));
 
     // Legend: the readings the graph is made of.
-    ui::HBox* pLegend = new ui::HBox(this);
+    auto pLegendOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pLegend = pLegendOwner.get();
     pLegend->SetAttribute("height", "24");
     pLegend->SetAttribute("width", "stretch");
-    pPanel->AddItem(pLegend);
+    pPanel->AddOwnedItem(std::move(pLegendOwner));
     m_pCpuLegend.push_back(AddLegend(pLegend, m_pal.cpuUser, "用户 —",
                                      "120"));
     m_pCpuLegend.push_back(AddLegend(pLegend, m_pal.cpuSystem, "系统 —",
@@ -622,37 +640,41 @@ void ActivityForm::BuildCpuPanel(ui::VBox* pPanel)
     const int columns = ncpu > 1 ? kCoreColumns : 1;
     const int rows = (ncpu + columns - 1) / columns;
 
-    ui::HBox* pCores = new ui::HBox(this);
+    auto pCoresOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pCores = pCoresOwner.get();
     pCores->SetAttribute("height", Num(rows * 20));
     pCores->SetAttribute("width", "stretch");
-    pPanel->AddItem(pCores);
+    pPanel->AddOwnedItem(std::move(pCoresOwner));
 
     for (int column = 0; column < columns; ++column) {
-        ui::VBox* pColumn = new ui::VBox(this);
+        auto pColumnOwner = std::make_unique<ui::VBox>(this);
+        ui::VBox* pColumn = pColumnOwner.get();
         pColumn->SetAttribute("width", "stretch");
         pColumn->SetAttribute("margin", "0,0,8,0");
-        pCores->AddItem(pColumn);
+        pCores->AddOwnedItem(std::move(pColumnOwner));
 
         for (int row = 0; row < rows; ++row) {
             const int core = column * rows + row;
             if (core >= ncpu) {
                 break;
             }
-            ui::HBox* pRow = new ui::HBox(this);
+            auto pRowOwner = std::make_unique<ui::HBox>(this);
+            ui::HBox* pRow = pRowOwner.get();
             pRow->SetAttribute("height", "20");
             pRow->SetAttribute("width", "stretch");
             pRow->SetAttribute("child_align", "vcenter");
-            pColumn->AddItem(pRow);
+            pColumn->AddOwnedItem(std::move(pRowOwner));
 
             ui::Label* pName = AddLabel(pRow, "CPU " + Num(core),
                                         "system_12", m_pal.textHint);
             pName->SetAttribute("width", "52");
 
-            activity::MeterBar* pBar = new activity::MeterBar(this);
+            auto pBarOwner = std::make_unique<activity::MeterBar>(this);
+            activity::MeterBar* pBar = pBarOwner.get();
             pBar->SetAttribute("width", "stretch");
             pBar->SetAttribute("height", "8");
             pBar->SetColours(m_pal.track, m_pal.cpuUser);
-            pRow->AddItem(pBar);
+            pRow->AddOwnedItem(std::move(pBarOwner));
             m_pCoreBars.push_back(pBar);
 
             ui::Label* pReading = AddLabel(pRow, "—", "system_12",
@@ -666,10 +688,11 @@ void ActivityForm::BuildCpuPanel(ui::VBox* pPanel)
 
 void ActivityForm::BuildMemoryPanel(ui::VBox* pPanel)
 {
-    ui::HBox* pTitleRow = new ui::HBox(this);
+    auto pTitleRowOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pTitleRow = pTitleRowOwner.get();
     pTitleRow->SetAttribute("height", "26");
     pTitleRow->SetAttribute("width", "stretch");
-    pPanel->AddItem(pTitleRow);
+    pPanel->AddOwnedItem(std::move(pTitleRowOwner));
 
     ui::Label* pTitle = AddLabel(pTitleRow, "内存压力", "system_bold_16",
                                  m_pal.textStrong);
@@ -681,37 +704,41 @@ void ActivityForm::BuildMemoryPanel(ui::VBox* pPanel)
 
     ui::VBox* pGraphCard = AddCard(pPanel, "stretch");
     pGraphCard->SetAttribute("margin", "0,4,0,6");
-    m_pMemGraph = new activity::HistoryGraph(this);
+    auto m_pMemGraphOwner = std::make_unique<activity::HistoryGraph>(this);
+    m_pMemGraph = m_pMemGraphOwner.get();
     m_pMemGraph->SetAttribute("height", "stretch");
     m_pMemGraph->SetAttribute("width", "stretch");
     m_pMemGraph->SetBkColor(m_pal.cardBg);
     m_pMemGraph->SetColours(m_pal.memUsed, WithAlpha(m_pal.memUsed, "55"),
                             WithAlpha(m_pal.memUsed, "00"), m_pal.grid);
-    pGraphCard->AddItem(m_pMemGraph);
+    pGraphCard->AddOwnedItem(std::move(m_pMemGraphOwner));
 
     // The breakdown, two columns of two rows plus the swap figure.
-    ui::HBox* pBreakdown = new ui::HBox(this);
+    auto pBreakdownOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pBreakdown = pBreakdownOwner.get();
     pBreakdown->SetAttribute("height", "76");
     pBreakdown->SetAttribute("width", "stretch");
-    pPanel->AddItem(pBreakdown);
+    pPanel->AddOwnedItem(std::move(pBreakdownOwner));
 
     const char* labels[] = { "活跃", "联动", "非活跃", "缓存", "空闲", "交换" };
     const char* colours[] = { nullptr, nullptr, nullptr, nullptr, nullptr, nullptr };
     (void)colours;
     for (int i = 0; i < 6; ++i) {
         if (i == 0 || i == 3) {
-            ui::VBox* pColumn = new ui::VBox(this);
+            auto pColumnOwner = std::make_unique<ui::VBox>(this);
+            ui::VBox* pColumn = pColumnOwner.get();
             pColumn->SetAttribute("width", "stretch");
             pColumn->SetAttribute("margin", "0,0,12,0");
-            pBreakdown->AddItem(pColumn);
+            pBreakdown->AddOwnedItem(std::move(pColumnOwner));
         }
         ui::VBox* pColumn = static_cast<ui::VBox*>(pBreakdown->GetItemAt(
             static_cast<size_t>(i / 3)));
-        ui::HBox* pRow = new ui::HBox(this);
+        auto pRowOwner = std::make_unique<ui::HBox>(this);
+        ui::HBox* pRow = pRowOwner.get();
         pRow->SetAttribute("height", "24");
         pRow->SetAttribute("width", "stretch");
         pRow->SetAttribute("child_align", "vcenter");
-        pColumn->AddItem(pRow);
+        pColumn->AddOwnedItem(std::move(pRowOwner));
 
         ui::Label* pName = AddLabel(pRow, U8String(labels[i]), "system_12",
                                     m_pal.textHint);
@@ -727,10 +754,11 @@ void ActivityForm::BuildMemoryPanel(ui::VBox* pPanel)
 
 void ActivityForm::BuildDiskPanel(ui::VBox* pPanel)
 {
-    ui::HBox* pTitleRow = new ui::HBox(this);
+    auto pTitleRowOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pTitleRow = pTitleRowOwner.get();
     pTitleRow->SetAttribute("height", "26");
     pTitleRow->SetAttribute("width", "stretch");
-    pPanel->AddItem(pTitleRow);
+    pPanel->AddOwnedItem(std::move(pTitleRowOwner));
 
     ui::Label* pTitle = AddLabel(pTitleRow, "宗卷", "system_bold_16",
                                  m_pal.textStrong);
@@ -742,17 +770,19 @@ void ActivityForm::BuildDiskPanel(ui::VBox* pPanel)
     pHint->SetAttribute("text_align", "right,vcenter");
 
     for (int i = 0; i < kMaxDiskRows; ++i) {
-        ui::VBox* pBlock = new ui::VBox(this);
+        auto pBlockOwner = std::make_unique<ui::VBox>(this);
+        ui::VBox* pBlock = pBlockOwner.get();
         pBlock->SetAttribute("height", "56");
         pBlock->SetAttribute("width", "stretch");
         pBlock->SetAttribute("margin", "0,6,0,0");
-        pPanel->AddItem(pBlock);
+        pPanel->AddOwnedItem(std::move(pBlockOwner));
 
-        ui::HBox* pTop = new ui::HBox(this);
+        auto pTopOwner = std::make_unique<ui::HBox>(this);
+        ui::HBox* pTop = pTopOwner.get();
         pTop->SetAttribute("height", "22");
         pTop->SetAttribute("width", "stretch");
         pTop->SetAttribute("child_align", "vcenter");
-        pBlock->AddItem(pTop);
+        pBlock->AddOwnedItem(std::move(pTopOwner));
 
         DiskRow row;
         row.name = AddLabel(pTop, "—", "system_14", m_pal.textStrong);
@@ -762,12 +792,13 @@ void ActivityForm::BuildDiskPanel(ui::VBox* pPanel)
         row.detail->SetAttribute("width", "360");
         row.detail->SetAttribute("text_align", "right,vcenter");
 
-        row.bar = new activity::MeterBar(this);
+        auto row_barOwner = std::make_unique<activity::MeterBar>(this);
+        row.bar = row_barOwner.get();
         row.bar->SetAttribute("height", "10");
         row.bar->SetAttribute("width", "stretch");
         row.bar->SetAttribute("margin", "0,4,0,0");
         row.bar->SetColours(m_pal.track, m_pal.diskFill);
-        pBlock->AddItem(row.bar);
+        pBlock->AddOwnedItem(std::move(row_barOwner));
 
         m_diskRows.push_back(row);
     }
@@ -780,10 +811,11 @@ void ActivityForm::BuildDiskPanel(ui::VBox* pPanel)
 
 void ActivityForm::BuildNetworkPanel(ui::VBox* pPanel)
 {
-    ui::HBox* pTitleRow = new ui::HBox(this);
+    auto pTitleRowOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pTitleRow = pTitleRowOwner.get();
     pTitleRow->SetAttribute("height", "26");
     pTitleRow->SetAttribute("width", "stretch");
-    pPanel->AddItem(pTitleRow);
+    pPanel->AddOwnedItem(std::move(pTitleRowOwner));
 
     ui::Label* pTitle = AddLabel(pTitleRow, "网络", "system_bold_16",
                                  m_pal.textStrong);
@@ -796,10 +828,11 @@ void ActivityForm::BuildNetworkPanel(ui::VBox* pPanel)
     // Two charts, as the macOS window has them: one for what came in and one
     // for what went out, rather than one chart with two series drawn over each
     // other.
-    ui::HBox* pCharts = new ui::HBox(this);
+    auto pChartsOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pCharts = pChartsOwner.get();
     pCharts->SetAttribute("height", "104");
     pCharts->SetAttribute("width", "stretch");
-    pPanel->AddItem(pCharts);
+    pPanel->AddOwnedItem(std::move(pChartsOwner));
 
     struct ChartDef { const char* title; activity::HistoryGraph** target; U8String colour; };
     const ChartDef charts[] = {
@@ -807,39 +840,43 @@ void ActivityForm::BuildNetworkPanel(ui::VBox* pPanel)
         { "上行", &m_pNetUp,   m_pal.netUp   },
     };
     for (int i = 0; i < 2; ++i) {
-        ui::VBox* pColumn = new ui::VBox(this);
+        auto pColumnOwner = std::make_unique<ui::VBox>(this);
+        ui::VBox* pColumn = pColumnOwner.get();
         pColumn->SetAttribute("width", "stretch");
         pColumn->SetAttribute("margin", U8String(i == 0 ? "0,0,8,0" : "8,0,0,0"));
-        pCharts->AddItem(pColumn);
+        pCharts->AddOwnedItem(std::move(pColumnOwner));
 
         ui::Label* pLabel = AddLabel(pColumn, U8String(charts[i].title), "system_12",
                                      m_pal.textHint);
         pLabel->SetAttribute("height", "20");
         pLabel->SetAttribute("width", "stretch");
 
-        activity::HistoryGraph* pGraph = new activity::HistoryGraph(this);
+        auto pGraphOwner = std::make_unique<activity::HistoryGraph>(this);
+        activity::HistoryGraph* pGraph = pGraphOwner.get();
         pGraph->SetAttribute("height", "stretch");
         pGraph->SetAttribute("width", "stretch");
         pGraph->SetAttribute("margin", "0,4,0,0");
         pGraph->SetBkColor(m_pal.cardBg);
         pGraph->SetColours(charts[i].colour, WithAlpha(charts[i].colour, "55"),
                            WithAlpha(charts[i].colour, "00"), m_pal.grid);
-        pColumn->AddItem(pGraph);
+        pColumn->AddOwnedItem(std::move(pGraphOwner));
         *charts[i].target = pGraph;
     }
 
     for (int i = 0; i < kMaxNetRows; ++i) {
-        ui::VBox* pBlock = new ui::VBox(this);
+        auto pBlockOwner = std::make_unique<ui::VBox>(this);
+        ui::VBox* pBlock = pBlockOwner.get();
         pBlock->SetAttribute("height", "38");
         pBlock->SetAttribute("width", "stretch");
         pBlock->SetAttribute("margin", "0,6,0,0");
-        pPanel->AddItem(pBlock);
+        pPanel->AddOwnedItem(std::move(pBlockOwner));
 
-        ui::HBox* pTop = new ui::HBox(this);
+        auto pTopOwner = std::make_unique<ui::HBox>(this);
+        ui::HBox* pTop = pTopOwner.get();
         pTop->SetAttribute("height", "20");
         pTop->SetAttribute("width", "stretch");
         pTop->SetAttribute("child_align", "vcenter");
-        pBlock->AddItem(pTop);
+        pBlock->AddOwnedItem(std::move(pTopOwner));
 
         NetRow row;
         row.name = AddLabel(pTop, "—", "system_14", m_pal.textStrong);

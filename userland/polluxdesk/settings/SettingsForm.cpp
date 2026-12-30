@@ -292,22 +292,24 @@ void SettingsForm::BuildPalette()
     }
 }
 
-ui::Label* SettingsForm::MakeLabel(const char* text, const char* font,
-                                   const char* color)
+std::unique_ptr<ui::Label> SettingsForm::MakeLabel(const char* text, const char* font,
+                                                   const char* color)
 {
-    ui::Label* label = new ui::Label(this);
+    auto labelOwner = std::make_unique<ui::Label>(this);
+    ui::Label* label = labelOwner.get();
     label->SetText(U8String(text));
     label->SetAttribute("font", font);
     label->SetStateTextColor(ui::kControlStateNormal, color);
     label->SetAttribute("text_align", "left,vcenter");
     label->SetAttribute("valign", "center");
     label->SetMouseEnabled(false);
-    return label;
+    return labelOwner;
 }
 
-ui::Button* SettingsForm::MakeSidebarItem(const char* label, int section)
+std::unique_ptr<ui::Button> SettingsForm::MakeSidebarItem(const char* label, int section)
 {
-    ui::Button* button = new ui::Button(this);
+    auto buttonOwner = std::make_unique<ui::Button>(this);
+    ui::Button* button = buttonOwner.get();
     button->SetText(U8String(pollux::T(label)));
     button->SetAttribute("font", "system_14");
     button->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
@@ -330,7 +332,7 @@ ui::Button* SettingsForm::MakeSidebarItem(const char* label, int section)
     if (section >= 0 && section < kSectionCount) {
         m_sidebarButtons[section] = button;
     }
-    return button;
+    return buttonOwner;
 }
 
 void SettingsForm::BuildUi()
@@ -352,7 +354,8 @@ void SettingsForm::BuildUi()
     root->AddOwnedItem(std::move(sidebarOwner));
 
     auto group = [this](const char* title) {
-        ui::Label* label = new ui::Label(this);
+        auto labelOwner = std::make_unique<ui::Label>(this);
+        ui::Label* label = labelOwner.get();
         label->SetText(U8String(pollux::T(title)));
         label->SetAttribute("font", "system_bold_12");
         label->SetStateTextColor(ui::kControlStateNormal, m_pal.hint);
@@ -360,25 +363,25 @@ void SettingsForm::BuildUi()
         label->SetAttribute("margin", "12,10,0,2");
         label->SetAttribute("text_align", "left,bottom");
         label->SetMouseEnabled(false);
-        m_pSidebar->AddItem(label);
+        m_pSidebar->AddOwnedItem(std::move(labelOwner));
     };
 
     group("个性化");
-    m_pSidebar->AddItem(MakeSidebarItem("外观", kAppearance));
-    m_pSidebar->AddItem(MakeSidebarItem("壁纸", kWallpaper));
+    m_pSidebar->AddOwnedItem(MakeSidebarItem("外观", kAppearance));
+    m_pSidebar->AddOwnedItem(MakeSidebarItem("壁纸", kWallpaper));
 
     group("网络");
-    m_pSidebar->AddItem(MakeSidebarItem("网络", kNetwork));
-    m_pSidebar->AddItem(MakeSidebarItem("Wi-Fi", kWifi));
+    m_pSidebar->AddOwnedItem(MakeSidebarItem("网络", kNetwork));
+    m_pSidebar->AddOwnedItem(MakeSidebarItem("Wi-Fi", kWifi));
 
     group("通用");
-    m_pSidebar->AddItem(MakeSidebarItem("语言与地区", kLanguage));
-    m_pSidebar->AddItem(MakeSidebarItem("键盘", kKeyboard));
-    m_pSidebar->AddItem(MakeSidebarItem("日期与时间", kDateTime));
+    m_pSidebar->AddOwnedItem(MakeSidebarItem("语言与地区", kLanguage));
+    m_pSidebar->AddOwnedItem(MakeSidebarItem("键盘", kKeyboard));
+    m_pSidebar->AddOwnedItem(MakeSidebarItem("日期与时间", kDateTime));
 
     group("系统");
-    m_pSidebar->AddItem(MakeSidebarItem("电源", kBattery));
-    m_pSidebar->AddItem(MakeSidebarItem("关于本机", kAbout));
+    m_pSidebar->AddOwnedItem(MakeSidebarItem("电源", kBattery));
+    m_pSidebar->AddOwnedItem(MakeSidebarItem("关于本机", kAbout));
 
     // Content ---------------------------------------------------------------
     auto contentOwner = std::make_unique<ui::VBox>(this);
@@ -530,20 +533,22 @@ void SettingsForm::ScheduleRebuild()
 // ---------------------------------------------------------------------------
 ui::Label* SettingsForm::AddTitle(ui::VBox* panel, const char* text)
 {
-    ui::Label* title = new ui::Label(this);
+    auto titleOwner = std::make_unique<ui::Label>(this);
+    ui::Label* title = titleOwner.get();
     title->SetText(U8String(pollux::T(text)));
     title->SetAttribute("font", "system_bold_22");
     title->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
     title->SetAttribute("height", "40");
     title->SetAttribute("text_align", "left,vcenter");
     title->SetMouseEnabled(false);
-    panel->AddItem(title);
+    panel->AddOwnedItem(std::move(titleOwner));
     return title;
 }
 
 ui::VBox* SettingsForm::AddCard(ui::VBox* panel)
 {
-    ui::VBox* card = new ui::VBox(this);
+    auto cardOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* card = cardOwner.get();
     card->SetBkColor(m_pal.cardBg);
     card->SetAttribute("height", "auto");
     card->SetBorderColor(m_pal.cardBorder);
@@ -552,44 +557,49 @@ ui::VBox* SettingsForm::AddCard(ui::VBox* panel)
     card->SetStateColorRound(ui::kControlStateNormal, ui::UiSize(12, 12), false);
     card->SetAttribute("padding", "16,4,16,4");
     card->SetAttribute("margin", "0,10,0,0");
-    panel->AddItem(card);
+    panel->AddOwnedItem(std::move(cardOwner));
     return card;
 }
 
 ui::HBox* SettingsForm::AddRow(ui::VBox* card, const char* label,
                                const char* detail, int height)
 {
-    ui::HBox* row = new ui::HBox(this);
+    auto rowOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* row = rowOwner.get();
     row->SetAttribute("height", std::to_string(height));
 
-    ui::Label* name = MakeLabel(pollux::T(label).c_str(), "system_14", m_pal.text.c_str());
+    auto nameOwner = MakeLabel(pollux::T(label).c_str(), "system_14", m_pal.text.c_str());
+    ui::Label* name = nameOwner.get();
     name->SetAttribute("width", "stretch");
-    row->AddItem(name);
+    row->AddOwnedItem(std::move(nameOwner));
 
     if (detail != nullptr && detail[0] != '\0') {
-        ui::Label* extra = MakeLabel(pollux::T(detail).c_str(), "system_12",
+        auto extraOwner = MakeLabel(pollux::T(detail).c_str(), "system_12",
                                      m_pal.hint.c_str());
+        ui::Label* extra = extraOwner.get();
         extra->SetAttribute("text_align", "right,vcenter");
         extra->SetAttribute("margin", "0,0,10,0");
-        row->AddItem(extra);
+        row->AddOwnedItem(std::move(extraOwner));
     }
-    card->AddItem(row);
+    card->AddOwnedItem(std::move(rowOwner));
     return row;
 }
 
 void SettingsForm::AddDivider(ui::VBox* card)
 {
-    ui::Control* line = new ui::Control(this);
+    auto lineOwner = std::make_unique<ui::Control>(this);
+    ui::Control* line = lineOwner.get();
     line->SetBkColor(m_pal.cardBorder);
     line->SetAttribute("height", "1");
     line->SetAttribute("width", "stretch");
     line->SetMouseEnabled(false);
-    card->AddItem(line);
+    card->AddOwnedItem(std::move(lineOwner));
 }
 
 ui::Label* SettingsForm::AddNote(ui::VBox* panel, const char* text)
 {
-    ui::Label* note = new ui::Label(this);
+    auto noteOwner = std::make_unique<ui::Label>(this);
+    ui::Label* note = noteOwner.get();
     note->SetText(U8String(pollux::T(text)));
     note->SetAttribute("font", "system_12");
     note->SetStateTextColor(ui::kControlStateNormal, m_pal.hint);
@@ -601,13 +611,14 @@ ui::Label* SettingsForm::AddNote(ui::VBox* panel, const char* text)
     note->SetAttribute("margin", "4,8,4,0");
     note->SetAttribute("text_align", "left,top");
     note->SetMouseEnabled(false);
-    panel->AddItem(note);
+    panel->AddOwnedItem(std::move(noteOwner));
     return note;
 }
 
-ui::Button* SettingsForm::MakeChip(const char* text, bool selected, int width)
+std::unique_ptr<ui::Button> SettingsForm::MakeChip(const char* text, bool selected, int width)
 {
-    ui::Button* button = new ui::Button(this);
+    auto buttonOwner = std::make_unique<ui::Button>(this);
+    ui::Button* button = buttonOwner.get();
     button->SetText(U8String(pollux::T(text)));
     button->SetAttribute("font", "system_14");
     button->SetAttribute("text_align", "hcenter,vcenter");
@@ -631,12 +642,13 @@ ui::Button* SettingsForm::MakeChip(const char* text, bool selected, int width)
         button->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
         button->SetStateTextColor(ui::kControlStateHot, m_pal.text);
     }
-    return button;
+    return buttonOwner;
 }
 
-ui::Button* SettingsForm::MakeAction(const char* text, bool primary)
+std::unique_ptr<ui::Button> SettingsForm::MakeAction(const char* text, bool primary)
 {
-    ui::Button* button = new ui::Button(this);
+    auto buttonOwner = std::make_unique<ui::Button>(this);
+    ui::Button* button = buttonOwner.get();
     button->SetText(U8String(pollux::T(text)));
     button->SetAttribute("font", "system_14");
     button->SetAttribute("text_align", "hcenter,vcenter");
@@ -660,12 +672,13 @@ ui::Button* SettingsForm::MakeAction(const char* text, bool primary)
         button->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
         button->SetStateTextColor(ui::kControlStateHot, m_pal.text);
     }
-    return button;
+    return buttonOwner;
 }
 
-ui::Button* SettingsForm::MakeSwatch(const char* color, bool selected)
+std::unique_ptr<ui::Button> SettingsForm::MakeSwatch(const char* color, bool selected)
 {
-    ui::Button* button = new ui::Button(this);
+    auto buttonOwner = std::make_unique<ui::Button>(this);
+    ui::Button* button = buttonOwner.get();
     button->SetText(selected ? U8String("\xE2\x9C\x93") : U8String());
     button->SetAttribute("font", "system_bold_14");
     button->SetAttribute("text_align", "hcenter,vcenter");
@@ -685,7 +698,7 @@ ui::Button* SettingsForm::MakeSwatch(const char* color, bool selected)
         button->SetAttribute("border_size", "2");
     }
     button->SetAttribute("cursor_type", "hand");
-    return button;
+    return buttonOwner;
 }
 
 // ---------------------------------------------------------------------------
@@ -703,12 +716,13 @@ void SettingsForm::BuildAppearancePanel(ui::VBox* panel)
     const char* modeValues[] = { "light", "dark", "auto" };
     for (int i = 0; i < 3; ++i) {
         const std::string value = modeValues[i];
-        ui::Button* chip = MakeChip(modes[i], settings.appearance == value);
+        auto chipOwner = MakeChip(modes[i], settings.appearance == value);
+        ui::Button* chip = chipOwner.get();
         chip->AttachClick([this, value](const ui::EventArgs&) {
             SetAppearance(value.c_str());
             return true;
         });
-        modeRow->AddItem(chip);
+        modeRow->AddOwnedItem(std::move(chipOwner));
     }
 
     ui::VBox* accents = AddCard(panel);
@@ -727,13 +741,14 @@ void SettingsForm::BuildAppearancePanel(ui::VBox* panel)
     const bool dark = pollux::IsDark(settings);
     for (const Accent& accent : accentList) {
         const std::string value = accent.name;
-        ui::Button* swatch = MakeSwatch(dark ? accent.dark : accent.light,
+        auto swatchOwner = MakeSwatch(dark ? accent.dark : accent.light,
                                         settings.accent == value);
+        ui::Button* swatch = swatchOwner.get();
         swatch->AttachClick([this, value](const ui::EventArgs&) {
             SetAccent(value.c_str());
             return true;
         });
-        accentRow->AddItem(swatch);
+        accentRow->AddOwnedItem(std::move(swatchOwner));
     }
 
     ui::VBox* dock = AddCard(panel);
@@ -742,13 +757,14 @@ void SettingsForm::BuildAppearancePanel(ui::VBox* panel)
     const char* sizeNames[] = { "小", "中", "大" };
     for (int i = 0; i < 3; ++i) {
         const int size = sizes[i];
-        ui::Button* chip = MakeChip(sizeNames[i],
+        auto chipOwner = MakeChip(sizeNames[i],
                                     pollux::DockIconPx(settings) == size);
+        ui::Button* chip = chipOwner.get();
         chip->AttachClick([this, size](const ui::EventArgs&) {
             SetDockSize(size);
             return true;
         });
-        sizeRow->AddItem(chip);
+        sizeRow->AddOwnedItem(std::move(chipOwner));
     }
     AddDivider(dock);
     ui::HBox* positionRow = AddRow(dock, "程序坞位置", nullptr, 50);
@@ -756,12 +772,13 @@ void SettingsForm::BuildAppearancePanel(ui::VBox* panel)
     const char* positionValues[] = { "bottom", "left", "right" };
     for (int i = 0; i < 3; ++i) {
         const std::string value = positionValues[i];
-        ui::Button* chip = MakeChip(positions[i], settings.dockPosition == value);
+        auto chipOwner = MakeChip(positions[i], settings.dockPosition == value);
+        ui::Button* chip = chipOwner.get();
         chip->AttachClick([this, value](const ui::EventArgs&) {
             SetDockPosition(value.c_str());
             return true;
         });
-        positionRow->AddItem(chip);
+        positionRow->AddOwnedItem(std::move(chipOwner));
     }
 
     AddNote(panel, "更改会立即应用到桌面。");
@@ -800,7 +817,8 @@ void SettingsForm::BuildWallpaperPanel(ui::VBox* panel)
     AddTitle(panel, "壁纸");
 
     ui::VBox* card = AddCard(panel);
-    ui::HBox* tiles = new ui::HBox(this);
+    auto tilesOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* tiles = tilesOwner.get();
     tiles->SetAttribute("height", "96");
     tiles->SetAttribute("margin", "0,4,0,4");
 
@@ -814,7 +832,8 @@ void SettingsForm::BuildWallpaperPanel(ui::VBox* panel)
     for (const Wallpaper& item : wallpapers) {
         const std::string value = item.value;
         const bool selected = settings.wallpaper == value;
-        ui::Button* tile = new ui::Button(this);
+        auto tileOwner = std::make_unique<ui::Button>(this);
+        ui::Button* tile = tileOwner.get();
         tile->SetText(U8String(pollux::T(item.label)));
         tile->SetAttribute("font", "system_bold_14");
         tile->SetAttribute("text_align", "hcenter,vcenter");
@@ -838,21 +857,22 @@ void SettingsForm::BuildWallpaperPanel(ui::VBox* panel)
             ApplyWallpaper(value.c_str());
             return true;
         });
-        tiles->AddItem(tile);
+        tiles->AddOwnedItem(std::move(tileOwner));
     }
-    card->AddItem(tiles);
+    card->AddOwnedItem(std::move(tilesOwner));
 
     ui::VBox* resolution = AddCard(panel);
     ui::HBox* row = AddRow(resolution, "分辨率", nullptr, 50);
     const char* resolutions[] = { "1920x1080", "1600x900", "1280x720" };
     for (const char* value : resolutions) {
         const std::string chosen = value;
-        ui::Button* chip = MakeChip(value, settings.resolution == chosen);
+        auto chipOwner = MakeChip(value, settings.resolution == chosen);
+        ui::Button* chip = chipOwner.get();
         chip->AttachClick([this, chosen](const ui::EventArgs&) {
             ApplyResolution(chosen.c_str());
             return true;
         });
-        row->AddItem(chip);
+        row->AddOwnedItem(std::move(chipOwner));
     }
 
     AddNote(panel, "壁纸与分辨率由合成器绘制，切换时桌面立即更新。");
@@ -889,7 +909,8 @@ void SettingsForm::BuildNetworkPanel(ui::VBox* panel)
     ui::VBox* card = AddCard(panel);
     ui::HBox* state = AddRow(card, wireless ? "Wi-Fi" : "以太网",
                              info.up ? "已连接" : "未连接", 50);
-    ui::Label* dot = new ui::Label(this);
+    auto dotOwner = std::make_unique<ui::Label>(this);
+    ui::Label* dot = dotOwner.get();
     dot->SetText(U8String(info.up ? "●" : "○"));
     dot->SetAttribute("font", "system_16");
     dot->SetStateTextColor(ui::kControlStateNormal, info.up ? "#FF34C759" : m_pal.hint);
@@ -897,7 +918,7 @@ void SettingsForm::BuildNetworkPanel(ui::VBox* panel)
     dot->SetAttribute("text_align", "hcenter,vcenter");
     dot->SetAttribute("valign", "center");
     dot->SetMouseEnabled(false);
-    state->AddItem(dot);
+    state->AddOwnedItem(std::move(dotOwner));
 
     AddDivider(card);
     AddRow(card, "接口", info.name.empty() ? "—" : info.name.c_str());
@@ -908,22 +929,25 @@ void SettingsForm::BuildNetworkPanel(ui::VBox* panel)
     AddDivider(card);
     AddRow(card, "MAC 地址", info.mac.empty() ? "—" : info.mac.c_str());
 
-    ui::HBox* actions = new ui::HBox(this);
+    auto actionsOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* actions = actionsOwner.get();
     actions->SetAttribute("height", "44");
     actions->SetAttribute("margin", "0,4,0,0");
-    ui::Button* refresh = MakeAction("刷新", true);
+    auto refreshOwner = MakeAction("刷新", true);
+    ui::Button* refresh = refreshOwner.get();
     refresh->AttachClick([this](const ui::EventArgs&) {
         ShowSection(kNetwork);
         return true;
     });
-    actions->AddItem(refresh);
-    ui::Button* wifi = MakeAction("打开 Wi-Fi 设置…");
+    actions->AddOwnedItem(std::move(refreshOwner));
+    auto wifiOwner = MakeAction("打开 Wi-Fi 设置…");
+    ui::Button* wifi = wifiOwner.get();
     wifi->AttachClick([this](const ui::EventArgs&) {
         std::system("\"" POLLUX_BIN "/polluxdesk_wifi\" >/dev/null 2>&1 &");
         return true;
     });
-    actions->AddItem(wifi);
-    panel->AddItem(actions);
+    actions->AddOwnedItem(std::move(wifiOwner));
+    panel->AddOwnedItem(std::move(actionsOwner));
 
     auto* proxy = AddCard(panel);
     const bool enabled = std::system("test -f \"$HOME/.config/polluxdesk/clash-enabled\"") == 0;
@@ -934,7 +958,8 @@ void SettingsForm::BuildNetworkPanel(ui::VBox* panel)
     AddDivider(proxy);
     AddRow(proxy, "TUN 接口", std::system("ifconfig -l | tr ' ' '\\n' | grep -Eq '^tun[0-9]+$'") == 0
         ? "已检测到" : "未检测到");
-    auto* toggle = MakeAction(enabled ? "关闭代理" : "开启代理", true);
+    auto toggleOwner = MakeAction(enabled ? "关闭代理" : "开启代理", true);
+    auto* toggle = toggleOwner.get();
     toggle->SetEnabled(enabled || listening);
     toggle->AttachClick([this, enabled](const ui::EventArgs&) {
         const int result = std::system(enabled
@@ -944,7 +969,7 @@ void SettingsForm::BuildNetworkPanel(ui::VBox* panel)
         if (result != 0) AddNote(m_pPanel, "无法保存代理设置，请检查配置目录权限。");
         return true;
     });
-    panel->AddItem(toggle);
+    panel->AddOwnedItem(std::move(toggleOwner));
     AddNote(panel, "更改后请新开终端，并完全退出再启动 Chromium。");
 
     auto* vpn = AddCard(panel);
@@ -958,14 +983,15 @@ void SettingsForm::BuildNetworkPanel(ui::VBox* panel)
                !installed ? "未安装" : running ? "服务运行中" : "未运行或状态未知");
         if (!installed) continue;
         for (const bool start : {true, false}) {
-            auto* button = MakeAction(start ? "启动服务" : "停止服务");
+            auto buttonOwner = MakeAction(start ? "启动服务" : "停止服务");
+            auto* button = buttonOwner.get();
             button->AttachClick([script, start](const ui::EventArgs&) {
                 const std::string command = "wayst -e sh -c 'sudo " + script +
                     (start ? " onestart" : " onestop") + "; echo 按回车关闭; read answer' &";
                 std::system(command.c_str());
                 return true;
             });
-            vpn->AddItem(button);
+            vpn->AddOwnedItem(std::move(buttonOwner));
         }
     }
     AddNote(panel, "VPN 使用系统已有配置。操作后点击刷新查看服务状态。");
@@ -1008,7 +1034,8 @@ void SettingsForm::BuildWifiPanel(ui::VBox* panel)
     ui::VBox* card = AddCard(panel);
     ui::HBox* statusRow = AddRow(card, "Wi-Fi",
                                  ssid.empty() ? "未连接" : ssid.c_str(), 50);
-    ui::Label* dot = new ui::Label(this);
+    auto dotOwner = std::make_unique<ui::Label>(this);
+    ui::Label* dot = dotOwner.get();
     dot->SetText(U8String(ssid.empty() ? "○" : "●"));
     dot->SetAttribute("font", "system_16");
     dot->SetStateTextColor(ui::kControlStateNormal, ssid.empty() ? m_pal.hint : "#FF34C759");
@@ -1016,28 +1043,31 @@ void SettingsForm::BuildWifiPanel(ui::VBox* panel)
     dot->SetAttribute("text_align", "hcenter,vcenter");
     dot->SetAttribute("valign", "center");
     dot->SetMouseEnabled(false);
-    statusRow->AddItem(dot);
+    statusRow->AddOwnedItem(std::move(dotOwner));
     AddDivider(card);
     AddRow(card, "IP 地址", address.empty() ? "没有分配地址" : address.c_str());
     AddDivider(card);
     AddRow(card, "网络名称", ssid.empty() ? "—" : ssid.c_str());
 
-    ui::HBox* actions = new ui::HBox(this);
+    auto actionsOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* actions = actionsOwner.get();
     actions->SetAttribute("height", "44");
     actions->SetAttribute("margin", "0,4,0,0");
-    ui::Button* open = MakeAction("打开 Wi-Fi 设置…", true);
+    auto openOwner = MakeAction("打开 Wi-Fi 设置…", true);
+    ui::Button* open = openOwner.get();
     open->AttachClick([this](const ui::EventArgs&) {
         std::system("\"" POLLUX_BIN "/polluxdesk_wifi\" >/dev/null 2>&1 &");
         return true;
     });
-    actions->AddItem(open);
-    ui::Button* refresh = MakeAction("刷新");
+    actions->AddOwnedItem(std::move(openOwner));
+    auto refreshOwner = MakeAction("刷新");
+    ui::Button* refresh = refreshOwner.get();
     refresh->AttachClick([this](const ui::EventArgs&) {
         ShowSection(kWifi);
         return true;
     });
-    actions->AddItem(refresh);
-    panel->AddItem(actions);
+    actions->AddOwnedItem(std::move(refreshOwner));
+    panel->AddOwnedItem(std::move(actionsOwner));
 
     AddNote(panel, "扫描、选择网络和输入密码在「Wi-Fi」窗口里。");
 }
@@ -1054,10 +1084,12 @@ void SettingsForm::BuildLanguagePanel(ui::VBox* panel)
     ui::VBox* list = AddCard(panel);
     for (size_t i = 0; i < preferred.size(); ++i) {
         const std::string code = preferred[i];
-        ui::HBox* row = new ui::HBox(this);
+        auto rowOwner = std::make_unique<ui::HBox>(this);
+        ui::HBox* row = rowOwner.get();
         row->SetAttribute("height", "52");
     
-        ui::Button* name = new ui::Button(this);
+        auto nameOwner = std::make_unique<ui::Button>(this);
+        ui::Button* name = nameOwner.get();
         name->SetText(U8String(pollux::LanguageNativeName(code)));
         name->SetAttribute("font", "system_14");
         name->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
@@ -1074,22 +1106,25 @@ void SettingsForm::BuildLanguagePanel(ui::VBox* panel)
             SetPreferredLanguage(code);
             return true;
         });
-        row->AddItem(name);
+        row->AddOwnedItem(std::move(nameOwner));
 
         if (code == effective) {
-            ui::Label* check = MakeLabel("\xE2\x9C\x93", "system_bold_14",
+            auto checkOwner = MakeLabel("\xE2\x9C\x93", "system_bold_14",
                                          m_pal.accent.c_str());
+            ui::Label* check = checkOwner.get();
             check->SetAttribute("width", "24");
             check->SetAttribute("text_align", "hcenter,vcenter");
-            row->AddItem(check);
+            row->AddOwnedItem(std::move(checkOwner));
         } else {
-            ui::Label* spacer = MakeLabel("", "system_12", m_pal.hint.c_str());
+            auto spacerOwner = MakeLabel("", "system_12", m_pal.hint.c_str());
+            ui::Label* spacer = spacerOwner.get();
             spacer->SetAttribute("width", "24");
-            row->AddItem(spacer);
+            row->AddOwnedItem(std::move(spacerOwner));
         }
 
         auto smallButton = [this](const char* glyph) {
-            ui::Button* button = new ui::Button(this);
+            auto buttonOwner = std::make_unique<ui::Button>(this);
+            ui::Button* button = buttonOwner.get();
             button->SetText(U8String(glyph));
             button->SetAttribute("font", "system_14");
             button->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
@@ -1105,59 +1140,65 @@ void SettingsForm::BuildLanguagePanel(ui::VBox* panel)
             button->SetStateColor(ui::kControlStateHot, m_pal.accentSoft);
             button->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
             button->SetAttribute("cursor_type", "hand");
-            return button;
+            return buttonOwner;
         };
 
         if (i > 0) {
-            ui::Button* up = smallButton("\xE2\x86\x91");
+            auto upOwner = smallButton("\xE2\x86\x91");
+            ui::Button* up = upOwner.get();
             up->AttachClick([this, code](const ui::EventArgs&) {
                 MoveLanguage(code, -1);
                 return true;
             });
-            row->AddItem(up);
+            row->AddOwnedItem(std::move(upOwner));
         }
         if (i + 1 < preferred.size()) {
-            ui::Button* down = smallButton("\xE2\x86\x93");
+            auto downOwner = smallButton("\xE2\x86\x93");
+            ui::Button* down = downOwner.get();
             down->AttachClick([this, code](const ui::EventArgs&) {
                 MoveLanguage(code, 1);
                 return true;
             });
-            row->AddItem(down);
+            row->AddOwnedItem(std::move(downOwner));
         }
         if (preferred.size() > 1) {
-            ui::Button* remove = smallButton("\xC3\x97");
+            auto removeOwner = smallButton("\xC3\x97");
+            ui::Button* remove = removeOwner.get();
             remove->AttachClick([this, code](const ui::EventArgs&) {
                 RemoveLanguage(code);
                 return true;
             });
-            row->AddItem(remove);
+            row->AddOwnedItem(std::move(removeOwner));
         }
 
-        list->AddItem(row);
+        list->AddOwnedItem(std::move(rowOwner));
         if (i + 1 < preferred.size()) {
             AddDivider(list);
         }
     }
 
-    ui::HBox* addRow = new ui::HBox(this);
+    auto addRowOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* addRow = addRowOwner.get();
     addRow->SetAttribute("height", "44");
-    ui::Button* add = MakeAction(m_showLanguagePicker ? "完成" : "+ 添加语言…");
+    auto addOwner = MakeAction(m_showLanguagePicker ? "完成" : "+ 添加语言…");
+    ui::Button* add = addOwner.get();
     add->AttachClick([this](const ui::EventArgs&) {
         m_showLanguagePicker = !m_showLanguagePicker;
         ShowSection(kLanguage);
         return true;
     });
-    addRow->AddItem(add);
-    list->AddItem(addRow);
+    addRow->AddOwnedItem(std::move(addOwner));
+    list->AddOwnedItem(std::move(addRowOwner));
 
     AddNote(panel, "首选语言用于菜单与设置；更改后立即生效。");
 
     if (m_showLanguagePicker) {
         ui::VBox* picker = AddCard(panel);
-        ui::Label* heading = MakeLabel(pollux::T("添加语言").c_str(),
+        auto headingOwner = MakeLabel(pollux::T("添加语言").c_str(),
                                        "system_bold_12", m_pal.hint.c_str());
+        ui::Label* heading = headingOwner.get();
         heading->SetAttribute("height", "28");
-        picker->AddItem(heading);
+        picker->AddOwnedItem(std::move(headingOwner));
         bool any = false;
         for (const pollux::LanguageOption& option : pollux::kLanguages) {
             const std::string code = option.code;
@@ -1172,43 +1213,49 @@ void SettingsForm::BuildLanguagePanel(ui::VBox* panel)
                 continue;
             }
             any = true;
-            ui::HBox* row = new ui::HBox(this);
+            auto rowOwner = std::make_unique<ui::HBox>(this);
+            ui::HBox* row = rowOwner.get();
             row->SetAttribute("height", "44");
-                    ui::Label* name = MakeLabel(option.nativeName, "system_14",
+                    auto nameOwner = MakeLabel(option.nativeName, "system_14",
                                         m_pal.text.c_str());
+                    ui::Label* name = nameOwner.get();
             name->SetAttribute("width", "stretch");
-            row->AddItem(name);
-            ui::Button* addButton = MakeAction("添加");
+            row->AddOwnedItem(std::move(nameOwner));
+            auto addButtonOwner = MakeAction("添加");
+            ui::Button* addButton = addButtonOwner.get();
             addButton->AttachClick([this, code](const ui::EventArgs&) {
                 AddLanguage(code);
                 return true;
             });
-            row->AddItem(addButton);
-            picker->AddItem(row);
+            row->AddOwnedItem(std::move(addButtonOwner));
+            picker->AddOwnedItem(std::move(rowOwner));
             AddDivider(picker);
         }
         if (!any) {
-            ui::Label* none = MakeLabel("所有语言都已添加。", "system_12",
+            auto noneOwner = MakeLabel("所有语言都已添加。", "system_12",
                                         m_pal.hint.c_str());
+            ui::Label* none = noneOwner.get();
             none->SetAttribute("height", "32");
-            picker->AddItem(none);
+            picker->AddOwnedItem(std::move(noneOwner));
         }
     }
 
     // Region & time zone.
     ui::VBox* region = AddCard(panel);
-    ui::Label* heading = MakeLabel(pollux::T("地区").c_str(),
+    auto headingOwner = MakeLabel(pollux::T("地区").c_str(),
                                    "system_bold_12", m_pal.hint.c_str());
+    ui::Label* heading = headingOwner.get();
     heading->SetAttribute("height", "30");
-    region->AddItem(heading);
+    region->AddOwnedItem(std::move(headingOwner));
     ui::HBox* zoneRow = AddRow(region, "时区",
                                pollux::EffectiveTimezone(pollux::Load()).c_str(), 46);
-    ui::Button* time = MakeAction("日期与时间…");
+    auto timeOwner = MakeAction("日期与时间…");
+    ui::Button* time = timeOwner.get();
     time->AttachClick([this](const ui::EventArgs&) {
         ShowSection(kDateTime);
         return true;
     });
-    zoneRow->AddItem(time);
+    zoneRow->AddOwnedItem(std::move(timeOwner));
 
     AddNote(panel, "界面文字随首选语言切换；其他应用在下次打开时使用新的语言。");
 }
@@ -1275,10 +1322,11 @@ void SettingsForm::BuildKeyboardPanel(ui::VBox* panel)
     const std::string source = pollux::EffectiveInputSource();
 
     ui::VBox* sources = AddCard(panel);
-    ui::Label* heading = MakeLabel(pollux::T("输入源").c_str(),
+    auto headingOwner = MakeLabel(pollux::T("输入源").c_str(),
                                    "system_bold_12", m_pal.hint.c_str());
+    ui::Label* heading = headingOwner.get();
     heading->SetAttribute("height", "30");
-    sources->AddItem(heading);
+    sources->AddOwnedItem(std::move(headingOwner));
 
     struct SourceRow { const char* label; const char* code; const char* detail; };
     const SourceRow rows[] = {
@@ -1288,9 +1336,11 @@ void SettingsForm::BuildKeyboardPanel(ui::VBox* panel)
     for (int i = 0; i < 2; ++i) {
         const std::string code = rows[i].code;
         const bool selected = source == code;
-        ui::HBox* row = new ui::HBox(this);
+        auto rowOwner = std::make_unique<ui::HBox>(this);
+        ui::HBox* row = rowOwner.get();
         row->SetAttribute("height", "48");
-            ui::Button* name = new ui::Button(this);
+            auto nameOwner = std::make_unique<ui::Button>(this);
+            ui::Button* name = nameOwner.get();
         name->SetText(U8String(pollux::T(rows[i].label)));
         name->SetAttribute("font", "system_14");
         name->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
@@ -1306,13 +1356,14 @@ void SettingsForm::BuildKeyboardPanel(ui::VBox* panel)
             SetInputSource(code.c_str());
             return true;
         });
-        row->AddItem(name);
-        ui::Label* check = MakeLabel(selected ? "\xE2\x9C\x93" : "",
+        row->AddOwnedItem(std::move(nameOwner));
+        auto checkOwner = MakeLabel(selected ? "\xE2\x9C\x93" : "",
                                      "system_bold_14", m_pal.accent.c_str());
+        ui::Label* check = checkOwner.get();
         check->SetAttribute("width", "24");
         check->SetAttribute("text_align", "hcenter,vcenter");
-        row->AddItem(check);
-        sources->AddItem(row);
+        row->AddOwnedItem(std::move(checkOwner));
+        sources->AddOwnedItem(std::move(rowOwner));
         if (i == 0) {
             AddDivider(sources);
         }
@@ -1321,12 +1372,14 @@ void SettingsForm::BuildKeyboardPanel(ui::VBox* panel)
     ui::HBox* shortcut = AddRow(sources, "切换输入源", "Control + Space", 42);
 
     ui::VBox* test = AddCard(panel);
-    ui::Label* testHeading = MakeLabel(pollux::T("试打").c_str(),
+    auto testHeadingOwner = MakeLabel(pollux::T("试打").c_str(),
                                        "system_bold_12", m_pal.hint.c_str());
+    ui::Label* testHeading = testHeadingOwner.get();
     testHeading->SetAttribute("height", "30");
-    test->AddItem(testHeading);
+    test->AddOwnedItem(std::move(testHeadingOwner));
 
-    m_pImeTest = new pollux::ImeRichEdit(this);
+    auto m_pImeTestOwner = std::make_unique<pollux::ImeRichEdit>(this);
+    m_pImeTest = m_pImeTestOwner.get();
     m_pImeTest->SetAttribute("width", "stretch");
     m_pImeTest->SetAttribute("height", "40");
     m_pImeTest->SetAttribute("valign", "center");
@@ -1340,19 +1393,22 @@ void SettingsForm::BuildKeyboardPanel(ui::VBox* panel)
     m_pImeTest->onSourceChanged = [this](bool) {
         ScheduleRebuild();
     };
-    ui::HBox* fieldRow = new ui::HBox(this);
+    auto fieldRowOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* fieldRow = fieldRowOwner.get();
     fieldRow->SetAttribute("height", "52");
-    ui::Label* fieldName = MakeLabel(pollux::T("在这里输入").c_str(),
+    auto fieldNameOwner = MakeLabel(pollux::T("在这里输入").c_str(),
                                      "system_14", m_pal.text.c_str());
+    ui::Label* fieldName = fieldNameOwner.get();
     fieldName->SetAttribute("width", "110");
-    fieldRow->AddItem(fieldName);
+    fieldRow->AddOwnedItem(std::move(fieldNameOwner));
     m_pImeTest->SetAttribute("width", "stretch");
-    fieldRow->AddItem(m_pImeTest);
-    test->AddItem(fieldRow);
+    fieldRow->AddOwnedItem(std::move(m_pImeTestOwner));
+    test->AddOwnedItem(std::move(fieldRowOwner));
 
-    m_pImeStatus = MakeLabel("", "system_12", m_pal.hint.c_str());
+    auto m_pImeStatusOwner = MakeLabel("", "system_12", m_pal.hint.c_str());
+    m_pImeStatus = m_pImeStatusOwner.get();
     m_pImeStatus->SetAttribute("height", "30");
-    test->AddItem(m_pImeStatus);
+    test->AddOwnedItem(std::move(m_pImeStatusOwner));
     RefreshKeyboardStatus();
     // Opening the panel to try the input method should not require hunting for
     // the field first: the try-here box takes the caret immediately.
@@ -1361,10 +1417,11 @@ void SettingsForm::BuildKeyboardPanel(ui::VBox* panel)
     AddNote(panel, "输入拼音后按空格选字，数字键选候选，Esc 取消。拼音输入在所有 PolluxOS 窗口内生效；终端等自绘窗口暂不支持。");
 
     ui::VBox* gesture = AddCard(panel);
-    ui::Label* gestureTitle = MakeLabel("触屏手势", "system_bold_12",
+    auto gestureTitleOwner = MakeLabel("触屏手势", "system_bold_12",
                                         m_pal.hint.c_str());
+    ui::Label* gestureTitle = gestureTitleOwner.get();
     gestureTitle->SetAttribute("height", "30");
-    gesture->AddItem(gestureTitle);
+    gesture->AddOwnedItem(std::move(gestureTitleOwner));
     const int twoFingerValues[] = { 0, 1, 2 };
     const char* twoFingerNames[] = { "自动", "开启", "关闭" };
     AddPowerChoice(gesture, "双指轻点 = 右键", "two_finger_tap",
@@ -1420,24 +1477,28 @@ void SettingsForm::BuildDateTimePanel(ui::VBox* panel)
     // stepper made a wrong year a two-click affair and a wrong day up to 31,
     // and nothing showed the weekday layout; a real month grid plus a typed
     // time is both faster and easier to read.
-    ui::HBox* body = new ui::HBox(this);
+    auto bodyOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* body = bodyOwner.get();
     body->SetAttribute("height", "auto");
     body->SetAttribute("width", "stretch");
-    clockCard->AddItem(body);
+    clockCard->AddOwnedItem(std::move(bodyOwner));
 
     // --- calendar ---------------------------------------------------------
-    ui::VBox* calendar = new ui::VBox(this);
+    auto calendarOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* calendar = calendarOwner.get();
     calendar->SetAttribute("width", "294");
     calendar->SetAttribute("height", "auto");
-    body->AddItem(calendar);
+    body->AddOwnedItem(std::move(calendarOwner));
 
-    ui::HBox* nav = new ui::HBox(this);
+    auto navOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* nav = navOwner.get();
     nav->SetAttribute("height", "30");
     nav->SetAttribute("width", "stretch");
-    calendar->AddItem(nav);
+    calendar->AddOwnedItem(std::move(navOwner));
 
     auto makeNav = [this](const char* text, int width) {
-        ui::Button* button = new ui::Button(this);
+        auto buttonOwner = std::make_unique<ui::Button>(this);
+        ui::Button* button = buttonOwner.get();
         button->SetText(U8String(text));
         button->SetAttribute("font", "system_14");
         button->SetAttribute("text_align", "hcenter,vcenter");
@@ -1452,47 +1513,53 @@ void SettingsForm::BuildDateTimePanel(ui::VBox* panel)
         button->SetStateColor(ui::kControlStateHot, m_pal.accentSoft);
         button->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
         button->SetAttribute("cursor_type", "hand");
-        return button;
+        return buttonOwner;
     };
 
-    ui::Button* prev = makeNav("<", 28);
+    auto prevOwner = makeNav("<", 28);
+    ui::Button* prev = prevOwner.get();
     prev->AttachClick([this](const ui::EventArgs&) {
         StepCalendarMonth(-1);
         return true;
     });
-    nav->AddItem(prev);
+    nav->AddOwnedItem(std::move(prevOwner));
 
-    m_pCalendarMonth = new ui::Label(this);
+    auto m_pCalendarMonthOwner = std::make_unique<ui::Label>(this);
+    m_pCalendarMonth = m_pCalendarMonthOwner.get();
     m_pCalendarMonth->SetAttribute("font", "system_13");
     m_pCalendarMonth->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
     m_pCalendarMonth->SetAttribute("text_align", "hcenter,vcenter");
     m_pCalendarMonth->SetAttribute("width", "stretch");
     m_pCalendarMonth->SetAttribute("valign", "center");
     m_pCalendarMonth->SetMouseEnabled(false);
-    nav->AddItem(m_pCalendarMonth);
+    nav->AddOwnedItem(std::move(m_pCalendarMonthOwner));
 
-    ui::Button* next = makeNav(">", 28);
+    auto nextOwner = makeNav(">", 28);
+    ui::Button* next = nextOwner.get();
     next->AttachClick([this](const ui::EventArgs&) {
         StepCalendarMonth(1);
         return true;
     });
-    nav->AddItem(next);
+    nav->AddOwnedItem(std::move(nextOwner));
 
-    ui::Button* today = makeNav("今天", 46);
+    auto todayOwner = makeNav("今天", 46);
+    ui::Button* today = todayOwner.get();
     today->SetAttribute("margin", "0,0,0,0");
     today->SetAttribute("font", "system_12");
     today->AttachClick([this](const ui::EventArgs&) {
         JumpCalendarToToday();
         return true;
     });
-    nav->AddItem(today);
+    nav->AddOwnedItem(std::move(todayOwner));
 
-    ui::HBox* weekdays = new ui::HBox(this);
+    auto weekdaysOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* weekdays = weekdaysOwner.get();
     weekdays->SetAttribute("height", "22");
     weekdays->SetAttribute("width", "stretch");
     weekdays->SetAttribute("margin", "0,2,0,0");
     for (int i = 0; i < 7; ++i) {
-        ui::Label* name = new ui::Label(this);
+        auto nameOwner = std::make_unique<ui::Label>(this);
+        ui::Label* name = nameOwner.get();
         name->SetText(U8String(pollux::WeekdayNarrow(i)));
         name->SetAttribute("font", "system_12");
         name->SetStateTextColor(ui::kControlStateNormal, m_pal.hint);
@@ -1501,16 +1568,18 @@ void SettingsForm::BuildDateTimePanel(ui::VBox* panel)
         name->SetAttribute("height", "20");
         name->SetAttribute("margin", "2,0,2,0");
         name->SetMouseEnabled(false);
-        weekdays->AddItem(name);
+        weekdays->AddOwnedItem(std::move(nameOwner));
     }
-    calendar->AddItem(weekdays);
+    calendar->AddOwnedItem(std::move(weekdaysOwner));
 
     for (int row = 0; row < 6; ++row) {
-        ui::HBox* pRow = new ui::HBox(this);
+        auto pRowOwner = std::make_unique<ui::HBox>(this);
+        ui::HBox* pRow = pRowOwner.get();
         pRow->SetAttribute("height", "30");
         pRow->SetAttribute("width", "stretch");
         for (int col = 0; col < 7; ++col) {
-            ui::Button* day = new ui::Button(this);
+            auto dayOwner = std::make_unique<ui::Button>(this);
+            ui::Button* day = dayOwner.get();
             day->SetAttribute("font", "system_13");
             day->SetAttribute("text_align", "hcenter,vcenter");
             day->SetAttribute("valign", "center");
@@ -1530,55 +1599,62 @@ void SettingsForm::BuildDateTimePanel(ui::VBox* panel)
                 SelectCalendarDay(slot);
                 return true;
             });
-            pRow->AddItem(day);
+            pRow->AddOwnedItem(std::move(dayOwner));
             m_calendarDays[slot] = day;
         }
-        calendar->AddItem(pRow);
+        calendar->AddOwnedItem(std::move(pRowOwner));
     }
 
     // --- editable time ----------------------------------------------------
-    ui::VBox* side = new ui::VBox(this);
+    auto sideOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* side = sideOwner.get();
     side->SetAttribute("width", "stretch");
     side->SetAttribute("height", "auto");
     side->SetAttribute("margin", "18,0,0,0");
-    body->AddItem(side);
+    body->AddOwnedItem(std::move(sideOwner));
 
-    m_pEditTime = new ui::Label(this);
+    auto m_pEditTimeOwner = std::make_unique<ui::Label>(this);
+    m_pEditTime = m_pEditTimeOwner.get();
     m_pEditTime->SetAttribute("font", "system_bold_22");
     m_pEditTime->SetAttribute("text_align", "left,vcenter");
     m_pEditTime->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
     m_pEditTime->SetAttribute("height", "36");
     m_pEditTime->SetMouseEnabled(false);
-    side->AddItem(m_pEditTime);
+    side->AddOwnedItem(std::move(m_pEditTimeOwner));
 
-    m_pEditDate = new ui::Label(this);
+    auto m_pEditDateOwner = std::make_unique<ui::Label>(this);
+    m_pEditDate = m_pEditDateOwner.get();
     m_pEditDate->SetAttribute("font", "system_14");
     m_pEditDate->SetAttribute("text_align", "left,vcenter");
     m_pEditDate->SetStateTextColor(ui::kControlStateNormal, m_pal.text);
     m_pEditDate->SetAttribute("height", "24");
     m_pEditDate->SetMouseEnabled(false);
-    side->AddItem(m_pEditDate);
+    side->AddOwnedItem(std::move(m_pEditDateOwner));
 
-    m_pNowLine = new ui::Label(this);
+    auto m_pNowLineOwner = std::make_unique<ui::Label>(this);
+    m_pNowLine = m_pNowLineOwner.get();
     m_pNowLine->SetAttribute("font", "system_12");
     m_pNowLine->SetAttribute("text_align", "left,vcenter");
     m_pNowLine->SetStateTextColor(ui::kControlStateNormal, m_pal.hint);
     m_pNowLine->SetAttribute("height", "22");
     m_pNowLine->SetMouseEnabled(false);
-    side->AddItem(m_pNowLine);
+    side->AddOwnedItem(std::move(m_pNowLineOwner));
 
-    ui::Label* timeHeading = MakeLabel(pollux::T("时间").c_str(),
+    auto timeHeadingOwner = MakeLabel(pollux::T("时间").c_str(),
                                        "system_bold_12", m_pal.hint.c_str());
+    ui::Label* timeHeading = timeHeadingOwner.get();
     timeHeading->SetAttribute("height", "30");
     timeHeading->SetAttribute("margin", "0,8,0,0");
-    side->AddItem(timeHeading);
+    side->AddOwnedItem(std::move(timeHeadingOwner));
 
-    ui::HBox* timeRow = new ui::HBox(this);
+    auto timeRowOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* timeRow = timeRowOwner.get();
     timeRow->SetAttribute("height", "42");
     timeRow->SetAttribute("width", "stretch");
-    side->AddItem(timeRow);
+    side->AddOwnedItem(std::move(timeRowOwner));
 
-    m_pTimeInput = new ui::RichEdit(this);
+    auto m_pTimeInputOwner = std::make_unique<ui::RichEdit>(this);
+    m_pTimeInput = m_pTimeInputOwner.get();
     m_pTimeInput->SetAttribute("width", "132");
     m_pTimeInput->SetAttribute("height", "38");
     m_pTimeInput->SetAttribute("valign", "center");
@@ -1599,99 +1675,111 @@ void SettingsForm::BuildDateTimePanel(ui::VBox* panel)
         ApplyTimeInput(false);
         return true;
     });
-    timeRow->AddItem(m_pTimeInput);
+    timeRow->AddOwnedItem(std::move(m_pTimeInputOwner));
 
-    ui::Label* format = MakeLabel("HH:MM:SS", "system_12", m_pal.hint.c_str());
+    auto formatOwner = MakeLabel("HH:MM:SS", "system_12", m_pal.hint.c_str());
+    ui::Label* format = formatOwner.get();
     format->SetAttribute("margin", "10,0,0,0");
     format->SetAttribute("valign", "center");
-    timeRow->AddItem(format);
+    timeRow->AddOwnedItem(std::move(formatOwner));
 
-    ui::HBox* timeActions = new ui::HBox(this);
+    auto timeActionsOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* timeActions = timeActionsOwner.get();
     timeActions->SetAttribute("height", "38");
     timeActions->SetAttribute("width", "stretch");
     timeActions->SetAttribute("margin", "0,4,0,0");
-    ui::Button* nowButton = MakeChip("现在", false, 64);
+    auto nowButtonOwner = MakeChip("现在", false, 64);
+    ui::Button* nowButton = nowButtonOwner.get();
     nowButton->AttachClick([this](const ui::EventArgs&) {
         SetEditNow("已回到当前时间");
         return true;
     });
-    timeActions->AddItem(nowButton);
-    side->AddItem(timeActions);
+    timeActions->AddOwnedItem(std::move(nowButtonOwner));
+    side->AddOwnedItem(std::move(timeActionsOwner));
 
     // --- apply / sync / revert -------------------------------------------
-    ui::HBox* actions = new ui::HBox(this);
+    auto actionsOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* actions = actionsOwner.get();
     actions->SetAttribute("height", "42");
     actions->SetAttribute("margin", "2,8,0,0");
-    clockCard->AddItem(actions);
+    clockCard->AddOwnedItem(std::move(actionsOwner));
 
-    ui::Button* apply = MakeAction("应用时间", true);
+    auto applyOwner = MakeAction("应用时间", true);
+    ui::Button* apply = applyOwner.get();
     apply->AttachClick([this](const ui::EventArgs&) {
         ApplySystemTime();
         return true;
     });
-    actions->AddItem(apply);
+    actions->AddOwnedItem(std::move(applyOwner));
 
-    ui::Button* sync = MakeAction("网络同步");
+    auto syncOwner = MakeAction("网络同步");
+    ui::Button* sync = syncOwner.get();
     sync->AttachClick([this](const ui::EventArgs&) {
         SyncNetworkTime();
         return true;
     });
-    actions->AddItem(sync);
+    actions->AddOwnedItem(std::move(syncOwner));
 
-    ui::Button* revert = MakeAction("还原");
+    auto revertOwner = MakeAction("还原");
+    ui::Button* revert = revertOwner.get();
     revert->AttachClick([this](const ui::EventArgs&) {
         SetEditNow("已还原为当前时间");
         return true;
     });
-    actions->AddItem(revert);
+    actions->AddOwnedItem(std::move(revertOwner));
 
-    m_pTimeStatus = new ui::Label(this);
+    auto m_pTimeStatusOwner = std::make_unique<ui::Label>(this);
+    m_pTimeStatus = m_pTimeStatusOwner.get();
     m_pTimeStatus->SetAttribute("font", "system_12");
     m_pTimeStatus->SetAttribute("text_align", "left,vcenter");
     m_pTimeStatus->SetStateTextColor(ui::kControlStateNormal, m_pal.hint);
     m_pTimeStatus->SetAttribute("height", "24");
     m_pTimeStatus->SetMouseEnabled(false);
-    clockCard->AddItem(m_pTimeStatus);
+    clockCard->AddOwnedItem(std::move(m_pTimeStatusOwner));
 
     // Time zone: the desktop's clock can follow this without root (TZ is a
     // per-process setting), which is what makes it work on a machine where
     // the time service has not been enabled.
     ui::VBox* zoneCard = AddCard(panel);
-    ui::HBox* zoneHead = new ui::HBox(this);
+    auto zoneHeadOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* zoneHead = zoneHeadOwner.get();
     zoneHead->SetAttribute("height", "30");
-    zoneHead->AddItem(MakeLabel(pollux::T("时区").c_str(), "system_bold_12",
+    zoneHead->AddOwnedItem(MakeLabel(pollux::T("时区").c_str(), "system_bold_12",
                                 m_pal.hint.c_str()));
-    m_pZoneLine = new ui::Label(this);
+    auto m_pZoneLineOwner = std::make_unique<ui::Label>(this);
+    m_pZoneLine = m_pZoneLineOwner.get();
     m_pZoneLine->SetAttribute("font", "system_12");
     m_pZoneLine->SetAttribute("text_align", "right,vcenter");
     m_pZoneLine->SetStateTextColor(ui::kControlStateNormal, m_pal.hint);
     m_pZoneLine->SetAttribute("width", "stretch");
     m_pZoneLine->SetAttribute("valign", "center");
     m_pZoneLine->SetMouseEnabled(false);
-    zoneHead->AddItem(m_pZoneLine);
-    zoneCard->AddItem(zoneHead);
+    zoneHead->AddOwnedItem(std::move(m_pZoneLineOwner));
+    zoneCard->AddOwnedItem(std::move(zoneHeadOwner));
 
     constexpr int kZoneColumns = 5;
     const int zoneRows = (pollux::kTimezoneCount + kZoneColumns - 1) / kZoneColumns;
     for (int row = 0; row < zoneRows; ++row) {
-        ui::HBox* pRow = new ui::HBox(this);
+        auto pRowOwner = std::make_unique<ui::HBox>(this);
+        ui::HBox* pRow = pRowOwner.get();
         pRow->SetAttribute("height", "36");
         for (int col = 0; col < kZoneColumns; ++col) {
             const int index = row * kZoneColumns + col;
             if (index >= pollux::kTimezoneCount) {
                 break;
             }
-            ui::Button* pZone = MakeChip(
+            auto pZoneOwner = MakeChip(
                 pollux::T(pollux::kTimezones[index].label).c_str(), false, 118);
+            ui::Button* pZone = pZoneOwner.get();
             const std::string zone = pollux::kTimezones[index].zone;
             pZone->AttachClick([this, zone](const ui::EventArgs&) {
                 SelectTimezone(zone);
                 return true;
             });
-            pRow->AddItem(pZone);
+            pRow->AddOwnedItem(std::move(pZoneOwner));
             m_pZoneButtons[index] = pZone;
         }
-        zoneCard->AddItem(pRow);
+        zoneCard->AddOwnedItem(std::move(pRowOwner));
     }
 
     AddNote(panel, "点日历选择日期、输入时间后按「应用时间」；选时区立即改变桌面时钟，修改系统时间需要 pollux-timed 服务。");
@@ -2137,7 +2225,8 @@ void SettingsForm::AddPowerChoice(ui::VBox* card, const char* label,
     ui::HBox* row = AddRow(card, label, nullptr, 44);
     for (int i = 0; i < count; ++i) {
         const int value = values[i];
-        ui::Button* chip = MakeChip(names[i], current == value);
+        auto chipOwner = MakeChip(names[i], current == value);
+        ui::Button* chip = chipOwner.get();
         // Nine time choices share one row, so the default 12px side padding
         // would push them past the card edge in English.
         chip->SetAttribute("text_padding", "6,0,6,0");
@@ -2147,7 +2236,7 @@ void SettingsForm::AddPowerChoice(ui::VBox* card, const char* label,
             ScheduleRebuild();
             return true;
         });
-        row->AddItem(chip);
+        row->AddOwnedItem(std::move(chipOwner));
     }
 }
 
@@ -2180,46 +2269,55 @@ void SettingsForm::BuildBatteryPanel(ui::VBox* panel)
     AddTitle(panel, "电源");
 
     ui::VBox* status = AddCard(panel);
-    ui::HBox* body = new ui::HBox(this);
+    auto bodyOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* body = bodyOwner.get();
     body->SetAttribute("height", "auto");
     body->SetAttribute("width", "stretch");
     body->SetAttribute("padding", "0,6,0,6");
-    status->AddItem(body);
+    status->AddOwnedItem(std::move(bodyOwner));
 
-    ui::VBox* left = new ui::VBox(this);
+    auto leftOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* left = leftOwner.get();
     left->SetAttribute("width", "260");
     left->SetAttribute("height", "auto");
-    body->AddItem(left);
+    body->AddOwnedItem(std::move(leftOwner));
 
-    m_pBatteryPercent = MakeLabel("--%", "system_bold_22", m_pal.text.c_str());
+    auto m_pBatteryPercentOwner = MakeLabel("--%", "system_bold_22", m_pal.text.c_str());
+    m_pBatteryPercent = m_pBatteryPercentOwner.get();
     m_pBatteryPercent->SetAttribute("height", "48");
-    left->AddItem(m_pBatteryPercent);
+    left->AddOwnedItem(std::move(m_pBatteryPercentOwner));
 
-    m_pBatteryState = MakeLabel("", "system_14", m_pal.text.c_str());
+    auto m_pBatteryStateOwner = MakeLabel("", "system_14", m_pal.text.c_str());
+    m_pBatteryState = m_pBatteryStateOwner.get();
     m_pBatteryState->SetAttribute("height", "24");
-    left->AddItem(m_pBatteryState);
+    left->AddOwnedItem(std::move(m_pBatteryStateOwner));
 
-    m_pBatteryRemaining = MakeLabel("", "system_12", m_pal.hint.c_str());
+    auto m_pBatteryRemainingOwner = MakeLabel("", "system_12", m_pal.hint.c_str());
+    m_pBatteryRemaining = m_pBatteryRemainingOwner.get();
     m_pBatteryRemaining->SetAttribute("height", "22");
-    left->AddItem(m_pBatteryRemaining);
+    left->AddOwnedItem(std::move(m_pBatteryRemainingOwner));
 
-    ui::VBox* right = new ui::VBox(this);
+    auto rightOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* right = rightOwner.get();
     right->SetAttribute("width", "stretch");
     right->SetAttribute("height", "auto");
     right->SetAttribute("margin", "18,0,0,0");
-    body->AddItem(right);
+    body->AddOwnedItem(std::move(rightOwner));
 
-    m_pBatteryHealthLine = MakeLabel("", "system_13", m_pal.text.c_str());
+    auto m_pBatteryHealthLineOwner = MakeLabel("", "system_13", m_pal.text.c_str());
+    m_pBatteryHealthLine = m_pBatteryHealthLineOwner.get();
     m_pBatteryHealthLine->SetAttribute("height", "24");
-    right->AddItem(m_pBatteryHealthLine);
+    right->AddOwnedItem(std::move(m_pBatteryHealthLineOwner));
 
-    m_pBatteryCapacityLine = MakeLabel("", "system_12", m_pal.hint.c_str());
+    auto m_pBatteryCapacityLineOwner = MakeLabel("", "system_12", m_pal.hint.c_str());
+    m_pBatteryCapacityLine = m_pBatteryCapacityLineOwner.get();
     m_pBatteryCapacityLine->SetAttribute("height", "22");
-    right->AddItem(m_pBatteryCapacityLine);
+    right->AddOwnedItem(std::move(m_pBatteryCapacityLineOwner));
 
-    m_pPowerService = MakeLabel("", "system_12", m_pal.hint.c_str());
+    auto m_pPowerServiceOwner = MakeLabel("", "system_12", m_pal.hint.c_str());
+    m_pPowerService = m_pPowerServiceOwner.get();
     m_pPowerService->SetAttribute("height", "22");
-    right->AddItem(m_pPowerService);
+    right->AddOwnedItem(std::move(m_pPowerServiceOwner));
 
     ui::VBox* policy = AddCard(panel);
     const int warnValues[] = { 0, 10, 20, 30 };

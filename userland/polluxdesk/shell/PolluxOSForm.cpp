@@ -1019,18 +1019,20 @@ void PolluxOSForm::ShowMenuPanel(const MenuItem* items, int count, int x, int y)
         const MenuItem& entry = items[i];
         if (entry.separator) {
             panelHeight += 9;   // 1px hairline + 4px vertical margins
-            ui::Control* pSep = new ui::Control(this);
+            auto pSepOwner = std::make_unique<ui::Control>(this);
+            ui::Control* pSep = pSepOwner.get();
             pSep->SetAttribute("height", "1");
             pSep->SetAttribute("width", "stretch");
             pSep->SetAttribute("margin", "8,4,8,4");
             pSep->SetBkColor(g_pal.menuPanelLine);
             pSep->SetMouseEnabled(false);
-            m_pMenuPanel->AddItem(pSep);
+            m_pMenuPanel->AddOwnedItem(std::move(pSepOwner));
             continue;
         }
 
         panelHeight += kItemHeight;
-        ui::Button* pItem = new ui::Button(this);
+        auto pItemOwner = std::make_unique<ui::Button>(this);
+        ui::Button* pItem = pItemOwner.get();
         pItem->SetText(U8String(pollux::T(entry.text)));
         pItem->SetAttribute("font", "system_14");
         pItem->SetAttribute("text_align", "left,vcenter");
@@ -1067,7 +1069,7 @@ void PolluxOSForm::ShowMenuPanel(const MenuItem* items, int count, int x, int y)
             }
             return true;
         });
-        m_pMenuPanel->AddItem(pItem);
+        m_pMenuPanel->AddOwnedItem(std::move(pItemOwner));
     }
 
     // Same floating control as the status popovers, so restore the menu's own
@@ -1409,7 +1411,8 @@ void PolluxOSForm::RebuildUi()
 
 void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
 {
-    ui::HBox* pTopBar = new ui::HBox(this);
+    auto pTopBarOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pTopBar = pTopBarOwner.get();
     // The native macOS menu bar is 30pt; 36px is that height scaled 1.2x for
     // this 1x 1080p desktop (matches the compositor's MENU bar reservation).
     pTopBar->SetAttribute("height", "36");
@@ -1417,11 +1420,12 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
     pTopBar->SetBorderColor(g_pal.barBorder);
     pTopBar->SetAttribute("bottom_border_size", "1");
     pTopBar->SetAttribute("padding", "12,0,6,0");
-    pRoot->AddItem(pTopBar);
+    pRoot->AddOwnedItem(std::move(pTopBarOwner));
     m_pMenuBar = pTopBar;
 
     // Bold app menu, macOS style (the Apple-menu slot).
-    ui::Button* pAppButton = new ui::Button(this);
+    auto pAppButtonOwner = std::make_unique<ui::Button>(this);
+    ui::Button* pAppButton = pAppButtonOwner.get();
     pAppButton->SetText("PolluxOS");
     m_pAppButton = pAppButton;
     pAppButton->SetAttribute("font", "system_bold_14");
@@ -1459,11 +1463,12 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
                       rc.IsEmpty() ? 12 : rc.left, rc.bottom + 2);
         return true;
     });
-    pTopBar->AddItem(pAppButton);
+    pTopBar->AddOwnedItem(std::move(pAppButtonOwner));
 
     // 文件 / 编辑 / 显示 / 前往 / 窗口 / 帮助.
     for (int mi = 0; mi < kMenuButtonCount; ++mi) {
-        ui::Button* pBtn = new ui::Button(this);
+        auto pBtnOwner = std::make_unique<ui::Button>(this);
+        ui::Button* pBtn = pBtnOwner.get();
         pBtn->SetText(U8String(pollux::T(kMenuButtonText[mi].c_str())));
         pBtn->SetAttribute("font", "system_14");
         pBtn->SetStateTextColor(ui::kControlStateNormal, g_pal.textDark);
@@ -1490,15 +1495,16 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
             ToggleMenu(mi);
             return true;
         });
-        pTopBar->AddItem(pBtn);
+        pTopBar->AddOwnedItem(std::move(pBtnOwner));
         m_menuButtons[mi] = pBtn;
     }
 
     // Right side: spacer pushes the window controls + clock to the right edge.
-    ui::Control* pTopSpacer = new ui::Control(this);
+    auto pTopSpacerOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pTopSpacer = pTopSpacerOwner.get();
     pTopSpacer->SetAttribute("width", "stretch");
     pTopSpacer->SetAttribute("mouse_enabled", "false");
-    pTopBar->AddItem(pTopSpacer);
+    pTopBar->AddOwnedItem(std::move(pTopSpacerOwner));
 
     // Status glyphs, as macOS has them: small monochrome icons rather than
     // words. dui cannot tint an SVG, so each ships in a light and a dark
@@ -1533,7 +1539,8 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
                               const char* glyph, int buttonWidth,
                               int imageWidth,
                               int imageHeight = kStatusGlyphImageH) {
-        ui::Button* pButton = new ui::Button(this);
+        auto pButtonOwner = std::make_unique<ui::Button>(this);
+        ui::Button* pButton = pButtonOwner.get();
         pButton->SetAttribute("width", Num(buttonWidth));
         pButton->SetAttribute("height", "28");
         // 24px tall in a 30px bar: without the 3px top/bottom margin the
@@ -1546,7 +1553,7 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
                             "' height='" + Num(imageHeight) +
                             "' halign='center' valign='center'");
         StyleBarItem(pButton, 5);
-        pTopBar->AddItem(pButton);
+        pTopBar->AddOwnedItem(std::move(pButtonOwner));
         return pButton;
     };
 
@@ -1617,7 +1624,8 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
     // the list of input sources.  Ctrl+Space switches from inside any
     // PolluxOS text field; this button writes the same settings.conf key, so
     // the two always agree.
-    ui::Button* pInput = new ui::Button(this);
+    auto pInputOwner = std::make_unique<ui::Button>(this);
+    ui::Button* pInput = pInputOwner.get();
     m_pInputButton = pInput;
     pInput->SetAttribute("font", "system_bold_14");
     pInput->SetAttribute("text_align", "hcenter,vcenter");
@@ -1634,10 +1642,11 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
         ShowInputPanel(rc.right - 230, rc.bottom + 4);
         return true;
     });
-    pTopBar->AddItem(pInput);
+    pTopBar->AddOwnedItem(std::move(pInputOwner));
     UpdateInputButton();
 
-    ui::Button* controlCenter = new ui::Button(this);
+    auto controlCenterOwner = std::make_unique<ui::Button>(this);
+    ui::Button* controlCenter = controlCenterOwner.get();
     controlCenter->SetAttribute("height", "24");
     // The control-centre glyphs ship in the same 44x28 box as the rest, so it
     // gets the same slot and the same drawn size; it only used to be a wider
@@ -1658,7 +1667,7 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
         ShowControlCentre(rc.right - kPopoverWidth, rc.bottom + 4);
         return true;
     });
-    pTopBar->AddItem(controlCenter);
+    pTopBar->AddOwnedItem(std::move(controlCenterOwner));
 
     // The clock is last, at the very right edge, as on macOS -- and it is a
     // button, because clicking it opens Notification Centre there too.
@@ -1666,7 +1675,8 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
     // the same 6 px text padding, so its hover wash hugs the label instead of
     // painting a 200 px block across the bar.  The right edge stays put either
     // way because the HBox spacer takes up the slack.
-    ui::Button* pClock = new ui::Button(this);
+    auto pClockOwner = std::make_unique<ui::Button>(this);
+    ui::Button* pClock = pClockOwner.get();
     m_pClockButton = pClock;
     pClock->SetAttribute("font", "system_14");
     pClock->SetStateTextColor(ui::kControlStateNormal, g_pal.textDark);
@@ -1684,7 +1694,7 @@ void PolluxOSForm::BuildMenuBar(ui::VBox* pRoot)
         ShowClockPanel(rc.right - 340, rc.bottom + 4);
         return true;
     });
-    pTopBar->AddItem(pClock);
+    pTopBar->AddOwnedItem(std::move(pClockOwner));
 }
 
 void PolluxOSForm::BuildDesktopArea(ui::VBox* pRoot)
@@ -1692,10 +1702,11 @@ void PolluxOSForm::BuildDesktopArea(ui::VBox* pRoot)
     // The desktop area is just the wallpaper: no top bar, no clock/date in the
     // middle. It only provides the desktop right-click quick menu and dismisses
     // any open dropdown on a plain left click.
-    ui::VBox* pDesktop = new ui::VBox(this);
+    auto pDesktopOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pDesktop = pDesktopOwner.get();
     pDesktop->SetAttribute("height", "stretch");
     pDesktop->SetAttribute("mouse_enabled", "true");
-    pRoot->AddItem(pDesktop);
+    pRoot->AddOwnedItem(std::move(pDesktopOwner));
 
     // A plain left click on the wallpaper dismisses any open dropdown,
     // exactly like clicking the macOS desktop. AttachButtonDown is used
@@ -2025,7 +2036,7 @@ static void SetRadius(ui::Control* pControl, int radius, bool interactive)
 //
 // Its gradient is the one the Settings icon uses, so the two "system" tiles
 // read as a pair, with the can itself drawn light against it.
-static ui::ButtonVBox* MakeTrashTile(ui::Window* pWindow, int size)
+static std::unique_ptr<ui::ButtonVBox> MakeTrashTile(ui::Window* pWindow, int size)
 {
     // Every part is a fraction of the tile so the can scales with it.
     const auto scale = [size](int num, int den) { return size * num / den; };
@@ -2036,7 +2047,8 @@ static ui::ButtonVBox* MakeTrashTile(ui::Window* pWindow, int size)
     const U8String canBody   = g_pal.dockCanBody;
     const U8String canEdge   = g_pal.dockCanEdge;
 
-    ui::ButtonVBox* pTile = new ui::ButtonVBox(pWindow);
+    auto pTileOwner = std::make_unique<ui::ButtonVBox>(pWindow);
+    ui::ButtonVBox* pTile = pTileOwner.get();
     pTile->SetAttribute("height", Num(size));
     pTile->SetAttribute("width", Num(size));
     pTile->SetBkColor(g_pal.transparent);
@@ -2060,16 +2072,18 @@ static ui::ButtonVBox* MakeTrashTile(ui::Window* pWindow, int size)
     const int bodyW   = scale(22, 56);
     const int bodyH   = scale(26, 56);
 
-    ui::Control* pHandle = new ui::Control(pWindow);
+    auto pHandleOwner = std::make_unique<ui::Control>(pWindow);
+    ui::Control* pHandle = pHandleOwner.get();
     pHandle->SetAttribute("halign", "center");
     pHandle->SetAttribute("width", Num(scale(10, 56)));
     pHandle->SetAttribute("height", Num(handleH));
     pHandle->SetBkColor(canBody);
     pHandle->SetMouseEnabled(false);
     SetRadius(pHandle, std::max(1, handleH / 2), false);
-    pTile->AddItem(pHandle);
+    pTile->AddOwnedItem(std::move(pHandleOwner));
 
-    ui::Control* pLid = new ui::Control(pWindow);
+    auto pLidOwner = std::make_unique<ui::Control>(pWindow);
+    ui::Control* pLid = pLidOwner.get();
     pLid->SetAttribute("halign", "center");
     pLid->SetAttribute("width", Num(scale(26, 56)));
     pLid->SetAttribute("height", Num(lidH));
@@ -2078,16 +2092,18 @@ static ui::ButtonVBox* MakeTrashTile(ui::Window* pWindow, int size)
     pLid->SetAttribute("border_size", "1");
     pLid->SetMouseEnabled(false);
     SetRadius(pLid, std::max(1, lidH / 2), false);
-    pTile->AddItem(pLid);
+    pTile->AddOwnedItem(std::move(pLidOwner));
 
-    ui::Control* pGap = new ui::Control(pWindow);
+    auto pGapOwner = std::make_unique<ui::Control>(pWindow);
+    ui::Control* pGap = pGapOwner.get();
     pGap->SetAttribute("halign", "center");
     pGap->SetAttribute("height", Num(std::max(1, scale(2, 56))));
     pGap->SetMouseEnabled(false);
-    pTile->AddItem(pGap);
+    pTile->AddOwnedItem(std::move(pGapOwner));
 
     // HBox so the three ribs stand upright.
-    ui::HBox* pBody = new ui::HBox(pWindow);
+    auto pBodyOwner = std::make_unique<ui::HBox>(pWindow);
+    ui::HBox* pBody = pBodyOwner.get();
     pBody->SetAttribute("halign", "center");
     pBody->SetAttribute("width", Num(bodyW));
     pBody->SetAttribute("height", Num(bodyH));
@@ -2101,17 +2117,18 @@ static ui::ButtonVBox* MakeTrashTile(ui::Window* pWindow, int size)
     SetRadius(pBody, std::max(2, scale(4, 56)), false);
 
     for (int i = 0; i < 3; ++i) {
-        ui::Control* pRib = new ui::Control(pWindow);
+        auto pRibOwner = std::make_unique<ui::Control>(pWindow);
+        ui::Control* pRib = pRibOwner.get();
         pRib->SetAttribute("width", "1");
         pRib->SetAttribute("height", Num(std::max(4, bodyH - scale(8, 56))));
         pRib->SetAttribute("margin", MarginH(std::max(1, scale(2, 56))));
         pRib->SetBkColor(canEdge);
         pRib->SetMouseEnabled(false);
-        pBody->AddItem(pRib);
+        pBody->AddOwnedItem(std::move(pRibOwner));
     }
-    pTile->AddItem(pBody);
+    pTile->AddOwnedItem(std::move(pBodyOwner));
 
-    return pTile;
+    return pTileOwner;
 }
 
 // ---------------------------------------------------------------------------
@@ -2127,7 +2144,8 @@ static ui::Label* AddPopoverText(ui::Window* pWindow, ui::VBox* pPanel,
                                  const U8String& text, const U8String& colour,
                                  const U8String& font)
 {
-    ui::Label* pLabel = new ui::Label(pWindow);
+    auto pLabelOwner = std::make_unique<ui::Label>(pWindow);
+    ui::Label* pLabel = pLabelOwner.get();
     pLabel->SetText(U8String(pollux::T(text.c_str())));
     pLabel->SetAttribute("font", font);
     pLabel->SetStateTextColor(ui::kControlStateNormal, colour);
@@ -2135,7 +2153,7 @@ static ui::Label* AddPopoverText(ui::Window* pWindow, ui::VBox* pPanel,
     pLabel->SetAttribute("width", "stretch");
     pLabel->SetAttribute("height", Num(kPopoverRowH));
     pLabel->SetMouseEnabled(false);
-    pPanel->AddItem(pLabel);
+    pPanel->AddOwnedItem(std::move(pLabelOwner));
     return pLabel;
 }
 
@@ -2143,13 +2161,14 @@ static ui::Label* AddPopoverText(ui::Window* pWindow, ui::VBox* pPanel,
 static void AddPopoverSection(ui::Window* pWindow, ui::VBox* pPanel,
                               const U8String& text)
 {
-    ui::Control* pLine = new ui::Control(pWindow);
+    auto pLineOwner = std::make_unique<ui::Control>(pWindow);
+    ui::Control* pLine = pLineOwner.get();
     pLine->SetAttribute("height", "1");
     pLine->SetAttribute("width", "stretch");
     pLine->SetAttribute("margin", "0,8,0,4");
     pLine->SetBkColor(g_pal.menuPanelLine);
     pLine->SetMouseEnabled(false);
-    pPanel->AddItem(pLine);
+    pPanel->AddOwnedItem(std::move(pLineOwner));
 
     ui::Label* pTitle = AddPopoverText(pWindow, pPanel, text, g_pal.textHint,
                                        "system_12");
@@ -2157,10 +2176,11 @@ static void AddPopoverSection(ui::Window* pWindow, ui::VBox* pPanel,
 }
 
 // A round-ish chip used for the accent and wallpaper swatches.
-static ui::Button* MakeSwatch(ui::Window* pWindow, const U8String& colour,
-                              bool selected)
+static std::unique_ptr<ui::Button> MakeSwatch(ui::Window* pWindow, const U8String& colour,
+                                              bool selected)
 {
-    ui::Button* pSwatch = new ui::Button(pWindow);
+    auto pSwatchOwner = std::make_unique<ui::Button>(pWindow);
+    ui::Button* pSwatch = pSwatchOwner.get();
     pSwatch->SetAttribute("width", "34");
     pSwatch->SetAttribute("height", "24");
     pSwatch->SetAttribute("margin", "0,0,8,0");
@@ -2172,7 +2192,7 @@ static ui::Button* MakeSwatch(ui::Window* pWindow, const U8String& colour,
     pSwatch->SetBorderColor(ui::kControlStateHot, g_pal.accent);
     pSwatch->SetAttribute("border_size", "2");
     SetRadius(pSwatch, 6, true);
-    return pSwatch;
+    return pSwatchOwner;
 }
 
 // The sound slider is a capsule. The theme's track is a 3px image, which
@@ -2180,9 +2200,10 @@ static ui::Button* MakeSwatch(ui::Window* pWindow, const U8String& colour,
 // rectangles instead: the bar's left and right ends are round (Progress
 // honours border_round for the fill). Both sound panels share this so the
 // volume popover and Control Centre never disagree about how the bar looks.
-static ui::Slider* MakeVolumeSlider(ui::Window* pWindow, int percent)
+static std::unique_ptr<ui::Slider> MakeVolumeSlider(ui::Window* pWindow, int percent)
 {
-    ui::Slider* pSlider = new ui::Slider(pWindow);
+    auto pSliderOwner = std::make_unique<ui::Slider>(pWindow);
+    ui::Slider* pSlider = pSliderOwner.get();
     pSlider->SetClass("slider_horizontal_green");
     pSlider->SetBkImage(U8String());   // drop the theme's 3px track image
     pSlider->SetAttribute("width", "stretch");
@@ -2196,7 +2217,7 @@ static ui::Slider* MakeVolumeSlider(ui::Window* pWindow, int percent)
     pSlider->SetMinValue(0);
     pSlider->SetMaxValue(100);
     pSlider->SetValue(percent);
-    return pSlider;
+    return pSliderOwner;
 }
 
 // mixer reports vol.volume as "vol.volume=1.00:1.00"; the first number is the
@@ -2297,12 +2318,15 @@ void PolluxOSForm::ShowVolumePanel(int x, int y)
         }
 
         // A slider and its reading, side by side.
-        ui::HBox* pRow = new ui::HBox(this);
+        auto pRowOwner = std::make_unique<ui::HBox>(this);
+        ui::HBox* pRow = pRowOwner.get();
         pRow->SetAttribute("width", "stretch");
         pRow->SetAttribute("height", "26");
 
-        ui::Slider* pSlider = MakeVolumeSlider(this, percent);
-        ui::Label* pValue = new ui::Label(this);
+        auto pSliderOwner = MakeVolumeSlider(this, percent);
+        ui::Slider* pSlider = pSliderOwner.get();
+        auto pValueOwner = std::make_unique<ui::Label>(this);
+        ui::Label* pValue = pValueOwner.get();
         pValue->SetAttribute("font", "system_12");
         pValue->SetStateTextColor(ui::kControlStateNormal, g_pal.textBody);
         pValue->SetAttribute("text_align", "right,vcenter");
@@ -2318,15 +2342,16 @@ void PolluxOSForm::ShowVolumePanel(int x, int y)
             return true;
         });
 
-        pRow->AddItem(pSlider);
-        pRow->AddItem(pValue);
-        pPanel->AddItem(pRow);
+        pRow->AddOwnedItem(std::move(pSliderOwner));
+        pRow->AddOwnedItem(std::move(pValueOwner));
+        pPanel->AddOwnedItem(std::move(pRowOwner));
         h += 26;
 
         // The mute control is a blue action button; the label says what the
         // click will do and the menu-bar glyph mirrors the mixer state.
         const bool muted = ReadVolumeMuted();
-        ui::Button* pMute = new ui::Button(this);
+        auto pMuteOwner = std::make_unique<ui::Button>(this);
+        ui::Button* pMute = pMuteOwner.get();
         pMute->SetText(U8String(pollux::T(muted ? "取消静音" : "静音")));
         pMute->SetAttribute("font", "system_13");
         pMute->SetAttribute("width", "stretch");
@@ -2346,7 +2371,7 @@ void PolluxOSForm::ShowVolumePanel(int x, int y)
             UpdateVolumeGlyph();
             return true;
         });
-        pPanel->AddItem(pMute);
+        pPanel->AddOwnedItem(std::move(pMuteOwner));
         return h + 32;
     });
 }
@@ -2388,7 +2413,8 @@ void PolluxOSForm::ShowInputPanel(int x, int y)
         for (const SourceRow& row : rows) {
             const std::string code = row.code;
             const bool selected = current == code;
-            ui::Button* pItem = new ui::Button(this);
+            auto pItemOwner = std::make_unique<ui::Button>(this);
+            ui::Button* pItem = pItemOwner.get();
             pItem->SetText(U8String(selected ? "\xE2\x9C\x93  " : "     ") +
                            U8String(row.label));
             pItem->SetAttribute("font", "system_14");
@@ -2406,7 +2432,7 @@ void PolluxOSForm::ShowInputPanel(int x, int y)
                 HideMenuPanel();
                 return true;
             });
-            pPanel->AddItem(pItem);
+            pPanel->AddOwnedItem(std::move(pItemOwner));
             h += kPopoverRowH;
         }
 
@@ -2486,7 +2512,8 @@ void PolluxOSForm::ShowWifiPanel(int x, int y)
             // stored.  A new secured network is handed to the Wi-Fi window,
             // because a password needs the keyboard and this panel is part of
             // the shell, which the compositor never gives one.
-            ui::ButtonHBox* pRow = new ui::ButtonHBox(this);
+            auto pRowOwner = std::make_unique<ui::ButtonHBox>(this);
+            ui::ButtonHBox* pRow = pRowOwner.get();
             pRow->SetAttribute("height", "30");
             pRow->SetAttribute("width", "stretch");
             pRow->SetAttribute("padding", "8,0,8,0");
@@ -2495,19 +2522,21 @@ void PolluxOSForm::ShowWifiPanel(int x, int y)
                                 current ? g_pal.barHot : g_pal.transparent);
             pRow->SetStateColor(ui::kControlStateHot, g_pal.menuItemHot);
             SetRadius(pRow, 7, true);
-            pPanel->AddItem(pRow);
+            pPanel->AddOwnedItem(std::move(pRowOwner));
             h += 30;
 
-            ui::Label* pName = new ui::Label(this);
+            auto pNameOwner = std::make_unique<ui::Label>(this);
+            ui::Label* pName = pNameOwner.get();
             pName->SetText(U8String(network.ssid.c_str()));
             pName->SetAttribute("font", "system_13");
             pName->SetStateTextColor(ui::kControlStateNormal, g_pal.textBody);
             pName->SetAttribute("text_align", "left,vcenter");
             pName->SetAttribute("width", "stretch");
             pName->SetMouseEnabled(false);
-            pRow->AddItem(pName);
+            pRow->AddOwnedItem(std::move(pNameOwner));
 
-            ui::Label* pState = new ui::Label(this);
+            auto pStateOwner = std::make_unique<ui::Label>(this);
+            ui::Label* pState = pStateOwner.get();
             pState->SetText(current ? "已连接"
                                     : (network.saved
                                            ? "已保存"
@@ -2518,7 +2547,7 @@ void PolluxOSForm::ShowWifiPanel(int x, int y)
             pState->SetAttribute("text_align", "right,vcenter");
             pState->SetAttribute("width", "60");
             pState->SetMouseEnabled(false);
-            pRow->AddItem(pState);
+            pRow->AddOwnedItem(std::move(pStateOwner));
 
             const std::string ssid = network.ssid;
             const bool saved = network.saved;
@@ -2564,7 +2593,8 @@ void PolluxOSForm::ShowWifiPanel(int x, int y)
                        g_pal.textHint, "system_12");
         h += kPopoverRowH;
 
-        ui::Button* pOpen = new ui::Button(this);
+        auto pOpenOwner = std::make_unique<ui::Button>(this);
+        ui::Button* pOpen = pOpenOwner.get();
         pOpen->SetText("打开 Wi-Fi 设置…");
         pOpen->SetAttribute("font", "system_13");
         pOpen->SetAttribute("width", "stretch");
@@ -2580,7 +2610,7 @@ void PolluxOSForm::ShowWifiPanel(int x, int y)
             LaunchApp("\"" POLLUX_BIN "/polluxdesk_wifi\"");
             return true;
         });
-        pPanel->AddItem(pOpen);
+        pPanel->AddOwnedItem(std::move(pOpenOwner));
         h += 40;
         return h;
     });
@@ -2641,7 +2671,8 @@ void PolluxOSForm::ShowBatteryPanel(int x, int y)
             }
         }
 
-        ui::Button* pOpen = new ui::Button(this);
+        auto pOpenOwner = std::make_unique<ui::Button>(this);
+        ui::Button* pOpen = pOpenOwner.get();
         pOpen->SetText(U8String(pollux::T("电源设置…")));
         pOpen->SetAttribute("font", "system_13");
         pOpen->SetAttribute("width", "stretch");
@@ -2658,7 +2689,7 @@ void PolluxOSForm::ShowBatteryPanel(int x, int y)
             LaunchApp("\"" POLLUX_BIN "/polluxdesk_settings\" battery");
             return true;
         });
-        pPanel->AddItem(pOpen);
+        pPanel->AddOwnedItem(std::move(pOpenOwner));
         return h + 40;
     });
 }
@@ -2740,27 +2771,31 @@ void PolluxOSForm::ShowClockPanel(int x, int y)
     ShowPopover(x, y, 330, [this](ui::VBox* pPanel) -> int {
         int h = kPopoverPad * 2;
 
-        ui::HBox* pHeader = new ui::HBox(this);
+        auto pHeaderOwner = std::make_unique<ui::HBox>(this);
+        ui::HBox* pHeader = pHeaderOwner.get();
         pHeader->SetAttribute("width", "stretch");
         pHeader->SetAttribute("height", "30");
-        ui::Label* pTitle = new ui::Label(this);
+        auto pTitleOwner = std::make_unique<ui::Label>(this);
+        ui::Label* pTitle = pTitleOwner.get();
         pTitle->SetAttribute("font", "system_20");
         pTitle->SetStateTextColor(ui::kControlStateNormal, g_pal.textDark);
         pTitle->SetAttribute("text_align", "left,vcenter");
         pTitle->SetAttribute("width", "stretch");
         pTitle->SetMouseEnabled(false);
-        pHeader->AddItem(pTitle);
+        pHeader->AddOwnedItem(std::move(pTitleOwner));
         m_pCalendarHeading = pTitle;
-        pPanel->AddItem(pHeader);
+        pPanel->AddOwnedItem(std::move(pHeaderOwner));
         h += 34;
 
         // Month switcher: arrows and a "今天" escape hatch, as in the real
         // Notification Centre calendar.
-        ui::HBox* pNav = new ui::HBox(this);
+        auto pNavOwner = std::make_unique<ui::HBox>(this);
+        ui::HBox* pNav = pNavOwner.get();
         pNav->SetAttribute("width", "stretch");
         pNav->SetAttribute("height", "30");
         auto MakeNavButton = [this](const U8String& text, int width) {
-            ui::Button* pButton = new ui::Button(this);
+            auto pButtonOwner = std::make_unique<ui::Button>(this);
+            ui::Button* pButton = pButtonOwner.get();
             pButton->SetText(text);
             pButton->SetAttribute("font", "system_14");
             pButton->SetAttribute("text_align", "hcenter,vcenter");
@@ -2772,31 +2807,35 @@ void PolluxOSForm::ShowClockPanel(int x, int y)
             pButton->SetStateTextColor(ui::kControlStateNormal, g_pal.textBody);
             pButton->SetAttribute("cursor_type", "hand");
             SetRadius(pButton, 6, true);
-            return pButton;
+            return pButtonOwner;
         };
-        ui::Button* pPrev = MakeNavButton("<", 30);
+        auto pPrevOwner = MakeNavButton("<", 30);
+        ui::Button* pPrev = pPrevOwner.get();
         pPrev->AttachClick([this](const ui::EventArgs&) {
             StepCalendarMonth(-1);
             return true;
         });
-        pNav->AddItem(pPrev);
+        pNav->AddOwnedItem(std::move(pPrevOwner));
 
-        m_pCalendarMonth = new ui::Label(this);
+        auto m_pCalendarMonthOwner = std::make_unique<ui::Label>(this);
+        m_pCalendarMonth = m_pCalendarMonthOwner.get();
         m_pCalendarMonth->SetAttribute("font", "system_13");
         m_pCalendarMonth->SetStateTextColor(ui::kControlStateNormal, g_pal.textBody);
         m_pCalendarMonth->SetAttribute("text_align", "hcenter,vcenter");
         m_pCalendarMonth->SetAttribute("width", "stretch");
         m_pCalendarMonth->SetMouseEnabled(false);
-        pNav->AddItem(m_pCalendarMonth);
+        pNav->AddOwnedItem(std::move(m_pCalendarMonthOwner));
 
-        ui::Button* pNext = MakeNavButton(">", 30);
+        auto pNextOwner = MakeNavButton(">", 30);
+        ui::Button* pNext = pNextOwner.get();
         pNext->AttachClick([this](const ui::EventArgs&) {
             StepCalendarMonth(1);
             return true;
         });
-        pNav->AddItem(pNext);
+        pNav->AddOwnedItem(std::move(pNextOwner));
 
-        ui::Button* pToday = MakeNavButton("今天", 48);
+        auto pTodayOwner = MakeNavButton("今天", 48);
+        ui::Button* pToday = pTodayOwner.get();
         pToday->SetAttribute("margin", "0,0,0,0");
         pToday->SetAttribute("font", "system_12");
         pToday->AttachClick([this](const ui::EventArgs&) {
@@ -2810,16 +2849,18 @@ void PolluxOSForm::ShowClockPanel(int x, int y)
             UpdateCalendarGrid();
             return true;
         });
-        pNav->AddItem(pToday);
-        pPanel->AddItem(pNav);
+        pNav->AddOwnedItem(std::move(pTodayOwner));
+        pPanel->AddOwnedItem(std::move(pNavOwner));
         h += 30;
 
-        ui::HBox* pWeekdays = new ui::HBox(this);
+        auto pWeekdaysOwner = std::make_unique<ui::HBox>(this);
+        ui::HBox* pWeekdays = pWeekdaysOwner.get();
         pWeekdays->SetAttribute("width", "stretch");
         pWeekdays->SetAttribute("height", "22");
         pWeekdays->SetAttribute("margin", "0,2,0,2");
         for (int i = 0; i < 7; ++i) {
-            ui::Label* pName = new ui::Label(this);
+            auto pNameOwner = std::make_unique<ui::Label>(this);
+            ui::Label* pName = pNameOwner.get();
             pName->SetText(U8String(pollux::WeekdayNarrow(i)));
             pName->SetAttribute("font", "system_12");
             pName->SetStateTextColor(ui::kControlStateNormal, g_pal.textHint);
@@ -2828,17 +2869,19 @@ void PolluxOSForm::ShowClockPanel(int x, int y)
             pName->SetAttribute("height", "20");
             pName->SetAttribute("margin", "2,0,2,0");
             pName->SetMouseEnabled(false);
-            pWeekdays->AddItem(pName);
+            pWeekdays->AddOwnedItem(std::move(pNameOwner));
         }
-        pPanel->AddItem(pWeekdays);
+        pPanel->AddOwnedItem(std::move(pWeekdaysOwner));
         h += 22;
 
         for (int row = 0; row < 6; ++row) {
-            ui::HBox* pRow = new ui::HBox(this);
+            auto pRowOwner = std::make_unique<ui::HBox>(this);
+            ui::HBox* pRow = pRowOwner.get();
             pRow->SetAttribute("width", "stretch");
             pRow->SetAttribute("height", "32");
             for (int col = 0; col < 7; ++col) {
-                ui::Button* pDay = new ui::Button(this);
+                auto pDayOwner = std::make_unique<ui::Button>(this);
+                ui::Button* pDay = pDayOwner.get();
                 pDay->SetAttribute("font", "system_13");
                 pDay->SetAttribute("text_align", "hcenter,vcenter");
                 pDay->SetAttribute("width", "40");
@@ -2855,10 +2898,10 @@ void PolluxOSForm::ShowClockPanel(int x, int y)
                     SelectCalendarSlot(slot);
                     return true;
                 });
-                pRow->AddItem(pDay);
+                pRow->AddOwnedItem(std::move(pDayOwner));
                 m_calendarDays.push_back(pDay);
             }
-            pPanel->AddItem(pRow);
+            pPanel->AddOwnedItem(std::move(pRowOwner));
             h += 32;
         }
 
@@ -2870,7 +2913,8 @@ void PolluxOSForm::ShowClockPanel(int x, int y)
         // The calendar knows the date but has no way to correct it.  The
         // cheap-looking thing here is the honest one: hand the correction to
         // the settings panel, which owns the time service conversation.
-        ui::Button* pTimeSettings = new ui::Button(this);
+        auto pTimeSettingsOwner = std::make_unique<ui::Button>(this);
+        ui::Button* pTimeSettings = pTimeSettingsOwner.get();
         pTimeSettings->SetText("日期与时间…");
         pTimeSettings->SetAttribute("font", "system_13");
         pTimeSettings->SetAttribute("text_align", "hcenter,vcenter");
@@ -2888,7 +2932,7 @@ void PolluxOSForm::ShowClockPanel(int x, int y)
             LaunchApp("\"" POLLUX_BIN "/polluxdesk_settings\" time");
             return true;
         });
-        pPanel->AddItem(pTimeSettings);
+        pPanel->AddOwnedItem(std::move(pTimeSettingsOwner));
         h += 32;
 
         UpdateCalendarGrid();
@@ -3008,30 +3052,33 @@ void PolluxOSForm::ShowShortcutsPanel(int x, int y)
         };
 
         for (const Shortcut& shortcut : kShortcuts) {
-            ui::HBox* pRow = new ui::HBox(this);
+            auto pRowOwner = std::make_unique<ui::HBox>(this);
+            ui::HBox* pRow = pRowOwner.get();
             pRow->SetAttribute("width", "stretch");
             pRow->SetAttribute("height", "26");
             pRow->SetAttribute("child_align", "vcenter");
 
-            ui::Label* pKeys = new ui::Label(this);
+            auto pKeysOwner = std::make_unique<ui::Label>(this);
+            ui::Label* pKeys = pKeysOwner.get();
             pKeys->SetText(U8String(shortcut.keys));
             pKeys->SetAttribute("font", "system_bold_12");
             pKeys->SetStateTextColor(ui::kControlStateNormal, g_pal.textBody);
             pKeys->SetAttribute("text_align", "left,vcenter");
             pKeys->SetAttribute("width", "96");
             pKeys->SetMouseEnabled(false);
-            pRow->AddItem(pKeys);
+            pRow->AddOwnedItem(std::move(pKeysOwner));
 
-            ui::Label* pAction = new ui::Label(this);
+            auto pActionOwner = std::make_unique<ui::Label>(this);
+            ui::Label* pAction = pActionOwner.get();
             pAction->SetText(U8String(shortcut.action));
             pAction->SetAttribute("font", "system_12");
             pAction->SetStateTextColor(ui::kControlStateNormal, g_pal.textHint);
             pAction->SetAttribute("text_align", "left,vcenter");
             pAction->SetAttribute("width", "stretch");
             pAction->SetMouseEnabled(false);
-            pRow->AddItem(pAction);
+            pRow->AddOwnedItem(std::move(pActionOwner));
 
-            pPanel->AddItem(pRow);
+            pPanel->AddOwnedItem(std::move(pRowOwner));
             h += 26;
         }
         return h;
@@ -3043,43 +3090,48 @@ void PolluxOSForm::ShowAboutPanel(int x, int y)
     ShowPopover(x, y, 340, [this](ui::VBox* pPanel) -> int {
         int h = kPopoverPad * 2;
 
-        ui::HBox* pHeader = new ui::HBox(this);
+        auto pHeaderOwner = std::make_unique<ui::HBox>(this);
+        ui::HBox* pHeader = pHeaderOwner.get();
         pHeader->SetAttribute("width", "stretch");
         pHeader->SetAttribute("height", "46");
         pHeader->SetAttribute("child_align", "vcenter");
 
         // A small accent square stands in for the Apple logo.
-        ui::Control* pMark = new ui::Control(this);
+        auto pMarkOwner = std::make_unique<ui::Control>(this);
+        ui::Control* pMark = pMarkOwner.get();
         pMark->SetAttribute("width", "38");
         pMark->SetAttribute("height", "38");
         pMark->SetAttribute("margin", "0,0,12,0");
         pMark->SetBkColor(g_pal.accent);
         pMark->SetMouseEnabled(false);
         SetRadius(pMark, 9, false);
-        pHeader->AddItem(pMark);
+        pHeader->AddOwnedItem(std::move(pMarkOwner));
 
-        ui::VBox* pNames = new ui::VBox(this);
+        auto pNamesOwner = std::make_unique<ui::VBox>(this);
+        ui::VBox* pNames = pNamesOwner.get();
         pNames->SetAttribute("width", "stretch");
         pNames->SetAttribute("height", "46");
         pNames->SetAttribute("child_align", "vcenter");
-        ui::Label* pName = new ui::Label(this);
+        auto pNameOwner = std::make_unique<ui::Label>(this);
+        ui::Label* pName = pNameOwner.get();
         pName->SetText("PolluxOS");
         pName->SetAttribute("font", "system_bold_18");
         pName->SetStateTextColor(ui::kControlStateNormal, g_pal.textDark);
         pName->SetAttribute("width", "stretch");
         pName->SetMouseEnabled(false);
-        pNames->AddItem(pName);
+        pNames->AddOwnedItem(std::move(pNameOwner));
 
         const std::string kernel = pollux::Trim(pollux::Run("uname -r 2>/dev/null"));
-        ui::Label* pVersion = new ui::Label(this);
+        auto pVersionOwner = std::make_unique<ui::Label>(this);
+        ui::Label* pVersion = pVersionOwner.get();
         pVersion->SetText(U8String("FreeBSD ") + U8String(kernel.c_str()));
         pVersion->SetAttribute("font", "system_12");
         pVersion->SetStateTextColor(ui::kControlStateNormal, g_pal.textHint);
         pVersion->SetAttribute("width", "stretch");
         pVersion->SetMouseEnabled(false);
-        pNames->AddItem(pVersion);
-        pHeader->AddItem(pNames);
-        pPanel->AddItem(pHeader);
+        pNames->AddOwnedItem(std::move(pVersionOwner));
+        pHeader->AddOwnedItem(std::move(pNamesOwner));
+        pPanel->AddOwnedItem(std::move(pHeaderOwner));
         h += 50;
 
         AddPopoverSection(this, pPanel, "硬件");
@@ -3137,7 +3189,8 @@ void PolluxOSForm::ShowToast(const std::string& text,
         h += kPopoverRowH;
 
         if (!actionLabel.empty()) {
-            ui::Button* pAction = new ui::Button(this);
+            auto pActionOwner = std::make_unique<ui::Button>(this);
+            ui::Button* pAction = pActionOwner.get();
             pAction->SetText(U8String(pollux::T(actionLabel.c_str())));
             pAction->SetAttribute("font", "system_13");
             pAction->SetAttribute("width", "stretch");
@@ -3164,7 +3217,7 @@ void PolluxOSForm::ShowToast(const std::string& text,
                 }
                 return true;
             });
-            pPanel->AddItem(pAction);
+            pPanel->AddOwnedItem(std::move(pActionOwner));
             h += 38;
         }
         return h;
@@ -3245,11 +3298,13 @@ void PolluxOSForm::ShowEmptyTrashPanel(int x, int y)
                        g_pal.textHint, "system_12");
         h += kPopoverRowH + 4;
 
-        ui::HBox* pRow = new ui::HBox(this);
+        auto pRowOwner = std::make_unique<ui::HBox>(this);
+        ui::HBox* pRow = pRowOwner.get();
         pRow->SetAttribute("width", "stretch");
         pRow->SetAttribute("height", "32");
 
-        ui::Button* pCancel = new ui::Button(this);
+        auto pCancelOwner = std::make_unique<ui::Button>(this);
+        ui::Button* pCancel = pCancelOwner.get();
         pCancel->SetText("取消");
         pCancel->SetAttribute("font", "system_13");
         pCancel->SetAttribute("width", "stretch");
@@ -3264,9 +3319,10 @@ void PolluxOSForm::ShowEmptyTrashPanel(int x, int y)
             HideMenuPanel();
             return true;
         });
-        pRow->AddItem(pCancel);
+        pRow->AddOwnedItem(std::move(pCancelOwner));
 
-        ui::Button* pEmpty = new ui::Button(this);
+        auto pEmptyOwner = std::make_unique<ui::Button>(this);
+        ui::Button* pEmpty = pEmptyOwner.get();
         pEmpty->SetText("清空废纸篓");
         pEmpty->SetAttribute("font", "system_13");
         pEmpty->SetAttribute("width", "stretch");
@@ -3283,9 +3339,9 @@ void PolluxOSForm::ShowEmptyTrashPanel(int x, int y)
             QueueToast("废纸篓已清空", "", "");
             return true;
         });
-        pRow->AddItem(pEmpty);
+        pRow->AddOwnedItem(std::move(pEmptyOwner));
 
-        pPanel->AddItem(pRow);
+        pPanel->AddOwnedItem(std::move(pRowOwner));
         h += 40;
         return h;
     });
@@ -3347,13 +3403,15 @@ void PolluxOSForm::ShowControlCentre(int x, int y)
         AddPopoverSection(this, pPanel, "外观");
         h += 1 + 8 + 4 + 20;
         {
-            ui::HBox* pRow = new ui::HBox(this);
+            auto pRowOwner = std::make_unique<ui::HBox>(this);
+            ui::HBox* pRow = pRowOwner.get();
             pRow->SetAttribute("width", "stretch");
             pRow->SetAttribute("height", "28");
             const char* kLabels[] = { "浅色", "深色", "自动" };
             const char* kValues[] = { "light", "dark", "auto" };
             for (int i = 0; i < 3; ++i) {
-                ui::Button* pChoice = new ui::Button(this);
+                auto pChoiceOwner = std::make_unique<ui::Button>(this);
+                ui::Button* pChoice = pChoiceOwner.get();
                 pChoice->SetText(U8String(kLabels[i]));
                 pChoice->SetAttribute("font", "system_13");
                 pChoice->SetAttribute("width", "stretch");
@@ -3373,9 +3431,9 @@ void PolluxOSForm::ShowControlCentre(int x, int y)
                     HideMenuPanel();
                     return true;
                 });
-                pRow->AddItem(pChoice);
+                pRow->AddOwnedItem(std::move(pChoiceOwner));
             }
-            pPanel->AddItem(pRow);
+            pPanel->AddOwnedItem(std::move(pRowOwner));
             h += 26;
         }
 
@@ -3388,13 +3446,15 @@ void PolluxOSForm::ShowControlCentre(int x, int y)
                 { "blue",   "#44A8F7" }, { "purple", "#7A5AC8" },
                 { "dark",   "#1F2233" }, { "green",  "#35A87A" },
             };
-            ui::HBox* pRow = new ui::HBox(this);
+            auto pRowOwner = std::make_unique<ui::HBox>(this);
+            ui::HBox* pRow = pRowOwner.get();
             pRow->SetAttribute("width", "stretch");
             pRow->SetAttribute("height", "24");
             for (const Wallpaper& w : kWallpapers) {
-                ui::Button* pSwatch = MakeSwatch(this, w.colour,
+                auto pSwatchOwner = MakeSwatch(this, w.colour,
                                                  m_settings.wallpaper == w.name);
                 const std::string name = w.name;
+                ui::Button* pSwatch = pSwatchOwner.get();
                 pSwatch->AttachClick([this, name](const ui::EventArgs&) {
                     pollux::SaveKey(pollux::kKeyWallpaper, name);
                     // The compositor paints the wallpaper, so it has to be told.
@@ -3402,9 +3462,9 @@ void PolluxOSForm::ShowControlCentre(int x, int y)
                     HideMenuPanel();
                     return true;
                 });
-                pRow->AddItem(pSwatch);
+                pRow->AddOwnedItem(std::move(pSwatchOwner));
             }
-            pPanel->AddItem(pRow);
+            pPanel->AddOwnedItem(std::move(pRowOwner));
             h += 24;
         }
 
@@ -3417,7 +3477,8 @@ void PolluxOSForm::ShowControlCentre(int x, int y)
                 AddPopoverText(this, pPanel, "没有可用的混音器", g_pal.textHint,
                                "system_13");
             } else {
-                ui::Slider* pSlider = MakeVolumeSlider(this, percent);
+                auto pSliderOwner = MakeVolumeSlider(this, percent);
+                ui::Slider* pSlider = pSliderOwner.get();
                 pSlider->AttachValueChanged([](const ui::EventArgs& args) {
                     int value = static_cast<int>(args.wParam);
                     if (value < 0) value = 0;
@@ -3425,7 +3486,7 @@ void PolluxOSForm::ShowControlCentre(int x, int y)
                     pollux::Run(("mixer vol=" + std::to_string(value) + "%").c_str());
                     return true;
                 });
-                pPanel->AddItem(pSlider);
+                pPanel->AddOwnedItem(std::move(pSliderOwner));
             }
             h += 26;
         }
@@ -3435,7 +3496,8 @@ void PolluxOSForm::ShowControlCentre(int x, int y)
         h += 1 + 8 + 4 + 20;
         {
             auto MakeAction = [this](const U8String& text) {
-                ui::Button* pButton = new ui::Button(this);
+                auto pButtonOwner = std::make_unique<ui::Button>(this);
+                ui::Button* pButton = pButtonOwner.get();
                 pButton->SetText(text);
                 pButton->SetAttribute("font", "system_13");
                 pButton->SetAttribute("width", "stretch");
@@ -3445,30 +3507,33 @@ void PolluxOSForm::ShowControlCentre(int x, int y)
                 pButton->SetStateColor(ui::kControlStateHot, g_pal.chipHot);
                 pButton->SetStateTextColor(ui::kControlStateNormal, g_pal.textBody);
                 SetRadius(pButton, 7, true);
-                return pButton;
+                return pButtonOwner;
             };
-            ui::HBox* pRow = new ui::HBox(this);
+            auto pRowOwner = std::make_unique<ui::HBox>(this);
+            ui::HBox* pRow = pRowOwner.get();
             pRow->SetAttribute("width", "stretch");
             pRow->SetAttribute("height", "30");
 
-            ui::Button* pScreenshot = MakeAction("截屏");
+            auto pScreenshotOwner = MakeAction("截屏");
+            ui::Button* pScreenshot = pScreenshotOwner.get();
             pScreenshot->SetAttribute("margin", "0,0,6,0");
             pScreenshot->AttachClick([this](const ui::EventArgs&) {
                 HideMenuPanel();
                 TakeScreenshot(false);
                 return true;
             });
-            pRow->AddItem(pScreenshot);
+            pRow->AddOwnedItem(std::move(pScreenshotOwner));
 
-            ui::Button* pSpotlight = MakeAction("聚焦搜索");
+            auto pSpotlightOwner = MakeAction("聚焦搜索");
+            ui::Button* pSpotlight = pSpotlightOwner.get();
             pSpotlight->AttachClick([this](const ui::EventArgs&) {
                 HideMenuPanel();
                 LaunchApp("\"" POLLUX_BIN "/polluxdesk_spotlight\"");
                 return true;
             });
-            pRow->AddItem(pSpotlight);
+            pRow->AddOwnedItem(std::move(pSpotlightOwner));
 
-            pPanel->AddItem(pRow);
+            pPanel->AddOwnedItem(std::move(pRowOwner));
             h += 34;
         }
 
@@ -3498,7 +3563,8 @@ void PolluxOSForm::ShowControlCentre(int x, int y)
         }
 
         // --- footer -------------------------------------------------------
-        ui::Button* pOpen = new ui::Button(this);
+        auto pOpenOwner = std::make_unique<ui::Button>(this);
+        ui::Button* pOpen = pOpenOwner.get();
         pOpen->SetText("打开系统设置…");
         pOpen->SetAttribute("font", "system_13");
         pOpen->SetAttribute("width", "stretch");
@@ -3514,7 +3580,7 @@ void PolluxOSForm::ShowControlCentre(int x, int y)
             LaunchApp("\"" POLLUX_BIN "/polluxdesk_settings\"");
             return true;
         });
-        pPanel->AddItem(pOpen);
+        pPanel->AddOwnedItem(std::move(pOpenOwner));
         h += 40;
         return h;
     });
@@ -3542,15 +3608,17 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
 
     // macOS-style translucent icon dock (no labels), centered across the
     // bottom of the screen.
-    ui::HBox* pDockRow = new ui::HBox(this);
+    auto pDockRowOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pDockRow = pDockRowOwner.get();
     // The macOS dock floats above the screen edge; 12px keeps the 76px total.
     pDockRow->SetAttribute("height", Num(rowHeight));
     pDockRow->SetAttribute("width", "stretch");
     pDockRow->SetAttribute("child_align", "hcenter,vbottom");
     pDockRow->SetAttribute("margin", "0,0,0,12");
-    pRoot->AddItem(pDockRow);
+    pRoot->AddOwnedItem(std::move(pDockRowOwner));
 
-    ui::HBox* pDock = new ui::HBox(this);
+    auto pDockOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pDock = pDockOwner.get();
     m_pDockBar = pDock;
     pDock->SetAttribute("height", Num(rowHeight));
     pDock->SetAttribute("width", "auto");
@@ -3564,13 +3632,14 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
     pDock->SetBorderColor(g_pal.transparent);
     pDock->SetAttribute("border_size", "0");
     SetRadius(pDock, barRadius, false);
-    pDockRow->AddItem(pDock);
+    pDockRow->AddOwnedItem(std::move(pDockOwner));
 
     // A hairline between dock sections. macOS shows two of them -- one
     // between the everyday apps and the rest, one before the minimized
     // windows and the trash -- which is what gives the Dock its three groups.
     auto AddDockDivider = [this, pDock, iconPx, iconGap]() {
-        ui::Control* pDivider = new ui::Control(this);
+        auto pDividerOwner = std::make_unique<ui::Control>(this);
+        ui::Control* pDivider = pDividerOwner.get();
         pDivider->SetAttribute("width", "1");
         pDivider->SetAttribute("height", Num(iconPx * 62 / 100));
         pDivider->SetAttribute("margin",
@@ -3578,7 +3647,7 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
         pDivider->SetAttribute("valign", "bottom");
         pDivider->SetBkColor(g_pal.dockSeparator);
         pDivider->SetMouseEnabled(false);
-        pDock->AddItem(pDivider);
+        pDock->AddOwnedItem(std::move(pDividerOwner));
     };
 
     m_dockItems.clear();
@@ -3596,7 +3665,8 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
 
         const int dockItemIndex = static_cast<int>(m_dockItems.size());
         // One icon tile per app; the label is a tooltip, macOS style.
-        ui::Button* pIcon = new ui::Button(this);
+        auto pIconOwner = std::make_unique<ui::Button>(this);
+        ui::Button* pIcon = pIconOwner.get();
         pIcon->SetText(U8String(kDockApps[i].glyph));
         if (kDockApps[i].icon != nullptr) {
             pIcon->SetText("");
@@ -3661,18 +3731,20 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
             return true;
         });
 
-        ui::VBox* pItem = new ui::VBox(this);
+        auto pItemOwner = std::make_unique<ui::VBox>(this);
+        ui::VBox* pItem = pItemOwner.get();
         pItem->SetAttribute("width", Num(iconPx));
         pItem->SetAttribute("height", Num(iconPx));
         pItem->SetAttribute("margin", MarginH(iconGap));
         pItem->SetAttribute("valign", "bottom");
 
-        pItem->AddItem(pIcon);
-        pDock->AddItem(pItem);
+        pItem->AddOwnedItem(std::move(pIconOwner));
+        pDock->AddOwnedItem(std::move(pItemOwner));
 
         // The indicator sits in the Dock's white lower inset, centered below
         // the tile rather than painted over the colored icon background.
-        ui::Control* pDot = new ui::Control(this);
+        auto pDotOwner = std::make_unique<ui::Control>(this);
+        ui::Control* pDot = pDotOwner.get();
         pDot->SetFloat(true);
         pDot->SetKeepFloatPos(true);
         pDot->SetAttribute("width", Num(dotSize));
@@ -3680,7 +3752,7 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
         pDot->SetBkColor(g_pal.transparent);
         pDot->SetMouseEnabled(false);
         SetRadius(pDot, dotSize / 2, false);
-        pDock->AddItem(pDot);
+        pDock->AddOwnedItem(std::move(pDotOwner));
         m_dockDots.push_back(pDot);
         m_dockDotAnchors.push_back(pIcon);
 
@@ -3740,7 +3812,8 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
             const U8String colour(look != nullptr ? look->color : "#FF8E9AA6");
             const U8String colour2(look != nullptr ? look->color2 : "#FF6B7580");
 
-            ui::Button* pIcon = new ui::Button(this);
+            auto pIconOwner = std::make_unique<ui::Button>(this);
+            ui::Button* pIcon = pIconOwner.get();
             pIcon->SetBkImage(U8String(
                 pollux::TileIconImage(iconPath.c_str(), svgSize, iconPx).c_str()));
             pIcon->SetAttribute("height", Num(iconPx));
@@ -3785,15 +3858,17 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
 
             // Same-size wrapper as the pinned tiles; the running dot overlays
             // the lower edge so all tiles fit between the 6px bar insets.
-            ui::VBox* pItem = new ui::VBox(this);
+            auto pItemOwner = std::make_unique<ui::VBox>(this);
+            ui::VBox* pItem = pItemOwner.get();
             pItem->SetAttribute("width", Num(iconPx));
             pItem->SetAttribute("height", Num(iconPx));
             pItem->SetAttribute("margin", MarginH(iconGap));
             pItem->SetAttribute("valign", "bottom");
-            pItem->AddItem(pIcon);
-            pDock->AddItem(pItem);
+            pItem->AddOwnedItem(std::move(pIconOwner));
+            pDock->AddOwnedItem(std::move(pItemOwner));
 
-            ui::Control* pDot = new ui::Control(this);
+            auto pDotOwner = std::make_unique<ui::Control>(this);
+            ui::Control* pDot = pDotOwner.get();
             pDot->SetFloat(true);
             pDot->SetKeepFloatPos(true);
             pDot->SetAttribute("width", Num(dotSize));
@@ -3801,7 +3876,7 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
             pDot->SetBkColor(g_pal.dockDot);
             pDot->SetMouseEnabled(false);
             SetRadius(pDot, dotSize / 2, false);
-            pDock->AddItem(pDot);
+            pDock->AddOwnedItem(std::move(pDotOwner));
             m_dockDots.push_back(pDot);
             m_dockDotAnchors.push_back(pIcon);
 
@@ -3840,7 +3915,8 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
                 static_cast<int>(m_minimizedSlots.size()) >= kMinimizedSlots) {
             continue;
         }
-        ui::Button* pChip = new ui::Button(this);
+        auto pChipOwner = std::make_unique<ui::Button>(this);
+        ui::Button* pChip = pChipOwner.get();
         pChip->SetAttribute("width", Num(chipW));
         pChip->SetAttribute("height", Num(chipH));
         pChip->SetAttribute("margin", MarginH(iconGap));
@@ -3897,7 +3973,7 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
             }
             return true;
         });
-        pDock->AddItem(pChip);
+        pDock->AddOwnedItem(std::move(pChipOwner));
         m_minimizedSlots.push_back(pChip);
 
         DockItem item;
@@ -3906,7 +3982,8 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
         m_dockItems.push_back(item);
     }
 
-    ui::ButtonVBox* pTrash = MakeTrashTile(this, iconPx);
+    auto pTrashOwner = MakeTrashTile(this, iconPx);
+    ui::ButtonVBox* pTrash = pTrashOwner.get();
     pTrash->SetAttribute("margin", MarginH(iconGap));
     pTrash->SetAttribute("valign", "bottom");
     pTrash->AttachClick([this](const ui::EventArgs& /*args*/) {
@@ -3929,12 +4006,13 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
         HideDockTip(pTrash);
         return true;
     });
-    pDock->AddItem(pTrash);
+    pDock->AddOwnedItem(std::move(pTrashOwner));
 
     // The hover name. Created last so it sits on top of every tile in the
     // window's child order; it stays hidden until a tile under the pointer
     // asks for it (ShowDockTip).
-    m_pDockTip = new ui::Label(this);
+    auto m_pDockTipOwner = std::make_unique<ui::Label>(this);
+    m_pDockTip = m_pDockTipOwner.get();
     m_pDockTip->SetAttribute("font", "system_13");
     m_pDockTip->SetAttribute("text_align", "hcenter,vcenter");
     m_pDockTip->SetStateTextColor(ui::kControlStateNormal, g_pal.dockTipText);
@@ -3946,7 +4024,7 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
     m_pDockTip->SetFloat(true);
     m_pDockTip->SetKeepFloatPos(true);
     m_pDockTip->SetVisible(false);
-    pRoot->AddItem(m_pDockTip);
+    pRoot->AddOwnedItem(std::move(m_pDockTipOwner));
 
     // The hop is decided by the poll but performed here: the tile it moves is
     // what BuildDock creates, so bouncing any earlier would move a control

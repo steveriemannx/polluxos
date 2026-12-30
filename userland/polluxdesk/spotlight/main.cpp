@@ -2,6 +2,7 @@
 #include "PolluxTheme.h"
 #include "PolluxPaths.h"
 #include "dui/Utils/AppEntry.h"
+#include <memory>
 
 class App : public ui::FrameworkThread
 {
@@ -15,7 +16,7 @@ private:
         PolluxEnsureBindirEnv();
         ui::GlobalManager::Instance().Startup(
             PolluxResParam());
-        SpotlightForm* window = new SpotlightForm();
+        auto window = std::make_unique<SpotlightForm>();
         window->CreateWnd(nullptr,
             ui::WindowCreateParam("PolluxOS Spotlight", true));
         window->PostQuitMsgWhenClosed(true);
@@ -23,6 +24,7 @@ private:
         // never attaches a buffer, so the compositor never sees a map event and
         // Alt+Space appears to do nothing.
         window->ShowWindow(ui::kSW_SHOW_NORMAL);
+        window.release();
     }
 
     void OnCleanup() override

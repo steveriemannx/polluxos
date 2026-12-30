@@ -4,6 +4,7 @@
 #include "dui/Utils/AppEntry.h"
 
 #include <string>
+#include <memory>
 
 /** App: FrameworkThread subclass that serves as the DUI_APP_ENTRY_ARGS
  *  target.  Launches the PolluxOS disk manager (a regular floating app window
@@ -41,7 +42,7 @@ private:
         ui::GlobalManager::Instance().Startup(
             PolluxResParam());
 
-        DisksForm* window = new DisksForm();
+        auto window = std::make_unique<DisksForm>();
         window->SetStartDisk(m_startDisk);
         window->CreateWnd(nullptr, ui::WindowCreateParam("磁盘管理器", true));
         // Clicking the compositor's red traffic light sends an xdg close:
@@ -49,6 +50,7 @@ private:
         // invisibly.
         window->PostQuitMsgWhenClosed(true);
         window->ShowWindow(ui::kSW_SHOW_NORMAL);
+        window.release();
     }
 
     virtual void OnCleanup() override

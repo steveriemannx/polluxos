@@ -221,12 +221,13 @@ void DocsForm::BuildUi()
 
     BuildHeader(pRoot);
 
-    ui::Control* pHairline = new ui::Control(this);
+    auto pHairlineOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pHairline = pHairlineOwner.get();
     pHairline->SetAttribute("width", "stretch");
     pHairline->SetAttribute("height", "1");
     pHairline->SetBkColor(m_pal.hairline);
     pHairline->SetMouseEnabled(false);
-    pRoot->AddItem(pHairline);
+    pRoot->AddOwnedItem(std::move(pHairlineOwner));
 
     BuildBody(pRoot);
 
@@ -241,7 +242,8 @@ void DocsForm::BuildUi()
 
 void DocsForm::BuildHeader(ui::VBox* pRoot)
 {
-    ui::HBox* pHeader = new ui::HBox(this);
+    auto pHeaderOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pHeader = pHeaderOwner.get();
     pHeader->SetAttribute("width", "stretch");
     pHeader->SetAttribute("height", Num(kHeaderHeight));
     // 13 px above and below the 28 px controls centres them in the 54 px bar:
@@ -252,7 +254,8 @@ void DocsForm::BuildHeader(ui::VBox* pRoot)
     pHeader->SetBkColor(m_pal.headerBg);
 
     auto makeNav = [this, pHeader](const char* text) {
-        ui::Button* button = new ui::Button(this);
+        auto buttonOwner = std::make_unique<ui::Button>(this);
+        ui::Button* button = buttonOwner.get();
         button->SetText(U8String(text));
         button->SetAttribute("font", "system_12");
         button->SetAttribute("width", "56");
@@ -266,7 +269,7 @@ void DocsForm::BuildHeader(ui::VBox* pRoot)
         button->SetStateTextColor(ui::kControlStatePushed, m_pal.textStrong);
         button->SetStateTextColor(ui::kControlStateDisabled, m_pal.textHint);
         SetRadius(button, 7, true);
-        pHeader->AddItem(button);
+        pHeader->AddOwnedItem(std::move(buttonOwner));
         return button;
     };
 
@@ -292,78 +295,87 @@ void DocsForm::BuildHeader(ui::VBox* pRoot)
     m_pTitle = AddLabel(pHeader, "", "system_bold_16", m_pal.textStrong,
                         "auto", "stretch", "14,0,0,0");
 
-    ui::Control* pSpacer = new ui::Control(this);
+    auto pSpacerOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pSpacer = pSpacerOwner.get();
     pSpacer->SetAttribute("width", "stretch");
     pSpacer->SetMouseEnabled(false);
-    pHeader->AddItem(pSpacer);
+    pHeader->AddOwnedItem(std::move(pSpacerOwner));
 
     m_pPath = AddLabel(pHeader, "", "system_12", m_pal.textHint,
                        "auto", "stretch", "0,0,0,0");
     m_pPath->SetAttribute("text_align", "right,vcenter");
     m_pPath->SetAttribute("valign", "center");
 
-    pRoot->AddItem(pHeader);
+    pRoot->AddOwnedItem(std::move(pHeaderOwner));
 }
 
 void DocsForm::BuildBody(ui::VBox* pRoot)
 {
-    ui::HBox* pBody = new ui::HBox(this);
+    auto pBodyOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pBody = pBodyOwner.get();
     pBody->SetAttribute("width", "stretch");
     pBody->SetAttribute("height", "stretch");
 
     BuildSidebar(pBody);
 
-    ui::Control* pHairline = new ui::Control(this);
+    auto pHairlineOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pHairline = pHairlineOwner.get();
     pHairline->SetAttribute("width", "1");
     pHairline->SetAttribute("height", "stretch");
     pHairline->SetBkColor(m_pal.hairline);
     pHairline->SetMouseEnabled(false);
-    pBody->AddItem(pHairline);
+    pBody->AddOwnedItem(std::move(pHairlineOwner));
 
     BuildContent(pBody);
-    pRoot->AddItem(pBody);
+    pRoot->AddOwnedItem(std::move(pBodyOwner));
 }
 
 void DocsForm::BuildSidebar(ui::HBox* pParent)
 {
-    ui::VBox* pSidebar = new ui::VBox(this);
+    auto pSidebarOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pSidebar = pSidebarOwner.get();
     pSidebar->SetAttribute("width", Num(kSidebarWidth));
     pSidebar->SetAttribute("height", "stretch");
     pSidebar->SetAttribute("padding", "10,8,10,8");
     pSidebar->SetBkColor(m_pal.sidebarBg);
 
-    m_pSidebarScroll = new ui::VScrollBox(this);
+    auto m_pSidebarScrollOwner = std::make_unique<ui::VScrollBox>(this);
+    m_pSidebarScroll = m_pSidebarScrollOwner.get();
     m_pSidebarScroll->SetAttribute("width", "stretch");
     m_pSidebarScroll->SetAttribute("height", "stretch");
-    pSidebar->AddItem(m_pSidebarScroll);
+    pSidebar->AddOwnedItem(std::move(m_pSidebarScrollOwner));
 
-    pParent->AddItem(pSidebar);
+    pParent->AddOwnedItem(std::move(pSidebarOwner));
 }
 
 void DocsForm::BuildContent(ui::HBox* pParent)
 {
-    ui::VBox* pContent = new ui::VBox(this);
+    auto pContentOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pContent = pContentOwner.get();
     pContent->SetAttribute("width", "stretch");
     pContent->SetAttribute("height", "stretch");
     pContent->SetAttribute("padding", "0,0,0,0");
     pContent->SetBkColor(m_pal.windowBg);
 
-    ui::VBox* pPage = new ui::VBox(this);
+    auto pPageOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pPage = pPageOwner.get();
     pPage->SetAttribute("width", "stretch");
     pPage->SetAttribute("height", "stretch");
     pPage->SetAttribute("padding", "26,20,26,20");
 
-    m_pDocScroll = new ui::VScrollBox(this);
+    auto m_pDocScrollOwner = std::make_unique<ui::VScrollBox>(this);
+    m_pDocScroll = m_pDocScrollOwner.get();
     m_pDocScroll->SetAttribute("width", "stretch");
     m_pDocScroll->SetAttribute("height", "stretch");
-    m_pDocBox = new ui::VBox(this);
+    auto m_pDocBoxOwner = std::make_unique<ui::VBox>(this);
+    m_pDocBox = m_pDocBoxOwner.get();
     m_pDocBox->SetAttribute("width", "stretch");
     m_pDocBox->SetAttribute("height", "auto");
-    m_pDocScroll->AddItem(m_pDocBox);
+    m_pDocScroll->AddOwnedItem(std::move(m_pDocBoxOwner));
 
-    pPage->AddItem(m_pDocScroll);
-    pContent->AddItem(pPage);
-    pParent->AddItem(pContent);
+    pPage->AddOwnedItem(std::move(m_pDocScrollOwner));
+    pContent->AddOwnedItem(std::move(pPageOwner));
+    pParent->AddOwnedItem(std::move(pContentOwner));
 }
 
 void DocsForm::RebuildUi()
@@ -491,7 +503,8 @@ void DocsForm::RenderParagraph(ui::VBox* pParent, const std::string& text)
 void DocsForm::RenderBullets(ui::VBox* pParent, const std::vector<std::string>& items)
 {
     for (const std::string& item : items) {
-        ui::HBox* pRow = new ui::HBox(this);
+        auto pRowOwner = std::make_unique<ui::HBox>(this);
+        ui::HBox* pRow = pRowOwner.get();
         pRow->SetAttribute("width", "stretch");
         pRow->SetAttribute("height", "auto");
         pRow->SetAttribute("margin", "0,0,0,5");
@@ -503,20 +516,22 @@ void DocsForm::RenderBullets(ui::VBox* pParent, const std::vector<std::string>& 
 
         AddRichText(pRow, docs::InlineMarkup(item, m_pal.link, m_pal.codeText),
                     "system_14", m_pal.textBody, "0,0,0,0");
-        pParent->AddItem(pRow);
+        pParent->AddOwnedItem(std::move(pRowOwner));
     }
     // The last bullet already carries the row margin; the list as a whole needs
     // a little air before whatever follows it.
-    ui::Control* pGap = new ui::Control(this);
+    auto pGapOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pGap = pGapOwner.get();
     pGap->SetAttribute("width", "stretch");
     pGap->SetAttribute("height", "7");
     pGap->SetMouseEnabled(false);
-    pParent->AddItem(pGap);
+    pParent->AddOwnedItem(std::move(pGapOwner));
 }
 
 void DocsForm::RenderCode(ui::VBox* pParent, const std::string& text)
 {
-    ui::VBox* pPanel = new ui::VBox(this);
+    auto pPanelOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pPanel = pPanelOwner.get();
     pPanel->SetAttribute("width", "stretch");
     pPanel->SetAttribute("height", "auto");
     pPanel->SetAttribute("margin", "0,0,0,14");
@@ -527,12 +542,13 @@ void DocsForm::RenderCode(ui::VBox* pParent, const std::string& text)
     SetRadius(pPanel, 8, false);
 
     AddRichText(pPanel, CodeMarkup(text), "system_12", m_pal.codeText, "0,0,0,0");
-    pParent->AddItem(pPanel);
+    pParent->AddOwnedItem(std::move(pPanelOwner));
 }
 
 void DocsForm::RenderQuote(ui::VBox* pParent, const std::string& text)
 {
-    ui::VBox* pPanel = new ui::VBox(this);
+    auto pPanelOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pPanel = pPanelOwner.get();
     pPanel->SetAttribute("width", "stretch");
     pPanel->SetAttribute("height", "auto");
     pPanel->SetAttribute("margin", "0,0,0,14");
@@ -544,18 +560,19 @@ void DocsForm::RenderQuote(ui::VBox* pParent, const std::string& text)
 
     AddRichText(pPanel, docs::InlineMarkup(text, m_pal.link, m_pal.codeText),
                 "system_italic_14", m_pal.textHint, "0,0,0,0");
-    pParent->AddItem(pPanel);
+    pParent->AddOwnedItem(std::move(pPanelOwner));
 }
 
 void DocsForm::RenderRule(ui::VBox* pParent)
 {
-    ui::Control* pRule = new ui::Control(this);
+    auto pRuleOwner = std::make_unique<ui::Control>(this);
+    ui::Control* pRule = pRuleOwner.get();
     pRule->SetAttribute("width", "stretch");
     pRule->SetAttribute("height", "1");
     pRule->SetAttribute("margin", "0,4,0,16");
     pRule->SetBkColor(m_pal.hairline);
     pRule->SetMouseEnabled(false);
-    pParent->AddItem(pRule);
+    pParent->AddOwnedItem(std::move(pRuleOwner));
 }
 
 void DocsForm::RenderTable(ui::VBox* pParent,
@@ -573,7 +590,8 @@ void DocsForm::RenderTable(ui::VBox* pParent,
         return;
     }
 
-    ui::VBox* pTable = new ui::VBox(this);
+    auto pTableOwner = std::make_unique<ui::VBox>(this);
+    ui::VBox* pTable = pTableOwner.get();
     pTable->SetAttribute("width", "stretch");
     pTable->SetAttribute("height", "auto");
     pTable->SetAttribute("margin", "0,0,0,16");
@@ -585,15 +603,17 @@ void DocsForm::RenderTable(ui::VBox* pParent,
 
     for (size_t r = 0; r < rows.size(); ++r) {
         if (r != 0) {
-            ui::Control* pLine = new ui::Control(this);
+            auto pLineOwner = std::make_unique<ui::Control>(this);
+            ui::Control* pLine = pLineOwner.get();
             pLine->SetAttribute("width", "stretch");
             pLine->SetAttribute("height", "1");
             pLine->SetBkColor(m_pal.hairline);
             pLine->SetMouseEnabled(false);
-            pTable->AddItem(pLine);
+            pTable->AddOwnedItem(std::move(pLineOwner));
         }
 
-        ui::HBox* pRow = new ui::HBox(this);
+        auto pRowOwner = std::make_unique<ui::HBox>(this);
+        ui::HBox* pRow = pRowOwner.get();
         pRow->SetAttribute("width", "stretch");
         pRow->SetAttribute("height", "auto");
         pRow->SetAttribute("padding", "12,8,12,8");
@@ -611,19 +631,20 @@ void DocsForm::RenderTable(ui::VBox* pParent,
                             "system_12", m_pal.textBody, margin);
             }
         }
-        pTable->AddItem(pRow);
+        pTable->AddOwnedItem(std::move(pRowOwner));
     }
-    pParent->AddItem(pTable);
+    pParent->AddOwnedItem(std::move(pTableOwner));
 }
 
 void DocsForm::RenderMessage(const std::string& text)
 {
-    ui::HBox* pLine = new ui::HBox(this);
+    auto pLineOwner = std::make_unique<ui::HBox>(this);
+    ui::HBox* pLine = pLineOwner.get();
     pLine->SetAttribute("width", "stretch");
     pLine->SetAttribute("height", "60");
     pLine->SetAttribute("padding", "4,0,4,0");
     AddLabel(pLine, text, "system_14", m_pal.textHint, "stretch", "stretch", "");
-    m_pDocBox->AddItem(pLine);
+    m_pDocBox->AddOwnedItem(std::move(pLineOwner));
 }
 
 // ---------------------------------------------------------------------------
@@ -634,14 +655,15 @@ ui::Label* DocsForm::AddLabel(ui::Box* parent, const std::string& text,
                               const std::string& width, const std::string& height,
                               const std::string& margin)
 {
-    ui::Label* label = new ui::Label(this);
+    auto labelOwner = std::make_unique<ui::Label>(this);
+    ui::Label* label = labelOwner.get();
     label->SetText(U8String(text));
     label->SetAttribute("font", font);
     label->SetStateTextColor(ui::kControlStateNormal, colour);
     label->SetStateTextColor(ui::kControlStateDisabled, colour);
     label->SetAttribute("text_align", "left,vcenter");
     label->SetMouseEnabled(false);
-    // Sizes have to be in place before AddItem(): dui arranges a box when a
+    // Sizes have to be in place before AddOwnedItem(): dui arranges a box when a
     // child is added, and setting them afterwards does not run that again.
     if (!width.empty()) {
         label->SetAttribute("width", width);
@@ -652,9 +674,7 @@ ui::Label* DocsForm::AddLabel(ui::Box* parent, const std::string& text,
     if (!margin.empty()) {
         label->SetAttribute("margin", margin);
     }
-    if (parent != nullptr) {
-        parent->AddItem(label);
-    }
+    parent->AddOwnedItem(std::move(labelOwner));
     return label;
 }
 
@@ -662,7 +682,8 @@ ui::RichText* DocsForm::AddRichText(ui::Box* parent, const std::string& markup,
                                     const std::string& font, const std::string& colour,
                                     const std::string& margin)
 {
-    ui::RichText* pText = new ui::RichText(this);
+    auto pTextOwner = std::make_unique<ui::RichText>(this);
+    ui::RichText* pText = pTextOwner.get();
     pText->SetAttribute("width", "stretch");
     pText->SetAttribute("height", "auto");
     pText->SetAttribute("word_wrap", "true");
@@ -687,14 +708,15 @@ ui::RichText* DocsForm::AddRichText(ui::Box* parent, const std::string& markup,
         }
         return true;
     });
-    parent->AddItem(pText);
+    parent->AddOwnedItem(std::move(pTextOwner));
     return pText;
 }
 
 ui::ButtonHBox* DocsForm::AddDocRow(ui::Box* parent, const std::string& title,
                                     const std::string& path, bool selected)
 {
-    ui::ButtonHBox* pRow = new ui::ButtonHBox(this);
+    auto pRowOwner = std::make_unique<ui::ButtonHBox>(this);
+    ui::ButtonHBox* pRow = pRowOwner.get();
     pRow->SetAttribute("width", "stretch");
     pRow->SetAttribute("height", "32");
     pRow->SetAttribute("margin", "0,1,0,1");
@@ -707,9 +729,7 @@ ui::ButtonHBox* DocsForm::AddDocRow(ui::Box* parent, const std::string& title,
     AddLabel(pRow, title, "system_14",
              selected ? m_pal.textStrong : m_pal.textBody,
              "stretch", "stretch", "");
-    if (parent != nullptr) {
-        parent->AddItem(pRow);
-    }
+    parent->AddOwnedItem(std::move(pRowOwner));
     return pRow;
 }
 

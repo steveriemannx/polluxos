@@ -2,6 +2,7 @@
 #include "PolluxTheme.h"
 #include "PolluxPaths.h"
 #include "dui/Utils/AppEntry.h"
+#include <memory>
 
 /** App: FrameworkThread subclass that serves as the DUI_APP_ENTRY_ARGS
  *  target.  Launches the PolluxOS Wi-Fi window (a regular floating app window on
@@ -41,13 +42,14 @@ private:
         ui::GlobalManager::Instance().Startup(
             PolluxResParam());
 
-        WifiForm* window = new WifiForm(std::string(m_preselectSsid.c_str()));
+        auto window = std::make_unique<WifiForm>(std::string(m_preselectSsid.c_str()));
         window->CreateWnd(nullptr, ui::WindowCreateParam("Wi-Fi", true));
         // Clicking the compositor's red traffic light sends an xdg close:
         // without this the window is destroyed but the process lingers
         // invisibly (the "traffic lights do not work" symptom).
         window->PostQuitMsgWhenClosed(true);
         window->ShowWindow(ui::kSW_SHOW_NORMAL);
+        window.release();
     }
 
     virtual void OnCleanup() override

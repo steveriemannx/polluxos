@@ -478,7 +478,8 @@ private:
 
         int width = 22;
 
-        ui::Label* buffer = new ui::Label(window);
+        auto bufferOwner = std::make_unique<ui::Label>(window);
+        ui::Label* buffer = bufferOwner.get();
         buffer->SetText(m_buffer);
         buffer->SetFontId("system_bold_14");
         buffer->SetStateTextColor(ui::kControlStateNormal, "#FF3C3C43");
@@ -488,7 +489,7 @@ private:
         buffer->SetAttribute("width", std::to_string(bufferWidth));
         buffer->SetAttribute("margin", "0,0,6,0");
         buffer->SetMouseEnabled(false);
-        panel->AddItem(buffer);
+        panel->AddOwnedItem(std::move(bufferOwner));
         width += bufferWidth + 10;
 
         // One page at a time.  The number under each candidate is its position
@@ -499,7 +500,8 @@ private:
         for (int i = first; i < last; ++i) {
             const std::string label =
                 std::to_string(i - first + 1) + " " + m_candidates[i];
-            ui::Label* item = new ui::Label(window);
+            auto itemOwner = std::make_unique<ui::Label>(window);
+            ui::Label* item = itemOwner.get();
             item->SetText(label);
             item->SetFontId("system_14");
             item->SetAttribute("height", "26");
@@ -518,7 +520,7 @@ private:
             } else {
                 item->SetStateTextColor(ui::kControlStateNormal, "#FF3C3C43");
             }
-            panel->AddItem(item);
+            panel->AddOwnedItem(std::move(itemOwner));
             width += itemWidth + 2;
         }
 
@@ -530,7 +532,8 @@ private:
             std::string hint = std::to_string(page) + "/" + std::to_string(pages);
             hint += page < pages ? " +" : " -";
 
-            ui::Label* pageLabel = new ui::Label(window);
+            auto pageLabelOwner = std::make_unique<ui::Label>(window);
+            ui::Label* pageLabel = pageLabelOwner.get();
             pageLabel->SetText(hint);
             pageLabel->SetFontId("system_12");
             pageLabel->SetStateTextColor(ui::kControlStateNormal, "#FF8E8E93");
@@ -540,7 +543,7 @@ private:
             pageLabel->SetAttribute("width", std::to_string(hintWidth));
             pageLabel->SetAttribute("margin", "6,0,0,0");
             pageLabel->SetMouseEnabled(false);
-            panel->AddItem(pageLabel);
+            panel->AddOwnedItem(std::move(pageLabelOwner));
             width += hintWidth + 6;
         }
 

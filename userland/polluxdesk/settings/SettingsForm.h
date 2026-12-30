@@ -9,6 +9,7 @@
 #include "PolluxSettings.h"
 
 #include <ctime>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -75,17 +76,17 @@ private:
 
     // Small builders shared by every panel, so the cards line up without each
     // panel repeating twelve attributes per control.
-    ui::Button* MakeSidebarItem(const char* label, int section);
+    std::unique_ptr<ui::Button> MakeSidebarItem(const char* label, int section);
     ui::Label*  AddTitle(ui::VBox* panel, const char* text);
     ui::VBox*   AddCard(ui::VBox* panel);
     ui::HBox*   AddRow(ui::VBox* card, const char* label,
                        const char* detail = nullptr, int height = 46);
     void        AddDivider(ui::VBox* card);
     ui::Label*  AddNote(ui::VBox* panel, const char* text);
-    ui::Button* MakeChip(const char* text, bool selected, int width = 0);
-    ui::Button* MakeAction(const char* text, bool primary = false);
-    ui::Button* MakeSwatch(const char* color, bool selected);
-    ui::Label*  MakeLabel(const char* text, const char* font, const char* color);
+    std::unique_ptr<ui::Button> MakeChip(const char* text, bool selected, int width = 0);
+    std::unique_ptr<ui::Button> MakeAction(const char* text, bool primary = false);
+    std::unique_ptr<ui::Button> MakeSwatch(const char* color, bool selected);
+    std::unique_ptr<ui::Label> MakeLabel(const char* text, const char* font, const char* color);
 
     void BuildAppearancePanel(ui::VBox* panel);
     void BuildWallpaperPanel(ui::VBox* panel);

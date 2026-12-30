@@ -4,6 +4,7 @@
 // dui
 #include "dui/dui.h"
 
+#include <memory>
 #include <vector>
 
 namespace pollux {
@@ -77,8 +78,8 @@ private:
     void BuildSidebar(ui::HBox* pParent);
     void BuildContent(ui::HBox* pParent);
     void BuildStatusBar(ui::VBox* pRoot);
-    void BuildContextMenu();
-    void BuildRenamePanel();
+    std::unique_ptr<ui::VBox> BuildContextMenu();
+    std::unique_ptr<ui::VBox> BuildRenamePanel();
 
     // ---- navigation ------------------------------------------------------
     /** @return false when the directory could not be listed. */
