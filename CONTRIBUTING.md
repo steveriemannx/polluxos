@@ -13,16 +13,10 @@ reviews and commits. Follow the [security policy](SECURITY.md) for sensitive iss
 3. Use a short imperative subject with a component prefix, e.g.
    `shell: Restore keyboard focus after closing Spotlight`. Explain why the
    change is needed and any compatibility impact in the body.
-4. Every commit in this repository must end with this exact trailer:
-
-   ```text
-   Co-Authored-By: Claude <noreply@anthropic.com>
-   ```
-
-5. Include scope, test evidence, outstanding gaps, relevant visual comparisons,
+4. Include scope, test evidence, outstanding gaps, relevant visual comparisons,
    dependency or privilege changes and rollback steps in the PR. Link the issue
    if one exists. Update the [changelog](CHANGELOG.md) for user-visible changes.
-6. Review the diff and [applicable gates](docs/CiCd.md) before merge. Seek
+5. Review the diff and [applicable gates](docs/CiCd.md) before merge. Seek
    review from the affected subsystem maintainer for boot, privilege, data
    migration or dependency changes. Resolve failures or document an explicit
    exception with its scope, owner and follow-up. Do not report exceptions as passes.

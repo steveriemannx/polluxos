@@ -62,8 +62,6 @@ fallback if the host disk allows (~40 GB).
 3. **FreeBSD base ≠ X11/Wayland.** src.conf only controls base components
    (games/man/tests/...); the X11/Wayland userland stack is entirely
    ports/pkg-level (see `config/make.conf`).
-4. **Commits:** all commits in this repo must end with the trailer
-   `Co-Authored-By: Claude <noreply@anthropic.com>`.
 
 ## Layout
 

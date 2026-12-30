@@ -149,14 +149,3 @@ See [docs/surface-pro-6.md](docs/surface-pro-6.md).
 ## Updating FreeBSD upstream
 
 Follow the [build guide](docs/Build.md) and [patch procedure](patches/README.md).
-
----
-
-## Note on the `Co-Authored-By: Claude` trailer
-
-Commits in this repository ending with a `Co-Authored-By: Claude
-<noreply@anthropic.com>` trailer simply indicate that AI-assisted tooling was
-used in producing that commit. The trailer is **not** an attribution to any
-specific model — the assistance may involve third-party models and tools at
-various points. The only specific tool it refers to is [Claude Code]
-(https://claude.com/claude-code), the environment in which the work was done.
