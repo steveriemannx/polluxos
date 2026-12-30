@@ -290,7 +290,7 @@ void LauncherForm::BuildLoginCard(ui::VBox* pRoot)
     auto pCardOwner = std::make_unique<ui::VBox>(this);
     ui::VBox* pCard = pCardOwner.get();
     pCard->SetAttribute("width", "400");
-    pCard->SetAttribute("padding", "28,28,28,28");
+    pCard->SetAttribute("padding", "28,32,28,44");
     pCard->SetBkColor(kCardBg);
     pCard->SetBorderColor(kCardBorder);
     pCard->SetAttribute("border_size", "1");
