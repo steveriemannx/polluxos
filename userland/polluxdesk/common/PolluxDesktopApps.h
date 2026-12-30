@@ -239,16 +239,16 @@ inline U8String ResolveDesktopIcon(const U8String& name, const U8String& exec,
 inline void ScanDesktopApps(std::vector<DesktopApp>& apps)
 {
     const char* home = std::getenv("HOME");
-    const U8String dirs[] = {
-        // User overrides first: a ~/.local/share/applications entry with the
-        // same Name as a system one used to be discarded as a duplicate.
-        // That made the Chromium panel tile run the system Exec (plain
-        // `chrome`, no Wayland flag), which fails in PolluxDesk.
-        U8String(home != nullptr ? home : "/home/riemannx") +
-            "/.local/share/applications",
-        "/usr/local/share/applications",
-        "/usr/share/applications",
-    };
+    std::vector<U8String> dirs;
+    // User overrides first: a ~/.local/share/applications entry with the
+    // same Name as a system one used to be discarded as a duplicate.
+    // That made the Chromium panel tile run the system Exec (plain
+    // `chrome`, no Wayland flag), which fails in PolluxDesk.
+    if (home != nullptr && home[0] != '\0') {
+        dirs.push_back(U8String(home) + "/.local/share/applications");
+    }
+    dirs.push_back("/usr/local/share/applications");
+    dirs.push_back("/usr/share/applications");
 
     for (const U8String& dir : dirs) {
         DIR* dp = opendir(dir.c_str());

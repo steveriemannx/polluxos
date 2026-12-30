@@ -331,7 +331,7 @@ static int OpenBatteryEventSocket()
 // ---------------------------------------------------------------------------
 const PolluxOSForm::MenuItem PolluxOSForm::kAppMenu[] = {
     { "关于 PolluxOS",  "--about", false, true },
-    { "系统设置",       "\"$HOME/projects-main/polluxos/build/polluxdesk/bin/polluxdesk_settings\"", false, true },
+    { "系统设置",       "\"" POLLUX_BIN "/polluxdesk_settings\"", false, true },
     { "键盘快捷键",     "--shortcuts", false, true },
     { nullptr,          nullptr, true, false },
     { "锁定屏幕",       nullptr, false, false },
@@ -343,11 +343,11 @@ const PolluxOSForm::MenuItem PolluxOSForm::kAppMenu[] = {
 const PolluxOSForm::MenuItem PolluxOSForm::kFileMenu[] = {
     { "新建终端",       "wayst", false, true },
     { "新建编辑器",     "wayst -e vim", false, true },
-    { "文件管理器",     "\"$HOME/projects-main/polluxos/build/polluxdesk/bin/polluxdesk_files\" 2>/dev/null || wayst -e sh -c 'echo 未安装 polluxdesk_files; read _'", false, true },
+    { "文件管理器",     "\"" POLLUX_BIN "/polluxdesk_files\" 2>/dev/null || wayst -e sh -c 'echo 未安装 polluxdesk_files; read _'", false, true },
     { "磁盘管理器",       "\"" POLLUX_BIN "/polluxdesk_disks\" 2>/dev/null || wayst -e sh -c 'echo 未安装 polluxdesk_disks; read _'", false, true },
     { "文件扫描",         "\"" POLLUX_BIN "/polluxdesk_space\" 2>/dev/null || wayst -e sh -c 'echo 未安装 polluxdesk_space; read _'", false, true },
     { "主目录",         "wayst -e sh -c 'cd \"$HOME\" && exec bash'", false, true },
-    { "项目目录",       "wayst -e sh -c 'cd \"$HOME/projects-main/polluxos\" && exec bash'", false, true },
+    { "文稿",           "wayst -e sh -c 'mkdir -p \"$HOME/Documents\"; cd \"$HOME/Documents\" && exec bash'", false, true },
     { nullptr,          nullptr, true, false },
     { "截屏（全屏）",   "--screenshot-full", false, true },
     { "截屏（区域）",   "--screenshot-region", false, true },
@@ -375,7 +375,7 @@ const PolluxOSForm::MenuItem PolluxOSForm::kViewMenu[] = {
 
 const PolluxOSForm::MenuItem PolluxOSForm::kGoMenu[] = {
     { "主目录",         "wayst -e sh -c 'cd \"$HOME\" && exec bash'", false, true },
-    { "项目目录",       "wayst -e sh -c 'cd \"$HOME/projects-main/polluxos\" && exec bash'", false, true },
+    { "文稿",           "wayst -e sh -c 'mkdir -p \"$HOME/Documents\"; cd \"$HOME/Documents\" && exec bash'", false, true },
 };
 
 const PolluxOSForm::MenuItem PolluxOSForm::kWindowMenu[] = {
@@ -389,8 +389,8 @@ const PolluxOSForm::MenuItem PolluxOSForm::kHelpMenu[] = {
     // running `cat` in a terminal: a README is a formatted document, and the
     // window renders it as one.  The wayst fallback only runs on an install
     // that predates the browser and has no binary to start.
-    { "PolluxOS 说明",  "\"" POLLUX_BIN "/polluxdesk_docs\" \"$HOME/projects-main/polluxos/README.md\" 2>/dev/null || wayst -e sh -c 'cat \"$HOME/projects-main/polluxos/README.md\"; echo; echo \"按回车关闭\"; read _'", false, true },
-    { "dui 文档",       "\"" POLLUX_BIN "/polluxdesk_docs\" \"$HOME/projects-main/polluxos/userland/dui/docs/Summary.md\" 2>/dev/null || wayst -e sh -c 'cat \"$HOME/projects-main/polluxos/userland/dui/docs/Summary.md\"; echo; echo \"按回车关闭\"; read _'", false, true },
+    { "PolluxOS 说明",  "\"" POLLUX_BIN "/polluxdesk_docs\"", false, true },
+    { "dui 文档",       "\"" POLLUX_BIN "/polluxdesk_docs\" \"docs/Summary.md\"", false, true },
 };
 
 const PolluxOSForm::MenuItem* PolluxOSForm::kMenuBarMenus[] = {
@@ -412,7 +412,7 @@ const PolluxOSForm::MenuItem PolluxOSForm::kQuickMenu[] = {
     { nullptr,          nullptr, true, false },
     { "新建终端",       "wayst", false, true },
     { "应用菜单",       "wayst -e sh -c 'ls /usr/local/share/applications \"$HOME/.local/share/applications\" 2>/dev/null | sed s/.desktop// | head -40; read _'", false, true },
-    { "系统设置",       "\"$HOME/projects-main/polluxos/build/polluxdesk/bin/polluxdesk_settings\"", false, true },
+    { "系统设置",       "\"" POLLUX_BIN "/polluxdesk_settings\"", false, true },
     { nullptr,          nullptr, true, false },
     { "截屏（区域）",   "--screenshot-region", false, true },
     { nullptr,          nullptr, true, false },
@@ -429,9 +429,9 @@ const int PolluxOSForm::kQuickMenuCount =
 const PolluxOSForm::DockApp PolluxOSForm::kDockApps[] = {
     { "终端",   ">_",  "polluxdesk/icons/terminal.svg", "#FF4C9FDB", "#FF2E6FA3", "wayst", "wayst", 0 },
     { "启动台", "⊞",   "polluxdesk/icons/apps.svg", "#FF8E7CC3", "#FF5F4B8B", "", "", 0 },
-    { "文件",   "~",   "polluxdesk/icons/files.svg", "#FFF0A35C", "#FFC97A2B", "\"$HOME/projects-main/polluxos/build/polluxdesk/bin/polluxdesk_files\" 2>/dev/null || wayst -e sh -c 'echo 未安装 polluxdesk_files; read _'", "polluxdesk_files", 0 },
+    { "文件",   "~",   "polluxdesk/icons/files.svg", "#FFF0A35C", "#FFC97A2B", "\"" POLLUX_BIN "/polluxdesk_files\" 2>/dev/null || wayst -e sh -c 'echo 未安装 polluxdesk_files; read _'", "polluxdesk_files", 0 },
     { "Chromium", "@", "polluxdesk/icons/chromium.png", "#FF5AA9E6", "#FF2F6FAB", "$HOME/.local/bin/chrome-wayland 2>/dev/null || wayst -e sh -c 'echo 未安装 Chromium; read _'", "chromium|chrome", 0 },
-    { "设置",   "*",   "polluxdesk/icons/settings.svg", "#FF9AA4B0", "#FF6B7580", "\"$HOME/projects-main/polluxos/build/polluxdesk/bin/polluxdesk_settings\"", "polluxdesk_settings", 1 },
+    { "设置",   "*",   "polluxdesk/icons/settings.svg", "#FF9AA4B0", "#FF6B7580", "\"" POLLUX_BIN "/polluxdesk_settings\"", "polluxdesk_settings", 1 },
 };
 
 // Icons for programs that are running without a pinned tile -- the Wi-Fi
@@ -859,7 +859,7 @@ void PolluxOSForm::LaunchApp(const char* cmdline)
     // "--logout" is a sentinel, not a program: the launcher swap below is the
     // whole logout, so there is no script to run for it.
     if (std::strcmp(cmdline, "--logout") == 0) {
-        const std::string launcher = PolluxHomePath(POLLUX_LAUNCHER);
+        const std::string launcher = PolluxResolveBinary("polluxdesk_launcher");
         pid_t pid = fork();
         if (pid < 0) {
             perror("[polluxdesk] logout fork");
@@ -3910,8 +3910,8 @@ void PolluxOSForm::BuildDock(ui::VBox* pRoot)
         HideMenuPanel();
         // The trash is an ordinary directory; the browser is simply pointed
         // at it. mkdir first so the very first open works on a fresh account.
-        LaunchApp("mkdir -p \"$HOME/.Trash\"; exec " POLLUX_BIN
-                  "/polluxdesk_files \"$HOME/.Trash\"");
+        LaunchApp("mkdir -p \"$HOME/.Trash\"; exec \"" POLLUX_BIN
+                  "/polluxdesk_files\" \"$HOME/.Trash\"");
         return true;
     });
     pTrash->AttachRClick([this](const ui::EventArgs& args) {

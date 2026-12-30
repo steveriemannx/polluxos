@@ -2,15 +2,18 @@
 
 ## Current state
 
-PolluxOS has no repository-wide automated test runner or published coverage
-baseline. These are review requirements. Record manual procedures until
-repeatable checks exist. A framework test alone cannot validate a desktop image.
+The portable review gate is `sh scripts/check.sh` (or `make check` on FreeBSD):
+it checks shell syntax, Markdown links, path hygiene, header-only C++ logic and
+the privileged service scripts with mocked commands. The same checks run in
+`.github/workflows/ci.yml`. There is no coverage baseline and no native FreeBSD
+or boot-test runner yet; the checks below remain review requirements. A
+framework test alone cannot validate a desktop image.
 
 ## Select checks by impact
 
 | Change | Minimum evidence |
 | --- | --- |
-| Documentation | Resolve relative links, verify paths and commands against current sources, check conflicting guidance |
+| Documentation | Run `sh scripts/check.sh` for link checks, then verify paths and commands against current sources and conflicting guidance |
 | Pure logic | Add cases to `tests/` for normal, boundary, invalid and unavailable inputs; show the failing case before a fix |
 | C/C++ resource ownership | Partial initialization, cancellation, late callbacks, repeated teardown; applicable ASan and UBSan runs |
 | Desktop UI | Observable state, mouse and keyboard interaction, focus, accessibility, IME, high DPI and relevant visual comparisons |

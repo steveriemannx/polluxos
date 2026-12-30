@@ -39,6 +39,30 @@ if(NOT DEFINED EPOLL_SHIM_LIBRARY AND EXISTS "/usr/local/lib/libepoll-shim.so")
     set(EPOLL_SHIM_LIBRARY "/usr/local/lib/libepoll-shim.so")
 endif()
 
-foreach(component launcher shell apps files settings activity wifi spotlight disks space docs spotfix)
+foreach(component launcher shell apps files settings activity wifi spotlight disks space docs spotfix compositor)
     add_subdirectory(${component})
 endforeach()
+
+# Documentation is installed with the desktop so Help works without a source
+# checkout. The docs browser resolves ../share/doc/polluxos from its binary.
+get_filename_component(_pd_repo_root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+if(EXISTS "${_pd_repo_root}/README.md")
+    install(FILES
+        "${_pd_repo_root}/README.md"
+        "${_pd_repo_root}/CHANGELOG.md"
+        "${_pd_repo_root}/CONTRIBUTING.md"
+        "${_pd_repo_root}/SECURITY.md"
+        "${_pd_repo_root}/AGENTS.md"
+        DESTINATION share/doc/polluxos)
+    install(DIRECTORY "${_pd_repo_root}/docs"
+        DESTINATION share/doc/polluxos
+        PATTERN "archive" EXCLUDE)
+endif()
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../dui/README.md")
+    install(FILES "${CMAKE_CURRENT_LIST_DIR}/../dui/README.md"
+        DESTINATION share/doc/polluxos/dui)
+endif()
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../dui/docs")
+    install(DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/../dui/docs"
+        DESTINATION share/doc/polluxos/dui)
+endif()

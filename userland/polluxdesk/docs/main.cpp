@@ -1,5 +1,6 @@
 #include "DocsForm.h"
 #include "PolluxTheme.h"
+#include "PolluxPaths.h"
 #include "dui/Utils/AppEntry.h"
 
 #include <string>
@@ -35,6 +36,7 @@ public:
 private:
     virtual void OnInit() override
     {
+        PolluxEnsureBindirEnv();
         // All resources (global.xml, images, fonts, language files) are
         // embedded in the executable; no resource directory is needed.
         ui::GlobalManager::Instance().Startup(

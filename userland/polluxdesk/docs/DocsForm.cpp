@@ -120,6 +120,9 @@ void DocsForm::OnInitWindow()
     // Open the document the caller asked for, or the README that the Help menu
     // used to dump into a terminal, or whatever the catalog leads with.
     std::string start = m_startDocument;
+    if (!start.empty() && start[0] != '/' && access(start.c_str(), R_OK) != 0) {
+        start = docs::Root() + "/" + start;
+    }
     if (start.empty()) {
         for (const docs::DocEntry& entry : m_catalog) {
             if (entry.path.size() >= 9 &&

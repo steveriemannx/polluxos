@@ -1,5 +1,6 @@
 #include "SpotlightForm.h"
 #include "PolluxTheme.h"
+#include "PolluxPaths.h"
 #include "dui/Utils/AppEntry.h"
 
 class App : public ui::FrameworkThread
@@ -11,6 +12,7 @@ public:
 private:
     void OnInit() override
     {
+        PolluxEnsureBindirEnv();
         ui::GlobalManager::Instance().Startup(
             PolluxResParam());
         SpotlightForm* window = new SpotlightForm();

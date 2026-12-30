@@ -33,7 +33,15 @@
 # save.  With it, the network you picked is the network the machine comes back
 # on.
 
-set -e
+set -eu
+PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin
+export PATH
+umask 022
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "error: run this script as root (for example sudo sh $(basename "$0"))" >&2
+    exit 1
+fi
 
 CONF=${WPA_CONF:-/etc/wpa_supplicant.conf}
 GROUP=${WPA_GROUP:-wheel}
@@ -49,6 +57,7 @@ changed=no
 backup_once() {
     if [ "$changed" = no ]; then
         cp "$CONF" "$CONF.bak.$$"
+        chmod 0600 "$CONF.bak.$$"
         echo "backup of the previous file: $CONF.bak.$$"
         changed=yes
     fi

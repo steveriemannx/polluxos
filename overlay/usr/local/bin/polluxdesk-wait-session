@@ -1,6 +1,6 @@
 #!/bin/sh
 # The sibling session scripts sit next to this one.
-SCRIPTDIR="$(dirname "$0")"
+SCRIPTDIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 # Runs on ttyv0 after the greeter exits (user logged in). session-switch is
 # starting the real session (the PolluxOS compositor or Xorg/xfce). Stay
 # quiet here so no shell prompt flashes on screen. When the real session

@@ -1,21 +1,26 @@
 #!/bin/sh
-# 把 patches/*.patch 依序应用到 base/freebsd-src。
-# 补丁要求: 由 git format-patch 生成(含文件头上下文)，且路径相对 base 仓库根。
-# 已应用的补丁会自动跳过(git apply 反查失败即认为已应用)。
-set -e
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# Apply patches/*.patch in filename order to base/freebsd-src. Patches are
+# produced by git format-patch with paths relative to the FreeBSD tree.
+# An already-applied patch is detected with git apply --reverse --check and
+# skipped, so repeated builds are safe. Refuse to overwrite local edits.
+set -eu
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 BASE="$ROOT/base/freebsd-src"
 
+[ -d "$BASE/.git" ] || [ -f "$BASE/.git" ] || {
+    echo "error: base/freebsd-src is not initialized (run sh scripts/fetch.sh)" >&2
+    exit 1
+}
 cd "$BASE"
-if ! git diff --quiet; then
-    echo "error: base/freebsd-src 有未提交改动，先清理再打补丁" >&2
+if ! git diff --quiet || ! git diff --cached --quiet; then
+    echo "error: base/freebsd-src has uncommitted or staged changes; clean or inspect them before applying patches" >&2
     exit 1
 fi
 
 for p in "$ROOT"/patches/*.patch; do
     [ -e "$p" ] || continue
     if git apply --reverse --check "$p" 2>/dev/null; then
-        echo "skip  $(basename "$p")  (already applied)"
+        echo "skip  $(basename "$p") (already applied)"
     else
         echo "apply $(basename "$p")"
         git apply "$p"

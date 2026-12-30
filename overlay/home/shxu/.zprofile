@@ -8,12 +8,12 @@
 
 if [ "$(tty)" = "/dev/ttyv0" ] && [ -z "$DISPLAY" ] && [ -z "$WAYLAND_DISPLAY" ]; then
     BINDIR="${POLLUXDESK_BINDIR:-/usr/local/bin}"
-    if [ ! -x "$BINDIR/polluxdesk-compositor-greeter" ]; then
+    if [ ! -x "$BINDIR/polluxdesk-compositor-greeter" ] &&
+       [ -x "$HOME/.local/bin/polluxdesk-compositor-greeter" ]; then
         BINDIR="$HOME/.local/bin"
     fi
-    if [ ! -x "$BINDIR/polluxdesk-compositor-greeter" ]; then
-        BINDIR="$HOME/projects-main/polluxos/build/polluxdesk/bin"
-    fi
+    export POLLUXDESK_BINDIR="$BINDIR"
+    export PATH="$BINDIR:$PATH"
     # VirtualBox's VMSVGA adapter has no FreeBSD DRM driver, so /dev/dri is
     # absent. Prefer a headless Wayland compositor served over VNC (wayvnc);
     # fall back to the X11 backend inside Xorg if that helper is not installed.

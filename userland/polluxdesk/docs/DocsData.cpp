@@ -1,4 +1,5 @@
 #include "DocsData.h"
+#include "PolluxPaths.h"
 
 #include <dirent.h>
 #include <sys/stat.h>
@@ -118,8 +119,20 @@ std::string Root()
     if (override != nullptr && override[0] != '\0') {
         return override;
     }
-    const char* home = std::getenv("HOME");
-    return std::string(home != nullptr ? home : ".") + "/projects-main/polluxos";
+    const std::string exeDir = PolluxExecutableDir();
+    if (!exeDir.empty()) {
+        const std::string installed = exeDir + "/../share/doc/polluxos";
+        if (::access((installed + "/docs").c_str(), R_OK) == 0) {
+            return installed;
+        }
+    }
+    if (::access("/usr/local/share/doc/polluxos/docs", R_OK) == 0) {
+        return "/usr/local/share/doc/polluxos";
+    }
+    if (::access("docs/Summary.md", R_OK) == 0) {
+        return ".";
+    }
+    return "/usr/local/share/doc/polluxos";
 }
 
 bool ReadFile(const std::string& path, std::string& out, std::string& error)
@@ -185,8 +198,9 @@ std::vector<DocEntry> Catalog()
     };
     const Named repositoryDocs[] = {
         { "README.md", "PolluxOS 简介" },
-        { "CLAUDE.md", "工程约定" },
-        { "plan.md",   "桌面重做计划" },
+        { "CHANGELOG.md", "变更记录" },
+        { "CONTRIBUTING.md", "参与贡献" },
+        { "SECURITY.md", "安全策略" },
     };
     for (const Named& doc : repositoryDocs) {
         const std::string path = root + "/" + doc.file;
@@ -195,15 +209,20 @@ std::vector<DocEntry> Catalog()
         }
     }
 
-    const std::string duiRoot = root + "/userland/dui";
+    const std::string manual = root + "/docs";
+    for (const std::string& name : ListMarkdown(manual)) {
+        const std::string path = manual + "/" + name;
+        entries.push_back({ "PolluxOS", TitleOf(path), path });
+    }
+
+    const std::string duiRoot = root + "/dui";
     const std::string overview = duiRoot + "/README.md";
     if (Exists(overview)) {
         entries.push_back({ "dui 手册", "dui 总览", overview });
     }
 
-    const std::string manual = duiRoot + "/docs";
-    for (const std::string& name : ListMarkdown(manual)) {
-        const std::string path = manual + "/" + name;
+    for (const std::string& name : ListMarkdown(duiRoot + "/docs")) {
+        const std::string path = duiRoot + "/docs/" + name;
         entries.push_back({ "dui 手册", TitleOf(path), path });
     }
     return entries;

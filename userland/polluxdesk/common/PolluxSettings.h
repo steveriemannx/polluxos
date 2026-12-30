@@ -21,6 +21,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cerrno>
 #include <cstring>
 #include <ctime>
 #include <string>
@@ -359,8 +360,13 @@ inline std::string Run(const char* cmd) {
 inline unsigned long long MtimeNs(const std::string& path) {
     struct stat st;
     if (::stat(path.c_str(), &st) != 0) return 0;
-    return static_cast<unsigned long long>(st.st_mtim.tv_sec) * 1000000000ULL +
-           static_cast<unsigned long long>(st.st_mtim.tv_nsec);
+#if defined(__APPLE__)
+    const struct timespec ts = st.st_mtimespec;
+#else
+    const struct timespec ts = st.st_mtim;
+#endif
+    return static_cast<unsigned long long>(ts.tv_sec) * 1000000000ULL +
+           static_cast<unsigned long long>(ts.tv_nsec);
 }
 
 // Ask the compositor to re-read its settings.
@@ -386,13 +392,21 @@ inline bool NotifyCompositor() {
 // new ones, never a half-written line.  The temporary lives in the target
 // directory because rename() is only atomic within one filesystem.
 inline bool WriteFileAtomic(const std::string& path, const std::string& data) {
-    const std::string tmp = path + ".tmp";
-    int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    // A unique temporary in the target directory: concurrent writers cannot
+    // overwrite each other's temporary and rename() stays on one filesystem.
+    std::string tmp = path + ".tmp.XXXXXX";
+    const int fd = ::mkstemp(&tmp[0]);
     if (fd < 0) return false;
+    if (::fchmod(fd, 0644) != 0) {
+        ::close(fd);
+        ::unlink(tmp.c_str());
+        return false;
+    }
     const char* p = data.data();
     size_t left = data.size();
     while (left > 0) {
         ssize_t written = ::write(fd, p, left);
+        if (written < 0 && errno == EINTR) continue;
         if (written <= 0) {
             ::close(fd);
             ::unlink(tmp.c_str());
@@ -410,6 +424,17 @@ inline bool WriteFileAtomic(const std::string& path, const std::string& data) {
     if (::rename(tmp.c_str(), path.c_str()) != 0) {
         ::unlink(tmp.c_str());
         return false;
+    }
+    // Persist the directory entry too where the platform supports it. A
+    // failure here does not invalidate the already completed rename.
+    const size_t slash = path.find_last_of('/');
+    const std::string dir = slash == std::string::npos
+                                ? std::string(".")
+                                : (slash == 0 ? std::string("/") : path.substr(0, slash));
+    const int dirfd = ::open(dir.c_str(), O_RDONLY);
+    if (dirfd >= 0) {
+        (void)::fsync(dirfd);
+        ::close(dirfd);
     }
     return true;
 }

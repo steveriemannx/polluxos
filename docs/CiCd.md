@@ -2,9 +2,12 @@
 
 ## Current status
 
-No PolluxOS workflow currently enforces this matrix. Use it as a manual review
-checklist until jobs and results are available. See [Testing](Testing.md) for
-the evidence required at each layer.
+`.github/workflows/ci.yml` runs the portable review gate (`sh scripts/check.sh`)
+for shell syntax, documentation links, path hygiene and mocked service tests.
+Native FreeBSD builds, image assembly, boot tests and hardware gates are not
+automated yet; use this matrix as a manual review checklist until those jobs
+and results exist. See [Testing](Testing.md) for the evidence required at each
+layer.
 
 ## Planned gates
 

@@ -1,11 +1,16 @@
 #!/bin/sh
-# 直接启动构建出的 polluxos.img，验证开发。
-# 在 macOS 上 qemu 可有 cocoa 显示; FreeBSD 上默认 gtk。
-set -e
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# Boot a built image in QEMU for development checks. Supply UEFI firmware
+# explicitly (for example with -bios or -drive if=pflash) or pass additional
+# QEMU arguments after the script name.
+set -eu
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 IMG="${IMG:-$ROOT/build/polluxos.img}"
 
-[ -f "$IMG" ] || { echo "error: $IMG 不存在,先 make image" >&2; exit 1; }
+[ -f "$IMG" ] || { echo "error: $IMG does not exist; run make image first" >&2; exit 1; }
+command -v qemu-system-x86_64 >/dev/null 2>&1 || {
+    echo "error: qemu-system-x86_64 not found in PATH" >&2
+    exit 1
+}
 
 M="${M:-4096}"
 SMP="${SMP:-4}"

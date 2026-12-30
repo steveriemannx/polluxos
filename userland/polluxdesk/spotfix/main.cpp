@@ -1,6 +1,7 @@
 #include "SpotFixForm.h"
 #include "PolluxI18n.h"
 #include "PolluxTheme.h"
+#include "PolluxPaths.h"
 #include "dui/Utils/AppEntry.h"
 
 class App : public ui::FrameworkThread
@@ -12,6 +13,7 @@ public:
 private:
     void OnInit() override
     {
+        PolluxEnsureBindirEnv();
         ui::GlobalManager::Instance().Startup(PolluxResParam());
         pollux::ApplyLanguage();
         SpotFixForm* window = new SpotFixForm();

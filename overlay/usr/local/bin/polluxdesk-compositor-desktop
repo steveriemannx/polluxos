@@ -2,6 +2,12 @@
 # The desktop binaries may be installed (/usr/local/bin, the default) or come
 # from a development build tree, which the environment can name instead.
 BINDIR="${POLLUXDESK_BINDIR:-/usr/local/bin}"
+if [ ! -x "$BINDIR/polluxdesk-compositor" ] &&
+   [ -x "$HOME/.local/bin/polluxdesk-compositor" ]; then
+    BINDIR="$HOME/.local/bin"
+fi
+export POLLUXDESK_BINDIR="$BINDIR"
+export PATH="$BINDIR:$PATH"
 # Surface Pro 6: the panel exposes only its 2736x1824 native mode; use the
 # 2x-scaled 1368x912 mode so the 1x PolluxDesk UI is readable. The custom
 # DRM mode is applied before any client connects.

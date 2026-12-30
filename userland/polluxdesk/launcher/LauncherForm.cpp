@@ -58,41 +58,12 @@ int SplitCommandLine(const char* cmd, char argv[][256], char* argvPtr[])
     return argc;
 }
 
-// POLLUX_BIN is written with a literal "$HOME" (see common/PolluxPaths.h) so a
-// single string serves every user; execvp() does not expand it, so do it here.
-std::string ExpandHome(const char* path)
-{
-    const char* home = std::getenv("HOME");
-    if (home == nullptr || home[0] == '\0') {
-        home = "/home/shxu";
-    }
-    const std::string text(path);
-    const std::string prefix("$HOME");
-    if (text.compare(0, prefix.size(), prefix) == 0) {
-        return std::string(home) + text.substr(prefix.size());
-    }
-    return text;
-}
-
-// The session scripts are installed in /usr/local/bin on a running system (see
-// overlay/usr/local/bin) and kept in ~/.local/bin on a development machine.
-// Prefer the installed copy, so an installed system never depends on a dev tree.
+// Session scripts live beside the installed binaries (or in ~/.local/bin on a
+// development machine). PolluxResolveBinary checks POLLUXDESK_BINDIR, the
+// running executable's directory, /usr/local/bin and the user fallback.
 std::string FindSessionScript(const char* name)
 {
-    const char* home = std::getenv("HOME");
-    if (home == nullptr || home[0] == '\0') {
-        home = "/home/shxu";
-    }
-    const std::string candidates[] = {
-        std::string("/usr/local/bin/") + name,
-        std::string(home) + "/.local/bin/" + name,
-    };
-    for (const std::string& candidate : candidates) {
-        if (access(candidate.c_str(), X_OK) == 0) {
-            return candidate;
-        }
-    }
-    return candidates[0];
+    return PolluxResolveBinary(name);
 }
 
 // The compositor publishes this marker once the desktop shell, its dock and the
@@ -787,7 +758,7 @@ void LauncherForm::LaunchSession()
         // one dies with seatd's "seat is VT-bound and has an active client" /
         // "Device busy".  The session then fails, wait-session restarts the
         // greeter, and login bounces straight back to the login screen.
-        cmd = ExpandHome(POLLUX_BIN "/polluxdesk");
+        cmd = PolluxResolveBinary("polluxdesk");
     }
     else {
         // Xfce (X11): start the X server + Xfce inside a session D-Bus.

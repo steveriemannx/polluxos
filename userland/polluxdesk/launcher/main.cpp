@@ -1,5 +1,6 @@
 #include "LauncherForm.h"
 #include "PolluxTheme.h"
+#include "PolluxPaths.h"
 #include "dui/Utils/AppEntry.h"
 
 #include <cstring>
@@ -39,6 +40,7 @@ private:
         // All resources (global.xml, images, fonts, language files) are embedded
         // in the executable and accessed directly from memory; no resource
         // directory is needed at runtime.
+        PolluxEnsureBindirEnv();
         ui::GlobalManager::Instance().Startup(PolluxResParam());
 
         LauncherForm* window = new LauncherForm();

@@ -82,14 +82,15 @@ activity, Wi-Fi). It deliberately follows macOS:
 | `userland/polluxdesk/` | Desktop session: wlroots compositor, login screen (`polluxdesk_launcher`), dui shell, Spotlight, and apps | CMake |
 | `overlay/` | Files copied verbatim into the rootfs (session scripts, boot branding, autologin `ttys`/`gettytab`, user `.zprofile`, helper services) | — |
 | `docs/` | Engineering, verification, release and hardware documentation | — |
-| `scripts/` | fetch / apply-patches / build / mkimage / run-qemu / setup-build-host / enable-time-service / enable-power-service | — |
+| `scripts/` | fetch / apply-patches / build / mkimage / run-qemu / check / setup-build-host / enable-time-service / enable-power-service | — |
 
 ## Development loop
 
 Use a FreeBSD 15.x host or guest for base builds. See the [build guide](docs/Build.md)
-for setup, targets, submodule handling and current image staging gaps. The
-one-command desktop image is still a goal. Verify a staged image with the
-[UEFI boot and session test](docs/Testing.md) before hardware testing.
+for setup, targets, submodule handling and current image staging gaps. Run
+`sh scripts/check.sh` on any POSIX host for the portable review gate. Verify a
+staged image with the [UEFI boot and session test](docs/Testing.md) before
+hardware testing.
 
 ## Display stack
 

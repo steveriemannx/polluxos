@@ -69,10 +69,9 @@ target_link_libraries(polluxdesk-compositor PRIVATE
     ${FONTCONFIG_LIBRARIES}
     ${LIBINPUT_LIBRARIES})
 
-# Land next to the other desktop binaries when built from a tree that defines
-# DUI_ROOT (the dui cmake modules); otherwise use this build tree. A bare
-# ${DUI_ROOT}/bin would expand to /bin and the link would fail on permissions.
-if(DEFINED DUI_ROOT AND IS_ABSOLUTE "${DUI_ROOT}")
-    set_target_properties(polluxdesk-compositor PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY "${DUI_ROOT}/bin")
-endif()
+# Land in <build>/bin next to the dui desktop binaries (also when this project
+# is included by userland/polluxdesk/CMakeLists.txt).
+set_target_properties(polluxdesk-compositor PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+install(TARGETS polluxdesk-compositor RUNTIME DESTINATION bin)

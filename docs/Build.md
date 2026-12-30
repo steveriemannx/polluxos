@@ -13,16 +13,18 @@ From the repository root on FreeBSD, select the relevant target:
 | Command | Purpose |
 | --- | --- |
 | `make fetch` | Initialize pinned submodules using [fetch.sh](../scripts/fetch.sh) |
-| `make world` | Fetch, inject `config/KERNCONF/POLLUXOS`, apply patches and build world |
-| `make kernel` | Build the kernel after world |
+| `make world` | Fetch, inject `config/KERNCONF/POLLUXOS`, apply patches, build and install world into `build/root` |
+| `make kernel` | Build and install the kernel after world |
 | `make dui` | Build and install native Wayland dui with `DUI_OS_POLLUXOS=ON` |
 | `make wayst` | Build and stage the patched terminal |
 | `make userland` | Build dui, Wayst and desktop clients; invoke CMake install |
 | `make image` or `make` | Request kernel, userland and image assembly |
 | `make qemu` | Request the image target and launch the QEMU wrapper |
+| `make check` | Run portable syntax, documentation, hygiene and regression checks |
 
 Use `make fetch` before standalone component builds in a fresh clone. The
-compositor currently requires a separate configuration with wlroots 0.20:
+desktop tree includes the compositor. For a standalone compositor build
+with wlroots 0.20, use:
 
 ```sh
 cmake -S userland/polluxdesk/compositor -B build/polluxdesk/compositor \
@@ -58,17 +60,19 @@ is inside the image root, not the build host's `/usr/local`.
 
 ## Known integration gaps
 
-The main Makefile builds base but does not run `installworld` and `installkernel`
-into `build/root`. [build.sh](../scripts/build.sh) includes these operations but
-has different userland options. Neither path proves a complete image. PolluxDesk
-still reads the dui build tree, lacks client install rules and excludes the
-compositor from its component list. See [dui integration](DuiIntegration.md)
-for package migration and candidate validation requirements. Account provisioning
-and deployment of runtime packages and firmware require separate verification.
+The Makefile installs world and kernel into `build/root` and stages userland.
+After copying the prefix, [mkimage.sh](../scripts/mkimage.sh) applies `overlay/`
+and `config/rc.conf` and assembles a GPT image. A successful
+`mkimg` invocation is not a boot test. PolluxDesk still configures against the
+dui source/build tree for embedded resources instead of consuming only an
+installed `find_package(Dui)` package. See [dui integration](DuiIntegration.md)
+for the package migration and candidate validation requirements.
+Account provisioning and deployment of
+runtime packages and firmware require separate verification.
 
-[mkimage.sh](../scripts/mkimage.sh) copies `build/prefix` into the root under
-`/usr/local`, applies `overlay/` and `config/rc.conf`, and assembles a GPT image.
-Do not treat a successful `mkimg` invocation as a successful desktop boot.
+[scripts/build.sh](../scripts/build.sh) is now a thin wrapper around
+`make image`; keep changes in the Makefile rather than duplicating the build
+sequence.
 
 ## Source and dependency rules
 

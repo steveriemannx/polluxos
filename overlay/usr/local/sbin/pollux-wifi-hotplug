@@ -1,29 +1,29 @@
 #!/bin/sh
 #
-# devd(8) 帮手：把开机后插入的无线网卡变成配置好的 wlan0。
+# devd(8) helper: turn a wireless adapter plugged in after boot into wlan0.
 #
-# 开机时这件事是 /etc/rc.d/pollux_wifi 在做；本脚本只管之后插上的卡——那时
-# devd 已经在运行，而 rc 的 netif 早就跑完了。devd 规则匹配所有 IFNET attach，
-# 所以第一件事是判断这次 attach 到底是不是无线：net.wlan.devices 只列出
-# net80211 驱动注册过的父设备（rtwn0、iwlwifi0、ath0、urtwn0……），有线网卡
-# 不会出现在里面，脚本随即退出。
+# At boot /etc/rc.d/pollux_wifi does this job. devd started after netif, so a
+# hotplugged adapter needs this follow-up. The devd rule matches every IFNET
+# attach, so first check whether the attached device is actually wireless:
+# net.wlan.devices only lists parent devices registered with net80211.
 #
-# 注意 devd 的动作以 root 运行、输出丢弃，所以用 logger(1) 留痕。
+# devd runs the action as root with output discarded, so log through logger(1).
 
 set -u
 PATH=/sbin:/bin:/usr/sbin:/usr/bin
+export PATH
+umask 022
 
 log() {
 	logger -t pollux-wifi "$*"
 }
 
-# 已经有 wlan0 了？那是 rc(8)（或上一次事件）的成果，不要动它：重启一块正在
-# 用的接口会把连接断掉。
+# Already present from rc(8) or an earlier event: never recreate a live wlan0.
 if ifconfig wlan0 >/dev/null 2>&1; then
 	exit 0
 fi
 
-# 父设备是网卡 attach 之后稍晚才注册到 net80211 的，别和驱动抢时间。
+# The parent registers with net80211 shortly after attach; wait up to 5s.
 parents=""
 i=0
 while [ "$i" -lt 20 ]; do
@@ -44,7 +44,7 @@ for parent in $parents; do
 done
 [ "$created" = yes ] || exit 0
 
-# 和开机走同一条配置路径：rc.conf 的
-# ifconfig_wlan0="WPA SYNCDHCP" 会拉起 wpa_supplicant（用
-# /etc/wpa_supplicant.conf 里的控制 socket，桌面 Wi-Fi 窗口靠它改网络）并跑 DHCP。
+# Use the same configuration path as boot: rc.conf's
+# ifconfig_wlan0="WPA SYNCDHCP" starts wpa_supplicant with the control socket
+# the desktop Wi-Fi window uses and requests DHCP on the interface.
 /etc/rc.d/netif start wlan0 || log "netif start wlan0 failed"

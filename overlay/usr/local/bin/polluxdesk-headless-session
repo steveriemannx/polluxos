@@ -2,6 +2,9 @@
 # PolluxOS on a host without a DRM device (VirtualBox VMSVGA): run the wlroots
 # compositor on its headless backend and serve the Wayland desktop over VNC.
 # The normal PolluxOS login/logout flow is still provided by the greeter.
+BINDIR="${POLLUXDESK_BINDIR:-/usr/local/bin}"
+export POLLUXDESK_BINDIR="$BINDIR"
+export PATH="$BINDIR:$PATH"
 export WLR_BACKENDS=headless
 export WLR_RENDERER_ALLOW_SOFTWARE=1
 # 1280x800 leaves room for a VNC viewer's title bar/toolbar on a 1440x900 host.
@@ -23,11 +26,11 @@ mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
 chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 
 # Keep a VNC bridge attached to whatever compositor the greeter starts.
-/usr/local/bin/polluxdesk-wayvnc &
+"$BINDIR/polluxdesk-wayvnc" &
 vnc_pid=$!
 trap 'kill "$vnc_pid" 2>/dev/null' EXIT TERM HUP INT
 
-/usr/local/bin/polluxdesk-compositor-greeter
+"$BINDIR/polluxdesk-compositor-greeter"
 rc=$?
 kill "$vnc_pid" 2>/dev/null || true
 exit "$rc"

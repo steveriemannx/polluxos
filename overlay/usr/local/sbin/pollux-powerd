@@ -1,10 +1,10 @@
 #!/bin/sh
-# pollux-powerd -- the root half of the desktop's battery and sleep policy.
+# pollux-powerd -- root half of the desktop battery and sleep policy.
 #
-# The desktop runs as an ordinary user.  Suspending, hibernating and powering
-# off all need root, and a Wayland window has no terminal on which to ask for
-# a password.  This daemon accepts one-line requests on a FIFO and performs
-# only the power operations the desktop offers:
+# The desktop runs unprivileged.  Suspending, hibernating, powering off and
+# changing CPU/panel power state need root, and a Wayland window has no
+# terminal on which to ask for a password.  This daemon accepts one-line
+# requests on a FIFO and performs only the fixed operations the desktop offers:
 #
 #     <token>|<op>|<arg>
 #
@@ -23,17 +23,19 @@
 #
 # The token is echoed back so a client can tell its answer from another one.
 # No filesystem path and no command comes from the client: the operations are
-# a fixed allow-list, which is the security boundary here.  Like the clock
-# panel's pollux-timed, the service is available to every local user; that is
-# what an automatic-sleep setting means on a single-user desktop.
+# a fixed allow-list, which is the security boundary here.  Requests are
+# bounded in length and malformed input is ignored without side effects.
 #
-# This script is meant to be run by rc.d (see overlay/etc/rc.d/pollux_powerd).
-# The POLLUX_POWERD_* overrides exist for tests and for alternative roots; the
-# defaults are the real system paths.  POLLUX_POWERD_DRY_RUN=1 makes requests
-# answer successfully without touching the machine -- the test harness uses it
-# so CI never suspends the build host.
+# This script is run by rc.d (see overlay/etc/rc.d/pollux_powerd).  The
+# POLLUX_POWERD_* overrides exist for tests and alternative roots; defaults are
+# the real system paths.  POLLUX_POWERD_DRY_RUN=1 answers successfully without
+# touching the machine, so CI never suspends the build host.
 
 set -u
+
+PATH=${POLLUX_POWERD_PATH:-/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin}
+export PATH
+umask 022
 
 DIR=${POLLUX_POWERD_DIR:-/var/run/pollux-powerd}
 FIFO="$DIR/request"
@@ -46,24 +48,34 @@ DRY_RUN=${POLLUX_POWERD_DRY_RUN:-0}
 # Original brightness/frequency while Low Power Mode is on.  Kept under the
 # daemon directory so a service stop can restore them even after a crash.
 LOWPOWER_STATE="$DIR/lowpower"
+MAX_LINE=512
+MAX_TOKEN=64
 
+case "$DIR" in
+''|/)
+    echo "pollux-powerd: refusing unsafe state directory '$DIR'" >&2
+    exit 1
+    ;;
+esac
 mkdir -p "$DIR" 2>/dev/null || exit 1
-chmod 755 "$DIR" 2>/dev/null || true
+[ -d "$DIR" ] && [ ! -L "$DIR" ] || exit 1
+chmod 0755 "$DIR" 2>/dev/null || true
 if [ ! -p "$FIFO" ]; then
     rm -f "$FIFO"
     mkfifo "$FIFO" || exit 1
 fi
-# Any local user may submit a request; the operations, not the caller, are the
-# security boundary here.
-chmod 666 "$FIFO"
+# Any local user may submit a request; the fixed operations, not the caller,
+# are the security boundary here.
+chmod 0666 "$FIFO"
 : > "$STATUS" 2>/dev/null || true
-chmod 644 "$STATUS" 2>/dev/null || true
+chmod 0644 "$STATUS" 2>/dev/null || true
 
 say() {
     # $1 token, $2 ok|err, $3 message
-    printf '%s|%s|%s\n' "$1" "$2" "$3" > "$STATUS.$$" 2>/dev/null || return 0
-    chmod 644 "$STATUS.$$" 2>/dev/null || true
-    mv -f "$STATUS.$$" "$STATUS" 2>/dev/null || rm -f "$STATUS.$$"
+    tmp="$STATUS.$$"
+    printf '%s|%s|%s\n' "$1" "$2" "$3" > "$tmp" 2>/dev/null || return 0
+    chmod 0644 "$tmp" 2>/dev/null || true
+    mv -f "$tmp" "$STATUS" 2>/dev/null || rm -f "$tmp"
 }
 
 # --- Low Power Mode ---------------------------------------------------------
@@ -153,11 +165,11 @@ do_sleep() {
         label="休眠"
     fi
     if ! supports_state "$state"; then
-        say "$TOKEN" err "这台机器不支持$label（S$state）"
+        say "$TOKEN" err "这台机器不支持${label}（S${state}）"
         return
     fi
     if [ "$DRY_RUN" = "1" ]; then
-        say "$TOKEN" ok "测试模式：已请求$label（S$state）"
+        say "$TOKEN" ok "测试模式：已请求${label}（S${state}）"
         return
     fi
     # Publish the intent before blocking in acpiconf; the call does not
@@ -165,9 +177,9 @@ do_sleep() {
     # "pending" throughout the sleep would be misleading.
     say "$TOKEN" ok "正在$label"
     if "$ACPICONF" -s "$state" >/dev/null 2>&1; then
-        say "$TOKEN" ok "已从$label恢复"
+        say "$TOKEN" ok "已从${label}恢复"
     else
-        say "$TOKEN" err "$label失败"
+        say "$TOKEN" err "${label}失败"
     fi
 }
 
@@ -209,7 +221,7 @@ do_lowpower() {
                 printf '%s\n' "$current" > "$LOWPOWER_STATE/freq" 2>/dev/null
                 if "$SYSCTL" dev.cpu.0.freq="$minimum" >/dev/null 2>&1; then
                     if [ -n "$changed" ]; then
-                        changed="$changed、CPU 频率"
+                        changed="${changed}、CPU 频率"
                     else
                         changed="CPU 频率"
                     fi
@@ -218,7 +230,7 @@ do_lowpower() {
         fi
 
         if [ -n "$changed" ]; then
-            say "$TOKEN" ok "低电量模式已开启（$changed）"
+            say "$TOKEN" ok "低电量模式已开启（${changed}）"
         else
             say "$TOKEN" ok "低电量模式已开启"
         fi
@@ -249,23 +261,23 @@ trap 'restore_lowpower; exit 0' TERM INT HUP
 exec 3<> "$FIFO" || exit 1
 
 while IFS= read -r line <&3; do
+    [ -n "$line" ] || continue
+    [ "${#line}" -le "$MAX_LINE" ] || continue
     case $line in
-    '') continue ;;
+    *'|'*) ;;
+    *) continue ;;
     esac
 
     TOKEN=${line%%|*}
     rest=${line#*|}
-    if [ "$rest" = "$line" ]; then
-        continue                    # no separator: not a request
-    fi
     op=${rest%%|*}
     arg=${rest#*|}
-    : "$arg"                        # reserved for future operations
 
     case $TOKEN in
     ''|*[!A-Za-z0-9._-]*) continue ;;
     esac
-    [ "${#TOKEN}" -le 64 ] || continue
+    [ "${#TOKEN}" -le "$MAX_TOKEN" ] || continue
+    [ "${#arg}" -le 128 ] || continue
 
     case $op in
     ping)      say "$TOKEN" ok "pollux-powerd" ;;

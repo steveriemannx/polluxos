@@ -2623,15 +2623,14 @@ static void spawn_spotlight(struct polluxdesk_server *server) {
 	if (path[0] == '\0' || access(path, X_OK) != 0) {
 		snprintf(path, sizeof(path), "/usr/local/bin/polluxdesk_spotlight");
 	}
-	if (access(path, X_OK) != 0 && home != NULL) {
-		snprintf(path, sizeof(path),
-			"%s/projects-main/polluxos/build/polluxdesk/bin/polluxdesk_spotlight",
+	if (access(path, X_OK) != 0 && home != NULL && home[0] != '\0') {
+		snprintf(path, sizeof(path), "%s/.local/bin/polluxdesk_spotlight",
 			home);
 	}
 	if (access(path, X_OK) != 0) {
 		wlr_log(WLR_ERROR, "Alt+Space: polluxdesk_spotlight not found "
 			"(looked beside the compositor, in POLLUXDESK_BINDIR, "
-			"/usr/local/bin, and the source tree)");
+			"/usr/local/bin and ~/.local/bin)");
 		return;
 	}
 

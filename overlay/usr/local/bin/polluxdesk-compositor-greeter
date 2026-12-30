@@ -2,13 +2,15 @@
 # The desktop binaries may be installed (/usr/local/bin, the default) or come
 # from a development build tree, which the environment can name instead.
 BINDIR="${POLLUXDESK_BINDIR:-/usr/local/bin}"
-# The dev machines run the binaries straight from the build tree.
 if [ ! -x "$BINDIR/polluxdesk-compositor" ] &&
-   [ -x "$HOME/projects-main/polluxos/build/polluxdesk/bin/polluxdesk-compositor" ]; then
-    BINDIR="$HOME/projects-main/polluxos/build/polluxdesk/bin"
+   [ -x "$HOME/.local/bin/polluxdesk-compositor" ]; then
+    BINDIR="$HOME/.local/bin"
 fi
+export POLLUXDESK_BINDIR="$BINDIR"
+export PATH="$BINDIR:$PATH"
 # PolluxOS login session: the wlroots compositor runs the dui macOS-style
-# login screen as its startup client.
+# login screen as its startup client. POLLUXDESK_BINDIR selects a development
+# binary directory; /usr/local/bin and ~/.local/bin are the defaults.
 BIN="$BINDIR/polluxdesk-compositor"
 CLIENT="$BINDIR/polluxdesk_launcher"
 # Guarantee a single dui shell surface: if a previous session leaked

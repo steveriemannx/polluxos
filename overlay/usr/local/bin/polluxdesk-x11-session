@@ -5,6 +5,9 @@
 #
 # The login flow is the normal PolluxOS one: the greeter script owns the
 # compositor and swaps polluxdesk_launcher <-> polluxdesk across login/logout.
+BINDIR="${POLLUXDESK_BINDIR:-/usr/local/bin}"
+export POLLUXDESK_BINDIR="$BINDIR"
+export PATH="$BINDIR:$PATH"
 export WLR_BACKENDS=x11
 export WLR_X11_OUTPUTS=1
 export WLR_RENDERER_ALLOW_SOFTWARE=1
@@ -27,10 +30,10 @@ chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 
 # Xorg has no window manager in this session. Keep keyboard focus on the
 # full-screen wlroots output window so the login page receives input.
-/usr/local/bin/polluxdesk-x11-focus &
+"$BINDIR/polluxdesk-x11-focus" &
 focus_pid=$!
 
-/usr/local/bin/polluxdesk-compositor-greeter
+"$BINDIR/polluxdesk-compositor-greeter"
 rc=$?
 kill "$focus_pid" 2>/dev/null || true
 exit "$rc"
