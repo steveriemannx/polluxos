@@ -8,6 +8,11 @@ if [ ! -x "$BINDIR/polluxdesk-compositor" ] &&
 fi
 export POLLUXDESK_BINDIR="$BINDIR"
 export PATH="$BINDIR:$PATH"
+# Surface Pro 6: the panel exposes only its 2736x1824 native mode; use the
+# 2x-scaled 1368x912 mode so the 1x PolluxDesk UI is readable in the greeter
+# and in the desktop session it hands over to.
+POLLUX_TEST_OUTPUT="${POLLUX_TEST_OUTPUT:-1368x912}"
+export POLLUX_TEST_OUTPUT
 # PolluxOS login session: the wlroots compositor runs the dui macOS-style
 # login screen as its startup client. POLLUXDESK_BINDIR selects a development
 # binary directory; /usr/local/bin and ~/.local/bin are the defaults.
