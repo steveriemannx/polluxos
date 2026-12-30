@@ -284,6 +284,7 @@ void LauncherForm::BuildLoginCard(ui::VBox* pRoot)
 
     auto pCardRowOwner = std::make_unique<ui::HBox>(this);
     ui::HBox* pCardRow = pCardRowOwner.get();
+    pCardRow->SetAttribute("height", "500");
     pCardRow->SetAttribute("child_align", "hcenter");
     pCenter->AddOwnedItem(std::move(pCardRowOwner));
 
