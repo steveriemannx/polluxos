@@ -1,4 +1,8 @@
-# PolluxOS
+# PolluxOS historical implementation notes
+
+This snapshot preserves earlier development context. Commands, paths, status
+and rules below may be obsolete. Use the [current guide](../../AGENTS.md)
+and [build documentation](../Build.md) instead.
 
 ## What is this
 

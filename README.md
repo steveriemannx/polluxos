@@ -1,5 +1,8 @@
 # PolluxOS
 
+[Documentation](docs/Summary.md) · [Build](docs/Build.md) ·
+[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Roadmap](docs/Roadmap.md)
+
 PolluxOS is a new operating system built on **FreeBSD 15.0-STABLE** with **dui**
 (a cross-platform C++ UI library using XML-described layout + Skia rendering)
 as its GUI framework. dui connects to the display stack through its native
@@ -78,64 +81,22 @@ activity, Wi-Fi). It deliberately follows macOS:
 | `userland/dui/` | dui library (submodule, Wayland backend) | CMake |
 | `userland/polluxdesk/` | Desktop session: wlroots compositor, login screen (`polluxdesk_launcher`), dui shell, Spotlight, and apps | CMake |
 | `overlay/` | Files copied verbatim into the rootfs (session scripts, boot branding, autologin `ttys`/`gettytab`, user `.zprofile`, helper services) | — |
-| `docs/` | Hardware notes — `surface-pro-6.md` covers that tablet's Wi-Fi reality and the dd-to-SSD steps | — |
+| `docs/` | Engineering, verification, release and hardware documentation | — |
 | `scripts/` | fetch / apply-patches / build / mkimage / run-qemu / setup-build-host / enable-time-service / enable-power-service | — |
 
 ## Development loop
 
-**Prerequisite:** `make buildworld` can only run **on FreeBSD** — base does not
-support cross-building from macOS/Linux. Two setups:
-
-**A. Physical SSD as the build host (recommended — keeps big build artifacts off
-your Mac).**
-
-1. On macOS, download the FreeBSD 15.1 memstick image and dd it to a USB stick:
-   ```sh
-   curl -O https://download.freebsd.org/releases/amd64/amd64/15.1-RELEASE/memstick.iso
-   dd if=memstick.iso of=/dev/diskX bs=1m conv=sync
-   ```
-2. Boot the USB stick and install FreeBSD (UFS2 is fine) onto the SSD.
-3. On the SSD machine, run `sh scripts/setup-build-host.sh` (installs
-   git/cmake/ninja/pkgconf/python3 + the Wayland build deps dui needs).
-4. `git clone` polluxos and init the base submodule:
-   ```sh
-   git clone <polluxos-url> && cd polluxos
-   git submodule update --init --depth 1 base/freebsd-src
-   ```
-5. `make world && make kernel && make dui && make userland && make image`
-6. Test on real hardware: `dd if=build/polluxos.img of=/dev/diskY bs=1m conv=sync`,
-   then boot that device.
-
-**B. QEMU VM on macOS** — needs roughly 40 GB of qcow2 (world obj ~20 GB +
-DESTDIR ~6 GB + dui/Skia ~3 GB + image). Only when your host disk allows it.
-
-```sh
-# First time: fetch freebsd-src (shallow, ~1 GB). dui submodule will be added
-# once its repo URL is decided:
-#   git submodule add <dui repo url> userland/dui
-git submodule update --init --depth 1 base/freebsd-src
-
-# Full chain: buildworld -> buildkernel -> dui/polluxdesk -> polluxos.img
-make -j8
-
-# Or step by step
-make world && make kernel && make dui && make userland
-make image
-
-# Boot the image in a VM
-make qemu
-
-# Write to disk / USB (mind the device name!)
-dd if=build/polluxos.img of=/dev/diskX bs=1m conv=sync
-```
+Use a FreeBSD 15.x host or guest for base builds. See the [build guide](docs/Build.md)
+for setup, targets, submodule handling and current image staging gaps. The
+one-command desktop image is still a goal. Verify a staged image with the
+[UEFI boot and session test](docs/Testing.md) before hardware testing.
 
 ## Display stack
 
 ```
-kernel (vt + efifb/drm) ──► /dev/dri KMS ──► mesa/EGL ──► dui (PolluxOS drawing)
-                                   │
-          weston / sway (compositor) ┘
-            └─ polluxdesk runs as a Wayland client
+FreeBSD DRM/KMS → polluxdesk-compositor (wlroots)
+                         ↕ Wayland
+                  PolluxDesk clients (dui + Skia)
 ```
 
 - The FreeBSD kernel provides KMS/DRM and vt(4); the userland Wayland stack
@@ -154,15 +115,14 @@ kernel (vt + efifb/drm) ──► /dev/dri KMS ──► mesa/EGL ──► dui 
   when its NVIDIA GPU is not usable by wlroots; successful laptop startup does
   not validate a Pascal-only desktop. For X11-only NVIDIA setups, use the
   `xfce-desktop` session rather than the wlroots DRM session.
-- The compositor launch scripts try `/dev/dri/card1` first and then
-  `/dev/dri/card0`, each with GLES2 followed by Pixman. On the current hybrid
+- The greeter tries `/dev/dri/card0` first, then `/dev/dri/card1`. The standalone
+  desktop launcher uses the reverse order. On the current hybrid
   laptop, `card1` is NVIDIA and `card0` is AMD; a one-GPU GTX 1060 host skips the
   missing `card1` and tries its NVIDIA `card0`. Override the order with the
   space-separated `POLLUX_DRM_DEVICES` environment variable. Module load order
   alone does not choose the GPU used by wlroots.
-- The image is GPT (FAT EFI partition with loader.efi + UFS2 rootfs): dd it and
-  boot. No installer yet — a minimal "pick a disk, gpart + dd" installer can be
-  written later if needed.
+- The target disk layout is GPT with a FAT EFI partition and UFS2 root.
+  There is no installer yet.
 
 ## Wi-Fi
 
@@ -187,13 +147,7 @@ See [docs/surface-pro-6.md](docs/surface-pro-6.md).
 
 ## Updating FreeBSD upstream
 
-```sh
-cd base/freebsd-src
-git fetch origin stable/15 --depth 1
-git checkout FETCH_HEAD          # or pin a fixed commit via config/base.sha
-cd ../..
-make world                        # apply-patches replays patches (conflicts visible at once)
-```
+Follow the [build guide](docs/Build.md) and [patch procedure](patches/README.md).
 
 ---
 
