@@ -35,6 +35,27 @@ For an existing image, the [QEMU wrapper](../scripts/run-qemu.sh) accepts
 additional QEMU arguments. Supply compatible UEFI firmware explicitly and use
 a disposable copy or `-snapshot`; the wrapper does not select firmware.
 
+## Staging layout
+
+**Current:** `make dui` and `make userland` share `build/prefix` by default.
+Image assembly copies the entire prefix into `build/root/usr/local`. Any
+development files installed there also enter the image.
+
+**Target layout for official and CI builds:** Keep the following directories
+under the build directory. Paths below use the default `build/` location.
+
+| Path | Purpose | Image treatment |
+| --- | --- | --- |
+| `build/dui/`, `build/polluxdesk/` | CMake build trees | Never copy directly |
+| `build/sdk/dui/` | Installed SDK for the pinned revision, including headers, libraries, CMake exports and resources | Never copy wholesale |
+| `build/prefix/` | Applications, required shared libraries, external resources and other runtime files | Install under the target's `/usr/local` |
+| `build/root/` | Target filesystem with base, staged userland and overlays | Assemble the image from this tree |
+
+Stage runtime files from the same build as the SDK using install components
+or an explicit file manifest. Keep development headers, static archives and
+CMake exports out of the default userland payload. The target's `/usr/local`
+is inside the image root, not the build host's `/usr/local`.
+
 ## Known integration gaps
 
 The main Makefile builds base but does not run `installworld` and `installkernel`
@@ -61,8 +82,12 @@ Do not treat a successful `mkimg` invocation as a successful desktop boot.
   before checking for applied patches, so a previous `git apply` can block
   the next run. Inspect the diff rather than discarding changes. Config injection
   and patch application must not become upstream source edits in the parent PR.
-- Update dui through a reviewed upstream commit and parent gitlink. Preserve
-  [Wayst port flags](../userland/wayst/README.polluxos.md). Regenerate derived
+- Update dui through a reviewed upstream commit and parent gitlink. Follow
+  the [temporary patch policy](DuiIntegration.md#temporary-downstream-patches)
+  when a fix cannot yet be adopted. `make dui` currently builds directly from
+  `userland/dui/` and does not apply a patch series. The FreeBSD patch script
+  handles only top-level `patches/*.patch`.
+- Preserve [Wayst port flags](../userland/wayst/README.polluxos.md). Regenerate derived
   data from its inputs; document generator, provenance and reproducibility.
 - `config/src.conf` controls base; keep wireless enabled. Ports and packages
   supply Wayland, graphics and optional firmware. Do not assume host packages

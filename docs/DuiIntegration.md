@@ -6,6 +6,20 @@ release independently. Upstream owns its platform rules in `docs/PlatformIntegra
 and `docs/platforms/PolluxOS.md` in the independent dui repository. This guide
 owns downstream adoption. Neither checkout requires a particular sibling path.
 
+## Repository and SDK boundary
+
+Keep `userland/dui/` as a Git submodule. The parent commit records which
+framework revision to build, while dui retains its own cross-platform history,
+review and release cycle. Importing the sources into PolluxOS would create a
+second place to maintain framework fixes. Relying on a host package alone
+would make the OS build depend on the host's installed version.
+
+The submodule selects source for the OS build. The installed SDK defines what
+applications can use. For example, the SDK should export the link dependencies
+needed by clients so PolluxDesk never has to locate `libskia.a` itself.
+Future FreeBSD `pkg` distribution should expose that same SDK to third-party
+developers without requiring a PolluxOS checkout. See the [roadmap](Roadmap.md).
+
 ## Route a change
 
 | Symptom or need | First owner to investigate |
@@ -46,19 +60,47 @@ internals or maintain a private framework fork.
    the last verified pin and its matching consumer changes together, rebuild
    and repeat the failed scenario. Preserve unrelated work in both repositories.
 
+## Temporary downstream patches
+
+Prefer a reviewed upstream fix or stable-branch backport. When PolluxOS
+needs to validate a change on the desktop or cannot wait for a usable
+upstream revision, a temporary patch may bridge the gap. Keep lasting
+platform behavior in the upstream backend or profile and desktop policy
+in PolluxOS.
+
+Track each patch in [the patch register](../patches/dui/README.md):
+
+1. **Testing:** Reproduce the issue on the clean pin, then repeat the same
+   check with the patch in an isolated checkout. Record both results.
+2. **Submitted:** Send the reusable change and regression evidence upstream.
+   Record the review reference. Follow [Security](../SECURITY.md) for private
+   reports. If declined, revise or retire the patch rather than carrying it
+   indefinitely.
+3. **Accepted:** Record the upstream commit. Review every active patch at
+   each pin update; an upstream merge alone does not fix an older pin.
+4. **Removed:** Verify the new pin passes the regression check without the
+   patch. Update the gitlink, series and register together, deleting the
+   redundant patch. For rollback, restore the matching pin, series and
+   consumer changes together.
+
 ## Build modes
 
 **Current:** The [build](Build.md) uses a pinned submodule with native Wayland
 and PolluxOS enabled. PolluxDesk still accesses dui source and build paths.
-An installed library alone is not yet sufficient for all desktop clients.
+It includes `dui_common.cmake` from the checkout and locates Skia in the
+build tree. An installed library alone is not yet sufficient for all clients.
 
-**Required release path:** Build the pin, stage the SDK and consume
-`find_package(Dui CONFIG REQUIRED)` with public targets and installed resources.
+**Required release path:** Build the pin and install its SDK into
+`build/sdk/dui/` by default, following the [staging layout](Build.md#staging-layout).
+Use `find_package(Dui CONFIG REQUIRED)` with public targets and installed
+resources. Fail configuration if Dui resolves outside the selected SDK;
+`CMAKE_PREFIX_PATH` alone does not prevent fallback to a host installation.
 Verify the product definitions and embedded theme without source-tree access.
 Do not mix headers, libraries, resources or CMake files from different revisions.
 
 **Planned joint development path:** Allow an explicitly selected independent
-SDK installation in a separate build directory. Reject an incompatible
+SDK installation (for example, `~/.local/sdk/dui/debug/`) in a separate
+client build directory. Reject an incompatible
 profile or missing resources rather than silently falling back. Report the
 resolved package path and revision. Do not discover neighboring checkouts,
 modify the gitlink or reuse candidate caches in official builds. No development

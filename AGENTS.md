@@ -20,11 +20,20 @@ private machine configuration or a sibling checkout.
   (proposed GUI-independent system APIs) as peers. Neither may depend on
   the other. Connect them in applications or private PolluxDesk `common/`
   code. Do not introduce a PolluxUI framework or wrap basic dui controls.
-- Follow [dui integration](docs/DuiIntegration.md) to route shared changes.
+- Keep dui independently maintained and released. Pin its upstream commit
+  through the `userland/dui/` Git submodule. Use the public SDK for new
+  client integrations; do not extend dependencies on dui source or build
+  paths. Follow [dui integration](docs/DuiIntegration.md) for migration and review.
   State the concrete benefit of modernization and measure performance-sensitive changes.
+- Follow the [staging layout](docs/Build.md#staging-layout). Keep project SDKs
+  local to the build, separate from runtime files and the image root. Never
+  install them into the build host's `/usr/local` as part of an OS build.
 - Never edit `base/freebsd-src/` directly or merge upstream in-tree. Deliver base
-  changes as numbered format-patches. Never edit `userland/dui/` in-tree;
-  consume reviewed upstream commits. Do not edit generated or staged copies.
+  changes as numbered format-patches. Do not hand-edit generated or staged copies.
+- Prefer reviewed upstream dui commits. Allow [temporary dui patches](docs/DuiIntegration.md#temporary-downstream-patches)
+  only in an isolated build checkout, never in `userland/dui/`. Track upstream
+  submission and remove each patch when the verified pin includes the fix.
+  Do not maintain permanent patches or a long-lived PolluxOS fork.
 - Preserve the contribution and commit requirements in
   [CONTRIBUTING.md](CONTRIBUTING.md). Commit, push, open a PR, tag or publish
   only when requested.
